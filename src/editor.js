@@ -6,6 +6,7 @@ import {
   highlightActiveLine,
   highlightActiveLineGutter,
   drawSelection,
+  dropCursor,
   rectangularSelection,
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -253,6 +254,7 @@ function buildExtensions(onChange, opts) {
     highlightActiveLine(),
     highlightActiveLineGutter(),
     drawSelection(),
+    dropCursor(),
     rectangularSelection(),
     history(),
     bracketMatching(),
@@ -280,6 +282,7 @@ function buildExtensions(onChange, opts) {
     ]),
     themedEditor,
     EditorView.lineWrapping,
+    opts.domHandlers ? EditorView.domEventHandlers(opts.domHandlers) : [],
     EditorView.updateListener.of((update) => {
       if (update.docChanged) onChange(update);
       if (update.docChanged || update.selectionSet) opts.onCursor?.(update);
