@@ -999,12 +999,18 @@ function revealInPreview(pos, { onlyIfHidden = false } = {}) {
 const ENTRY_FILE_CANDIDATES = ["main.typ", "book.typ", "index.typ"];
 
 const home = createHome({
-  openProject: (record) =>
-    record.kind === "file" ? openLoneFile(record.id) : openFolderProject(record.id),
+  openProject: (record) => openRecord(record),
   openFolder: () => openFolder(),
   openFile: () => openFile(),
   openScratch: () => openScratch(),
+  goBack: () => goBack(),
 });
+
+/** Opens a recents record; the project that's already open is just shown again. */
+function openRecord(record) {
+  if (project.kind && record.id === project.id) return goBack();
+  return record.kind === "file" ? openLoneFile(record.id) : openFolderProject(record.id);
+}
 
 // Per-project view state, saved to the project's recents record.
 let stateTimer = null;
@@ -1041,7 +1047,10 @@ function restoreViewState(state = {}) {
 /** Forgets the open project's files and preview, leaving an empty editor. */
 function resetWorkspace() {
   cancelAutosave();
-  clearTimeout(stateTimer);
+  // What the projects screen shows for the project being left: where it was
+  // left off, and its latest first page.
+  flushProjectState();
+  saveThumbnail();
   buffers.clear();
   syncByFile.clear();
   session++;
@@ -1218,17 +1227,23 @@ async function openScratch() {
   showWorkspace();
 }
 
-/** Closes the project and shows the projects screen. */
+/**
+ * Shows the projects screen over the open project, which stays open (unsaved
+ * text, undo history and all) until another one is opened in its place.
+ */
 async function goHome() {
-  if (!project.kind) return;
-  if (!(await settleUnsaved())) return;
+  if (!project.kind || home.visible) return;
   flushProjectState();
   await saveThumbnail();
-  resetWorkspace();
-  watch(null);
-  projects.close();
-  updateStatus();
-  showHome();
+  const name = project.kind === "file" ? fileName(project.id) : projectName();
+  home.show({ open: { id: project.id ?? UNTITLED, name } });
+}
+
+/** Back from the projects screen to the project open underneath. */
+function goBack() {
+  if (!project.kind || !home.visible) return;
+  home.hide();
+  view.focus();
 }
 
 function hasUnsaved() {
@@ -1655,18 +1670,21 @@ async function pickProject() {
   try {
     records = await projects.list();
   } catch {}
+  // From the workspace, the open project isn't worth listing; from the
+  // projects screen, picking it goes back to it.
+  const inWorkspace = project.kind && !home.visible;
   const choice = await quickPick({
     placeholder: "Open a recent project…",
     items: [
       ...records
-        .filter((r) => r.exists && r.id !== project.id)
+        .filter((r) => r.exists && !(inWorkspace && r.id === project.id))
         .map((r) => ({ label: r.name, detail: r.location, value: r })),
-      ...(project.kind ? [{ label: "All projects…", detail: "", value: "home" }] : []),
+      ...(inWorkspace ? [{ label: "All projects…", detail: "", value: "home" }] : []),
     ],
     empty: "No recent project matches",
   });
   if (choice === "home") goHome();
-  else if (choice) choice.kind === "file" ? openLoneFile(choice.id) : openFolderProject(choice.id);
+  else if (choice) openRecord(choice);
 }
 
 /* =====================================================================

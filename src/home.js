@@ -1,6 +1,7 @@
-// The projects screen: shown whenever no document is open. Recent and pinned
-// projects with a thumbnail of their first page, the ways to start something
-// new, and the New Project dialog.
+// The projects screen: recent and pinned projects with a thumbnail of their
+// first page, the ways to start something new, and the New Project dialog.
+// Shown at launch when nothing was open, and on top of the open project when
+// asked for, with a way back to it.
 
 import { createProject, open, paths, projects, reveal, ask } from "./platform.js";
 import { TEMPLATES } from "./templates.js";
@@ -14,6 +15,7 @@ const ICONS = {
   folder:
     '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   file: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>',
+  back: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
 };
 
 /** Icons for the template cards: a sketch of each kind of page. */
@@ -73,6 +75,9 @@ function buildHome() {
   home.setAttribute("aria-label", "Projects");
   home.innerHTML = `
     <div class="home-titlebar" aria-hidden="true"></div>
+    <button id="home-back" class="btn-ghost home-back" hidden>
+      ${ICONS.back}<span class="home-back-label">Return</span><kbd>Esc</kbd>
+    </button>
     <div class="home-inner">
       <header class="home-header">
         <span class="home-mark" aria-hidden="true">${MARK}</span>
@@ -110,9 +115,10 @@ function buildHome() {
 
 /**
  * Builds the projects screen. The callbacks open things; `openProject` gets a
- * record from `projects.list()` (or `{ kind, id }` for a new project).
+ * record from `projects.list()` (or `{ kind, id }` for a new project), and
+ * `goBack` returns to the project that's still open underneath.
  */
-export function createHome({ openProject, openFolder, openFile, openScratch }) {
+export function createHome({ openProject, openFolder, openFile, openScratch, goBack }) {
   const homeEl = buildHome();
   const searchEl = document.getElementById("home-search");
   const pinnedWrap = document.getElementById("home-pinned-wrap");
@@ -121,7 +127,11 @@ export function createHome({ openProject, openFolder, openFile, openScratch }) {
   const recentEl = document.getElementById("home-recent");
   const emptyEl = document.getElementById("home-empty");
   const noMatchEl = document.getElementById("home-no-match");
+  const backEl = document.getElementById("home-back");
   let records = [];
+  let current = null; // the project open underneath: { id, name }
+
+  backEl.addEventListener("click", () => goBack());
 
   document.getElementById("home-new").addEventListener("click", () => newProject());
   document.getElementById("home-open-folder").addEventListener("click", () => openFolder());
@@ -143,8 +153,14 @@ export function createHome({ openProject, openFolder, openFile, openScratch }) {
     }
   });
 
-  // "/" or just typing on the screen goes to the filter box.
   homeEl.addEventListener("keydown", (e) => {
+    // Escape goes back to the open project (once the filter box is clear).
+    if (e.key === "Escape" && current && !e.defaultPrevented) {
+      e.preventDefault();
+      goBack();
+      return;
+    }
+    // "/" or just typing on the screen goes to the filter box.
     if (e.target === searchEl || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "/" || (e.key.length === 1 && /\S/.test(e.key) && !e.target.closest("input"))) {
       if (e.key === "/") e.preventDefault();
@@ -187,6 +203,7 @@ export function createHome({ openProject, openFolder, openFile, openScratch }) {
     el.className = "project-card";
     el.classList.toggle("is-missing", !r.exists);
     el.classList.toggle("is-pinned", r.pinned);
+    el.classList.toggle("is-current", r.id === current?.id);
     el.tabIndex = 0;
     el.setAttribute("role", "button");
     el.dataset.id = r.id;
@@ -216,7 +233,8 @@ export function createHome({ openProject, openFolder, openFile, openScratch }) {
     where.textContent = r.location;
     const when = document.createElement("div");
     when.className = "project-time";
-    when.textContent = r.exists ? timeAgo(r.lastOpened) : "Not found";
+    when.textContent =
+      r.id === current?.id ? "Open now" : r.exists ? timeAgo(r.lastOpened) : "Not found";
     meta.append(name, where, when);
 
     const tools = document.createElement("div");
@@ -474,7 +492,11 @@ export function createHome({ openProject, openFolder, openFile, openScratch }) {
   }
 
   return {
-    show() {
+    /** Shows the screen; `open` is the project still open underneath, if any. */
+    show({ open = null } = {}) {
+      current = open;
+      backEl.hidden = !open;
+      backEl.title = open ? `Return to ${open.name}` : "";
       homeEl.hidden = false;
       document.body.classList.add("home-visible");
       searchEl.value = "";
@@ -485,6 +507,7 @@ export function createHome({ openProject, openFolder, openFile, openScratch }) {
     },
     hide() {
       homeEl.hidden = true;
+      current = null;
       document.body.classList.remove("home-visible");
     },
     get visible() {

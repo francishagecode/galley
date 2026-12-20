@@ -43,6 +43,35 @@ body.home-visible #app {
   -webkit-app-region: drag;
 }
 
+/* Back to the project that's still open underneath, at the top left (past
+   any window buttons drawn there). */
+.home-back {
+  position: fixed;
+  top: 7px;
+  left: calc(env(titlebar-area-x, 0px) + 10px);
+  z-index: 3;
+  max-width: min(360px, 50vw);
+  color: var(--fg-dim);
+  -webkit-app-region: no-drag;
+}
+
+.home-back[hidden] {
+  display: none;
+}
+
+.home-back-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-back kbd {
+  margin-left: 2px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
 .home-inner {
   max-width: 1040px;
   margin: 0 auto;
@@ -74,6 +103,7 @@ body.home-visible #app {
 }
 
 .home-mark svg,
+.home-back svg,
 .home-action-icon svg,
 .project-name svg,
 .card-tool svg {
@@ -395,6 +425,15 @@ body.home-visible #app {
 
 .project-card.is-missing .project-time {
   color: var(--error);
+}
+
+/* The project open underneath the projects screen. */
+.project-card.is-current {
+  border-color: var(--accent-3);
+}
+
+.project-card.is-current .project-time {
+  color: var(--accent-text);
 }
 
 .project-tools {
