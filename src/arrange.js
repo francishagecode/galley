@@ -31,6 +31,7 @@ const PT_PER_CM = 72 / 2.54;
  * - `invoke(command, args)`: an engine command.
  * - `ready()`: waits until the engine has compiled what the editor shows, so
  *   positions from it are current; resolves to whether it has.
+ * - `inSync()`: whether it has, right now.
  * - `editImage(target, edit)`: makes an `edit_image` edit; resolves to where
  *   the image is afterwards, null when it's gone, undefined when it failed.
  * - `insertBlock(anchor, text, selectAt)`: inserts markup at a block anchor;
@@ -333,6 +334,7 @@ export function createArrange(options) {
   }
 
   function render() {
+    if (gesture) return; // shown again when the drag ends
     const slot = sel && previewEl.children[sel.page];
     if (!sel?.info || !slot) {
       selBox.remove();
@@ -383,10 +385,17 @@ export function createArrange(options) {
     return button;
   }
 
+  // What the bar last showed: it's only rebuilt when that changes, so a
+  // click on it isn't lost to a compile landing between press and release.
+  let barShows = "";
+
   function renderBar() {
     const info = sel.info;
-    bar.replaceChildren();
     bar.hidden = false;
+    const shows = JSON.stringify([info.editable, info.restylable, info.style, info.width]);
+    if (shows === barShows && bar.childElementCount) return;
+    barShows = shows;
+    bar.replaceChildren();
     const source = barButton(
       "Source",
       "Show its code in the editor",
@@ -430,33 +439,99 @@ export function createArrange(options) {
     }
     bar.append(
       source,
-      barButton("Remove", "Remove it from the document  ⌫", () => run({ op: "remove" }), {
-        icon: '<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>',
-        disabled: !info.restylable && info.style !== "free",
-      }),
+      barButton(
+        "Remove",
+        "Remove it from the document  ⌫",
+        () => act(() => run({ op: "remove" })),
+        {
+          icon: '<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>',
+          disabled: !info.restylable && info.style !== "free",
+        },
+      ),
     );
   }
 
   // --- Edits ------------------------------------------------------------------------
 
-  /** Makes `edit` to the selected image; `fix` is a correction to make once it compiles. */
-  async function run(edit, fix = null) {
-    if (!sel) return;
-    const select = await editImage(sel.target, edit);
-    if (select === undefined) return;
-    if (!select) {
-      clear();
-      return;
+  // Edits go one at a time. Each is worked out from where the image is once
+  // the one before has compiled (and been corrected): an image dragged again
+  // straight after a drop, while its picture still shows it where it was,
+  // moves from where the first drop put it.
+  let busy = 0; // edits under way, from asking the engine until they've compiled
+  let wakers = [];
+  let queue = Promise.resolve();
+
+  /** Does `task` once the edits before it are done. */
+  function act(task) {
+    const next = queue
+      .then(settled)
+      .then(task)
+      .catch((e) => console.warn("editing the image failed:", e));
+    queue = next;
+    return next;
+  }
+
+  function settled() {
+    return busy ? new Promise((resolve) => wakers.push(resolve)) : Promise.resolve();
+  }
+
+  /** Counts `work` (a promise) as an edit under way until it's done. */
+  async function track(work) {
+    busy++;
+    try {
+      return await work;
+    } finally {
+      if (--busy === 0) {
+        const woken = wakers;
+        wakers = [];
+        for (const wake of woken) wake();
+      }
     }
-    if (sel) sel.target = select;
-    else sel = { target: select, page: 0, info: null };
-    pendingFix = fix && { ...fix, target: select };
-    follow = true;
-    selBox.focus({ preventScroll: true });
+  }
+
+  // The last compile `compiled` has dealt with, and who's waiting for one.
+  let seen = 0;
+  let compileWaiters = [];
+
+  /** Resolves once the engine has compiled the editor's text and the selection has been found in it. */
+  async function untilCompiled() {
+    if (!(await options.ready())) return;
+    const wanted = generation;
+    if (seen >= wanted) return;
+    await new Promise((resolve) => {
+      compileWaiters.push({ wanted, resolve });
+      // Pages are only shown while the window is; don't wait forever.
+      setTimeout(resolve, 5000);
+    });
+  }
+
+  /** Makes `edit` to the selected image; `fix` is a correction to make once it compiles. */
+  function run(edit, fix = null) {
+    return track(
+      (async () => {
+        if (!sel) return;
+        const select = await editImage(sel.target, edit);
+        if (select === undefined) return;
+        if (!select) {
+          clear();
+          return;
+        }
+        if (sel) sel.target = select;
+        else sel = { target: select, page: 0, info: null };
+        pendingFix = fix && { ...fix, target: select };
+        follow = true;
+        if (!gesture) selBox.focus({ preventScroll: true });
+        await untilCompiled();
+      })(),
+    );
   }
 
   function restyle(style) {
-    if (!sel?.info || sel.info.style === style) return;
+    act(() => restyleNow(style));
+  }
+
+  function restyleNow(style) {
+    if (!sel?.info || sel.info.style === style) return undefined;
     const [x, y, w] = sel.info.rect;
     const lay = layouts.get(sel.page)?.value;
     const body = lay?.body;
@@ -465,16 +540,23 @@ export function createArrange(options) {
       const dx = body ? x - body[0] : 0;
       const dy = body ? y - body[1] : 0;
       const [, , , h] = sel.info.rect;
-      run({ op: "restyle", style, dx, dy }, { page: sel.page, cx: x + w / 2, cy: y + h / 2 });
+      return run(
+        { op: "restyle", style, dx, dy },
+        { page: sel.page, cx: x + w / 2, cy: y + h / 2 },
+      );
     } else if (style === "float") {
       const pageHeight = Number(previewEl.children[sel.page]?.dataset.vbHeight) || 800;
-      run({ op: "restyle", style, align: y > pageHeight / 2 ? "bottom" : "top" });
+      return run({ op: "restyle", style, align: y > pageHeight / 2 ? "bottom" : "top" });
     } else {
-      run({ op: "restyle", style });
+      return run({ op: "restyle", style });
     }
   }
 
   function setWidth(pct) {
+    act(() => setWidthNow(pct));
+  }
+
+  function setWidthNow(pct) {
     const info = sel?.info;
     if (!info) return;
     const [, , w, h] = info.rect;
@@ -484,7 +566,7 @@ export function createArrange(options) {
     if (current) scale = pct / current;
     else if (body) scale = (body * pct) / 100 / w;
     else return;
-    run(
+    return run(
       { op: "resize", scale, widthPt: w * scale, heightPt: h * scale, bodyWidthPt: body },
       current ? null : { width: w * scale },
     );
@@ -524,6 +606,7 @@ export function createArrange(options) {
     }
     const box = selBox.getBoundingClientRect();
     gesture = {
+      pointerId: e.pointerId,
       kind: handle ? "resize" : sel.info.style === "free" ? "move" : "relocate",
       corner: handle?.dataset.corner,
       x: e.clientX,
@@ -541,10 +624,21 @@ export function createArrange(options) {
       result: null,
       scrolling: 0,
     };
+    // Followed from the window: a compile can move the selection to another
+    // page mid-drag, and the pointer goes with it no longer.
+    window.addEventListener("pointermove", onGestureMove, true);
+    window.addEventListener("pointerup", onGestureUp, true);
+    window.addEventListener("pointercancel", onGestureCancel, true);
+    window.addEventListener("blur", onGestureCancel);
   });
 
-  selBox.addEventListener("pointermove", (e) => {
-    if (!gesture) return;
+  function onGestureMove(e) {
+    if (!gesture || e.pointerId !== gesture.pointerId) return;
+    // The button came up somewhere the release didn't reach.
+    if (!(e.buttons & 1)) {
+      endGesture(e, true);
+      return;
+    }
     gesture.last = [e.clientX, e.clientY];
     const dx = e.clientX - gesture.x;
     const dy = e.clientY - gesture.y;
@@ -556,7 +650,15 @@ export function createArrange(options) {
     }
     if (gesture.kind === "resize") resizeTo(dx / gesture.scale, dy / gesture.scale);
     else dragTo(e.clientX, e.clientY);
-  });
+  }
+
+  function onGestureUp(e) {
+    if (gesture && e.pointerId === gesture.pointerId) endGesture(e, false);
+  }
+
+  function onGestureCancel(e) {
+    if (gesture && (e.type === "blur" || e.pointerId === gesture.pointerId)) endGesture(e, true);
+  }
 
   /**
    * Starts showing the image under the pointer, and scrolling at the edges.
@@ -679,6 +781,10 @@ export function createArrange(options) {
     const g = gesture;
     if (!g) return null;
     gesture = null;
+    window.removeEventListener("pointermove", onGestureMove, true);
+    window.removeEventListener("pointerup", onGestureUp, true);
+    window.removeEventListener("pointercancel", onGestureCancel, true);
+    window.removeEventListener("blur", onGestureCancel);
     cancelAnimationFrame(g.scrolling);
     lifted.remove();
     selBox.classList.remove("is-dragging", "is-lifted");
@@ -694,40 +800,59 @@ export function createArrange(options) {
     if (!g?.moved) return;
     suppressClick = true;
     setTimeout(() => (suppressClick = false), 0);
-    const result = g.result;
     render();
-    if (cancel || !result) return;
+    if (cancel || !g.result) return;
+    act(() => commit(g));
+  }
+
+  /**
+   * Makes the edit a drag ended with, measured against where the image is
+   * now: an edit made just before may have moved it since the drag began.
+   */
+  function commit(g) {
+    const result = g.result;
+    const info = sel?.info;
+    if (!info) return undefined;
     if (g.kind === "resize") {
-      if (Math.abs(result.scale - 1) < 0.004) return;
-      run(
+      const scale = result.width / info.rect[2];
+      if (Math.abs(scale - 1) < 0.004) return undefined;
+      return run(
         {
           op: "resize",
-          scale: result.scale,
+          scale,
           widthPt: result.width,
           heightPt: result.height,
           bodyWidthPt: g.column ?? undefined,
         },
         result.fix ? { width: result.width } : null,
       );
-    } else if (g.kind === "move" && result.page === g.page) {
-      const dx = result.x - g.rect[0];
-      const dy = result.y - g.rect[1];
-      if (Math.hypot(dx, dy) < 0.5) return;
-      run({ op: "move", dx, dy });
-    } else if (g.kind === "move") {
-      moveToPage(result);
-    } else {
-      relocate(result);
     }
+    if (g.kind === "move" && info.style === "free" && result.page === sel.page) {
+      const dx = result.x - info.rect[0];
+      const dy = result.y - info.rect[1];
+      if (Math.hypot(dx, dy) < 0.5) return undefined;
+      return run({ op: "move", dx, dy }, { page: result.page, cx: result.cx, cy: result.cy });
+    }
+    if (g.kind === "move") return moveToPage(result);
+    return relocate(result);
   }
 
   /** Moves the selected image to the place in the text nearest `(x, y)` on `page`. */
-  async function relocate({ page, x, y }) {
-    // Measured again once the engine has what the editor shows.
-    if (!(await options.ready())) return;
-    const anchor = await anchorOn(page, x, y);
-    if (!anchor) return;
-    run({ op: "relocate", path: anchor.path, offset: anchor.offset, container: anchor.container });
+  function relocate({ page, x, y }) {
+    return track(
+      (async () => {
+        // Measured again once the engine has what the editor shows.
+        if (!(await options.ready())) return;
+        const anchor = await anchorOn(page, x, y);
+        if (!anchor) return;
+        await run({
+          op: "relocate",
+          path: anchor.path,
+          offset: anchor.offset,
+          container: anchor.container,
+        });
+      })(),
+    );
   }
 
   /**
@@ -736,23 +861,24 @@ export function createArrange(options) {
    * its centre at `(cx, cy)`. Only once: a correction that finds it on yet
    * another page leaves it there.
    */
-  async function moveToPage({ page, cx, cy }) {
-    if (!(await options.ready())) return;
-    const anchor = await anchorOn(page, cx, cy, { free: true });
-    if (!anchor) {
-      options.status(
-        `Page ${page + 1} has no text of its own to put the image next to in the source.`,
-      );
-      return;
-    }
-    run(
-      { op: "relocate", path: anchor.path, offset: anchor.offset, container: anchor.container },
-      { page, cx, cy, moved: true },
+  function moveToPage({ page, cx, cy }) {
+    return track(
+      (async () => {
+        if (!(await options.ready())) return;
+        const anchor = await anchorOn(page, cx, cy, { free: true });
+        if (!anchor) {
+          options.status(
+            `Page ${page + 1} has no text of its own to put the image next to in the source.`,
+          );
+          return;
+        }
+        await run(
+          { op: "relocate", path: anchor.path, offset: anchor.offset, container: anchor.container },
+          { page, cx, cy, moved: true },
+        );
+      })(),
     );
   }
-
-  selBox.addEventListener("pointerup", (e) => endGesture(e, false));
-  selBox.addEventListener("pointercancel", (e) => endGesture(e, true));
 
   // --- Keys ---------------------------------------------------------------------------
 
@@ -779,7 +905,7 @@ export function createArrange(options) {
     if (!sel?.info?.editable || mod) return;
     if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
-      run({ op: "remove" });
+      act(() => run({ op: "remove" }));
       return;
     }
     const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -795,7 +921,7 @@ export function createArrange(options) {
       nudge.timer = setTimeout(() => {
         const { dx, dy } = nudge;
         nudge.dx = nudge.dy = 0;
-        run({ op: "move", dx, dy });
+        act(() => run({ op: "move", dx, dy }));
       }, 350);
     }
   });
@@ -860,6 +986,11 @@ export function createArrange(options) {
     const dragged = e.dataTransfer.getData(ASSET_MIME);
     const paths = dragged ? [dragged] : await importFiles([...e.dataTransfer.files]);
     if (!paths?.length) return;
+    act(() => track(placeDropped(state, paths, ratio)));
+  });
+
+  /** Puts images dropped from the panel or the desktop where `state` says. */
+  async function placeDropped(state, paths, ratio) {
     // Where it goes, measured again once the engine has what the editor shows.
     if (!(await options.ready())) return;
     const lay = await layout(state.page);
@@ -886,6 +1017,7 @@ export function createArrange(options) {
         sel = { target: select, page: state.page, info: null };
         pendingFix = { target: select, page: state.page, cx: state.x, cy: state.y };
         follow = true;
+        await untilCompiled();
       }
     } else {
       const { text, selectAt } = blockFor(paths, "inline", { pct: defaultWidth(ratio) });
@@ -893,14 +1025,33 @@ export function createArrange(options) {
       if (select) {
         sel = { target: select, page: state.page, info: null };
         follow = true;
+        await untilCompiled();
       }
     }
-  });
+  }
 
   // --- Following compiles ------------------------------------------------------------
 
   /** After each compile, once its pages are shown: finds the selection again. */
   async function compiled() {
+    // A compile of text from before the latest edits (it was under way when
+    // they were made, as when they opened another file): the next one is
+    // the one to look at.
+    if (!options.inSync()) return;
+    const compile = generation;
+    try {
+      await refind();
+    } finally {
+      seen = Math.max(seen, compile);
+      compileWaiters = compileWaiters.filter(({ wanted, resolve }) => {
+        if (wanted > seen) return true;
+        resolve();
+        return false;
+      });
+    }
+  }
+
+  async function refind() {
     hideHover();
     if (!sel) return;
     const target = sel.target;
@@ -920,7 +1071,7 @@ export function createArrange(options) {
     sel.page = found.page;
     sel.info = info;
     render();
-    if (follow) reveal(found.page, info.rect, { onlyIfHidden: true });
+    if (follow && !gesture) reveal(found.page, info.rect, { onlyIfHidden: true });
     follow = false;
 
     const fix = pendingFix;
