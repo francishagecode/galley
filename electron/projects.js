@@ -10,7 +10,15 @@ import os from "node:os";
 import path from "node:path";
 
 const MAX_RECENT = 40; // pinned projects don't count
-const STATE_KEYS = ["activePath", "collapsed", "zoom", "editorWidth", "viewMode"];
+const STATE_KEYS = [
+  "activePath",
+  "collapsed",
+  "zoom",
+  "spreadZoom",
+  "pageLayout",
+  "editorWidth",
+  "viewMode",
+];
 
 export const THUMB_SCHEME = "galley-thumb";
 

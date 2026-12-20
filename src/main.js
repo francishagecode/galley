@@ -1052,7 +1052,7 @@ function flushProjectState() {
         collapsed: Array.from(project.collapsed),
         zoom: zooms.single,
         spreadZoom: zooms.spread,
-        spreads,
+        pageLayout,
         editorWidth: splitEl.style.getPropertyValue("--editor-w") || null,
         viewMode,
       },
@@ -1066,7 +1066,13 @@ function restoreViewState(state = {}) {
   applyViewMode(["editor", "both", "preview"].includes(state.viewMode) ? state.viewMode : "both");
   zooms.single = typeof state.zoom === "number" ? state.zoom : 100;
   zooms.spread = typeof state.spreadZoom === "number" ? state.spreadZoom : null;
-  setSpreads(state.spreads === true, { keepPlace: false });
+  // Projects saved before there were paired spreads have `spreads: true`.
+  const layout = PAGE_LAYOUTS.includes(state.pageLayout)
+    ? state.pageLayout
+    : state.spreads === true
+      ? "spread"
+      : "single";
+  setPageLayout(layout, { keepPlace: false });
 }
 
 /** Forgets the open project's files and preview, leaving an empty editor. */
@@ -1942,9 +1948,12 @@ const MIN_ZOOM = 20;
 const MAX_ZOOM = 500;
 let zoomPercent = 100;
 
-// Pages one under another, or as spreads: facing pages side by side, as in a
-// printed book. Each keeps its own zoom (null: fit the pane when first shown),
-// since a spread is twice as wide.
+// Pages one under another ("single"), or as spreads: facing pages side by
+// side, with page 1 on its own as a book's cover ("spread") or paired with
+// page 2 ("pairs"). Pages and spreads each keep their own zoom (null: fit
+// the pane when first shown), since a spread is twice as wide.
+const PAGE_LAYOUTS = ["single", "spread", "pairs"];
+let pageLayout = "single";
 let spreads = false;
 const zooms = { single: 100, spread: null };
 const layoutKey = () => (spreads ? "spread" : "single");
@@ -1997,13 +2006,16 @@ function returnToPlace(place) {
   }
 }
 
-/** Shows pages as spreads or one under another, keeping the page in view. */
-function setSpreads(on, { keepPlace = true } = {}) {
+/** Shows pages one under another or as spreads, keeping the page in view. */
+function setPageLayout(layout, { keepPlace = true } = {}) {
   const place = keepPlace ? previewPlace() : null;
+  const on = layout !== "single";
+  pageLayout = layout;
   spreads = on;
   previewEl.classList.toggle("is-spread", on);
+  previewEl.classList.toggle("is-paired", layout === "pairs");
   for (const button of pageLayoutSeg.querySelectorAll("button")) {
-    const active = (button.dataset.layout === "spread") === on;
+    const active = button.dataset.layout === layout;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-pressed", String(active));
   }
@@ -2022,8 +2034,7 @@ function setSpreads(on, { keepPlace = true } = {}) {
 
 for (const button of pageLayoutSeg.querySelectorAll("button")) {
   button.addEventListener("click", () => {
-    const on = button.dataset.layout === "spread";
-    if (on !== spreads) setSpreads(on);
+    if (button.dataset.layout !== pageLayout) setPageLayout(button.dataset.layout);
   });
 }
 
@@ -2841,6 +2852,7 @@ const arrange = createArrange({
   paneEl: document.querySelector(".preview-pane"),
   invoke,
   ready: () => engineReady(),
+  inSync: () => engineInSync(),
   editImage,
   insertBlock,
   importFiles: addImageFiles,

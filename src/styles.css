@@ -1634,10 +1634,11 @@ body.sidebar-hidden .topbar {
   user-select: none;
 }
 
-/* Spreads: facing pages side by side, a little apart. The first page is a
-   right-hand page on its own, as in a printed book, so even pages fall on the
-   left. When the spreads are wider than the pane they start at its left edge,
-   so they stay scrollable. */
+/* Spreads: facing pages side by side, a little apart. Usually the first page
+   is a right-hand page on its own, as in a printed book, so even pages fall
+   on the left; paired, page 1 is on the left, facing page 2. When the spreads
+   are wider than the pane they start at its left edge, so they stay
+   scrollable. */
 .preview.is-spread {
   --spread-gap: 6px;
   display: grid;
@@ -1653,7 +1654,7 @@ body.sidebar-hidden .topbar {
   contain: layout style;
 }
 
-.preview.is-spread .page:first-child {
+.preview.is-spread:not(.is-paired) .page:first-child {
   grid-column: 2;
 }
 
@@ -1661,12 +1662,15 @@ body.sidebar-hidden .topbar {
    the left page draws it (behind its own content), and neither page casts
    its own into the gap. A page on its own (the first, or a last left one)
    keeps its usual shadow. */
-.preview.is-spread .page:nth-child(even):not(:last-child),
-.preview.is-spread .page:nth-child(odd):not(:first-child) {
+.preview.is-spread:not(.is-paired) .page:nth-child(even):not(:last-child),
+.preview.is-spread:not(.is-paired) .page:nth-child(odd):not(:first-child),
+.preview.is-spread.is-paired .page:nth-child(odd):not(:last-child),
+.preview.is-spread.is-paired .page:nth-child(even) {
   box-shadow: none;
 }
 
-.preview.is-spread .page:nth-child(even):not(:last-child)::before {
+.preview.is-spread:not(.is-paired) .page:nth-child(even):not(:last-child)::before,
+.preview.is-spread.is-paired .page:nth-child(odd):not(:last-child)::before {
   content: "";
   position: absolute;
   inset: 0 calc(-100% - var(--spread-gap)) 0 0;
