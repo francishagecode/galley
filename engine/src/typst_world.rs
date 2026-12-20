@@ -2,135 +2,194 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use chrono::{DateTime, Datelike, FixedOffset, Local, Utc};
-use parking_lot::{Mutex, RwLock};
-use typst::diag::{FileError, FileResult};
-use typst::foundations::{Bytes, Datetime};
-use typst::syntax::{FileId, Source, VirtualPath};
+use typst::diag::FileResult;
+use typst::foundations::{Bytes, Datetime, Duration};
+use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
 use typst::{Feature, Features, Library, LibraryExt, World};
 
-use typst_kit::download::ProgressSink;
-use typst_kit::fonts::{FontSlot, Fonts};
-use typst_kit::package::PackageStorage;
+use typst_kit::datetime::Time;
+use typst_kit::downloader::SystemDownloader;
+use typst_kit::files::{FileLoader, FileStore, FsRoot};
+use typst_kit::fonts::{self, FontStore};
+use typst_kit::packages::SystemPackages;
 
 /// Shared, expensive-to-build state reused across compilations.
 pub struct SharedAssets {
-    pub fonts_book: LazyHash<FontBook>,
-    pub fonts_slots: Vec<FontSlot>,
-    pub packages: PackageStorage,
+    pub fonts: FontStore,
+    pub packages: SystemPackages,
+    pub library: LazyHash<Library>,
 }
 
 impl SharedAssets {
     pub fn new(user_agent: &str) -> Self {
-        let mut searcher = Fonts::searcher();
-        searcher.include_system_fonts(true);
-        let fonts = searcher.search();
-
-        let packages =
-            PackageStorage::new(None, None, typst_kit::download::Downloader::new(user_agent));
+        // System fonts first, so a font installed on the machine wins over the
+        // copy of it Typst embeds (as the Typst CLI does).
+        let mut fonts = FontStore::new();
+        fonts.extend(fonts::system());
+        fonts.extend(fonts::embedded());
 
         Self {
-            fonts_book: LazyHash::new(fonts.book),
-            fonts_slots: fonts.fonts,
-            packages,
+            fonts,
+            // The same package locations as the Typst CLI: packages installed
+            // under the data directory, then the download cache, which
+            // packages from Typst Universe are downloaded into.
+            packages: SystemPackages::new(SystemDownloader::new(user_agent)),
+            library: LazyHash::new(library()),
         }
     }
 }
 
-/// A per-document Typst world. Holds the project root, current main source,
-/// and per-compilation caches. Shares fonts + package storage with peer worlds
-/// through an `Arc<SharedAssets>`.
+/// The standard library, with every in-development feature Typst offers
+/// enabled (HTML export, multi-file bundles, extra accessibility elements), so
+/// documents can use everything the Typst CLI can with `--features`.
+pub fn library() -> Library {
+    let features: Features = [Feature::Html, Feature::Bundle, Feature::A11yExtras]
+        .into_iter()
+        .collect();
+    Library::builder().with_features(features).build()
+}
+
+/// The file an untitled (never saved) document compiles as. One id for the
+/// whole process, so its in-memory text can be looked up like any other file.
+/// It's unique, so it never collides with a real `untitled.typ` in a project.
+pub fn untitled_id() -> FileId {
+    static ID: OnceLock<FileId> = OnceLock::new();
+    *ID.get_or_init(|| {
+        FileId::unique(RootedPath::new(
+            VirtualRoot::Project,
+            VirtualPath::new("untitled.typ").expect("a valid path"),
+        ))
+    })
+}
+
+/// A Typst world for one project folder. Files open in the editor are served
+/// from memory (overlays), so unsaved edits in any of them reach the compile;
+/// everything else is read from disk. The main file can change without
+/// rebuilding the world, which keeps its caches warm.
 pub struct EditorWorld {
-    pub file_path: Option<PathBuf>,
-    pub project_root: Option<PathBuf>,
-    root: PathBuf,
     main: FileId,
-    main_source: Arc<RwLock<String>>,
-    library: LazyHash<Library>,
+    files: FileStore<Loader>,
     assets: Arc<SharedAssets>,
-    slots: Mutex<HashMap<FileId, FileSlot>>,
-    now: OnceLock<DateTime<Utc>>,
+    now: Time,
+}
+
+/// Loads a file from the editor's overlays, the project folder or a package.
+struct Loader {
+    /// The project folder as the frontend names it; paths sent back to the
+    /// frontend are built from it so they match the ones it already has.
+    root: PathBuf,
+    overlays: HashMap<FileId, Arc<str>>,
+    assets: Arc<SharedAssets>,
+}
+
+impl Loader {
+    fn fs_root(&self, id: FileId) -> FileResult<FsRoot> {
+        Ok(match id.root() {
+            VirtualRoot::Project => FsRoot::new(self.root.clone()),
+            VirtualRoot::Package(spec) => self.assets.packages.obtain(spec)?,
+        })
+    }
+}
+
+impl FileLoader for Loader {
+    fn load(&self, id: FileId) -> FileResult<Bytes> {
+        if let Some(text) = self.overlays.get(&id) {
+            return Ok(Bytes::from_string(text.clone()));
+        }
+        if id == untitled_id() {
+            return Ok(Bytes::new([]));
+        }
+        self.fs_root(id)?.load(id.vpath())
+    }
 }
 
 impl EditorWorld {
-    pub fn new(
-        file_path: Option<PathBuf>,
-        project_root: Option<PathBuf>,
-        source: String,
+    /// A world for `root`, or for untitled documents when it's `None`.
+    pub fn new(root: Option<PathBuf>, assets: Arc<SharedAssets>) -> Self {
+        let root = root.unwrap_or_else(|| {
+            let tmp = std::env::temp_dir().join("galley");
+            let _ = std::fs::create_dir_all(&tmp);
+            tmp
+        });
+        Self::with_overlays(root, HashMap::new(), assets)
+    }
+
+    fn with_overlays(
+        root: PathBuf,
+        overlays: HashMap<FileId, Arc<str>>,
         assets: Arc<SharedAssets>,
-    ) -> Result<Self, String> {
-        let main_source = Arc::new(RwLock::new(source));
-
-        // Project root takes precedence when supplied (e.g. compiling a chapter
-        // inside a book), so cross-file imports like `../_setup.typ` resolve.
-        // Fall back to the source file's parent directory.
-        let (root, main) = match file_path.as_ref() {
-            Some(p) => {
-                let abs = p
-                    .canonicalize()
-                    .map_err(|e| format!("canonicalize {}: {}", p.display(), e))?;
-                let parent = abs
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(|| PathBuf::from("/"));
-                let root_dir = match project_root.as_ref() {
-                    Some(pr) => pr
-                        .canonicalize()
-                        .map_err(|e| format!("canonicalize {}: {}", pr.display(), e))?,
-                    None => parent,
-                };
-                let vpath = VirtualPath::within_root(&abs, &root_dir)
-                    .ok_or_else(|| "source file outside project root".to_string())?;
-                let main = FileId::new(None, vpath);
-                (root_dir, main)
-            }
-            None => {
-                let tmp = std::env::temp_dir().join("galley");
-                let _ = std::fs::create_dir_all(&tmp);
-                let main = FileId::new_fake(VirtualPath::new("untitled.typ"));
-                (tmp, main)
-            }
-        };
-
-        Ok(Self {
-            file_path,
-            project_root,
-            root,
-            main,
-            main_source,
-            library: LazyHash::new(
-                Library::builder()
-                    .with_features(Features::from_iter([Feature::Html]))
-                    .build(),
-            ),
+    ) -> Self {
+        Self {
+            main: untitled_id(),
+            files: FileStore::new(Loader {
+                root,
+                overlays,
+                assets: assets.clone(),
+            }),
             assets,
-            slots: Mutex::new(HashMap::new()),
-            now: OnceLock::new(),
-        })
-    }
-
-    /// Replace the in-memory main source. Caller must follow this with `reset()`
-    /// to invalidate caches before the next compilation.
-    pub fn set_source(&self, source: String) {
-        *self.main_source.write() = source;
-    }
-
-    /// Reset per-compilation state.
-    pub fn reset(&mut self) {
-        for slot in self.slots.get_mut().values_mut() {
-            slot.reset();
+            now: Time::system(),
         }
-        self.now.take();
     }
 
-    fn slot<F, T>(&self, id: FileId, f: F) -> T
-    where
-        F: FnOnce(&mut FileSlot) -> T,
-    {
-        let mut map = self.slots.lock();
-        f(map.entry(id).or_insert_with(|| FileSlot::new(id)))
+    /// A copy that shares this world's files and assets but none of its
+    /// caches, so it can compile on another thread (e.g. an HTML export) while
+    /// this one keeps compiling the live preview.
+    pub fn fork(&self) -> Self {
+        let loader = self.files.loader();
+        let mut world = Self::with_overlays(
+            loader.root.clone(),
+            loader.overlays.clone(),
+            self.assets.clone(),
+        );
+        world.main = self.main;
+        world
+    }
+
+    fn root(&self) -> &Path {
+        &self.files.loader().root
+    }
+
+    pub fn set_main(&mut self, id: FileId) {
+        self.main = id;
+    }
+
+    /// Serves `id` from `text` instead of disk.
+    pub fn set_overlay(&mut self, id: FileId, text: Arc<str>) {
+        self.files.loader_mut().overlays.insert(id, text);
+    }
+
+    pub fn clear_overlays(&mut self) {
+        self.files.loader_mut().overlays.clear();
+    }
+
+    /// The id of a file under the project folder; `None` when it's outside.
+    pub fn id_for_path(&self, path: &Path) -> Option<FileId> {
+        let vpath = VirtualPath::virtualize(self.root(), path).ok()?;
+        Some(RootedPath::new(VirtualRoot::Project, vpath).intern())
+    }
+
+    /// The path of a project file, as the frontend names it. `None` for
+    /// package files and the untitled document.
+    pub fn path_for_id(&self, id: FileId) -> Option<PathBuf> {
+        if id == untitled_id() || !matches!(id.root(), VirtualRoot::Project) {
+            return None;
+        }
+        id.vpath().realize(self.root()).ok()
+    }
+
+    /// Project files the last compile read: the main file, everything it
+    /// imported or included, and the images and data files it loaded.
+    pub fn dependencies(&mut self) -> Vec<FileId> {
+        let (_, deps) = self.files.dependencies();
+        deps.collect()
+    }
+
+    /// Reset per-compilation state, so the next compile sees current files.
+    pub fn reset(&mut self) {
+        self.files.reset();
+        self.now.reset();
     }
 }
 
@@ -142,11 +201,11 @@ impl typst_ide::IdeWorld for EditorWorld {
 
 impl World for EditorWorld {
     fn library(&self) -> &LazyHash<Library> {
-        &self.library
+        &self.assets.library
     }
 
     fn book(&self) -> &LazyHash<FontBook> {
-        &self.assets.fonts_book
+        self.assets.fonts.book()
     }
 
     fn main(&self) -> FileId {
@@ -154,186 +213,18 @@ impl World for EditorWorld {
     }
 
     fn source(&self, id: FileId) -> FileResult<Source> {
-        self.slot(id, |slot| {
-            slot.source(
-                self.main,
-                &self.main_source,
-                &self.root,
-                &self.assets.packages,
-            )
-        })
+        self.files.source(id)
     }
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
-        self.slot(id, |slot| {
-            slot.file(
-                self.main,
-                &self.main_source,
-                &self.root,
-                &self.assets.packages,
-            )
-        })
+        self.files.file(id)
     }
 
     fn font(&self, index: usize) -> Option<Font> {
-        self.assets.fonts_slots.get(index)?.get()
+        self.assets.fonts.font(index)
     }
 
-    fn today(&self, offset: Option<i64>) -> Option<Datetime> {
-        let now = self.now.get_or_init(Utc::now);
-        let with_offset = match offset {
-            None => now.with_timezone(&Local).fixed_offset(),
-            Some(hours) => {
-                let seconds = i32::try_from(hours).ok()?.checked_mul(3600)?;
-                now.with_timezone(&FixedOffset::east_opt(seconds)?)
-            }
-        };
-        Datetime::from_ymd(
-            with_offset.year(),
-            with_offset.month().try_into().ok()?,
-            with_offset.day().try_into().ok()?,
-        )
+    fn today(&self, offset: Option<Duration>) -> Option<Datetime> {
+        self.now.today(offset)
     }
-}
-
-struct FileSlot {
-    id: FileId,
-    source: SlotCell<Source>,
-    file: SlotCell<Bytes>,
-}
-
-impl FileSlot {
-    fn new(id: FileId) -> Self {
-        Self {
-            id,
-            file: SlotCell::new(),
-            source: SlotCell::new(),
-        }
-    }
-
-    fn reset(&mut self) {
-        self.source.reset();
-        self.file.reset();
-    }
-
-    fn source(
-        &mut self,
-        main: FileId,
-        main_source: &Arc<RwLock<String>>,
-        root: &Path,
-        packages: &PackageStorage,
-    ) -> FileResult<Source> {
-        let id = self.id;
-        self.source.get_or_init(
-            || read(id, main, main_source, root, packages),
-            |data, prev| {
-                let text = decode_utf8(&data)?;
-                if let Some(mut prev) = prev {
-                    prev.replace(text);
-                    Ok(prev)
-                } else {
-                    Ok(Source::new(id, text.into()))
-                }
-            },
-        )
-    }
-
-    fn file(
-        &mut self,
-        main: FileId,
-        main_source: &Arc<RwLock<String>>,
-        root: &Path,
-        packages: &PackageStorage,
-    ) -> FileResult<Bytes> {
-        let id = self.id;
-        self.file.get_or_init(
-            || read(id, main, main_source, root, packages),
-            |data, _| Ok(Bytes::new(data)),
-        )
-    }
-}
-
-struct SlotCell<T> {
-    data: Option<FileResult<T>>,
-    fingerprint: u128,
-    accessed: bool,
-}
-
-impl<T: Clone> SlotCell<T> {
-    fn new() -> Self {
-        Self {
-            data: None,
-            fingerprint: 0,
-            accessed: false,
-        }
-    }
-
-    fn reset(&mut self) {
-        self.accessed = false;
-    }
-
-    fn get_or_init(
-        &mut self,
-        load: impl FnOnce() -> FileResult<Vec<u8>>,
-        f: impl FnOnce(Vec<u8>, Option<T>) -> FileResult<T>,
-    ) -> FileResult<T> {
-        if std::mem::replace(&mut self.accessed, true) {
-            if let Some(data) = &self.data {
-                return data.clone();
-            }
-        }
-
-        let result = load();
-        let fingerprint = typst::utils::hash128(&result);
-
-        if std::mem::replace(&mut self.fingerprint, fingerprint) == fingerprint {
-            if let Some(data) = &self.data {
-                return data.clone();
-            }
-        }
-
-        let prev = self.data.take().and_then(Result::ok);
-        let value = result.and_then(|data| f(data, prev));
-        self.data = Some(value.clone());
-        value
-    }
-}
-
-fn read(
-    id: FileId,
-    main: FileId,
-    main_source: &Arc<RwLock<String>>,
-    root: &Path,
-    packages: &PackageStorage,
-) -> FileResult<Vec<u8>> {
-    if id == main {
-        return Ok(main_source.read().as_bytes().to_vec());
-    }
-    read_from_disk(&system_path(root, id, packages)?)
-}
-
-fn system_path(project_root: &Path, id: FileId, packages: &PackageStorage) -> FileResult<PathBuf> {
-    let buf;
-    let mut root = project_root;
-    if let Some(spec) = id.package() {
-        let mut sink = ProgressSink;
-        buf = packages.prepare_package(spec, &mut sink)?;
-        root = &buf;
-    }
-    id.vpath().resolve(root).ok_or(FileError::AccessDenied)
-}
-
-fn read_from_disk(path: &Path) -> FileResult<Vec<u8>> {
-    let f = |e| FileError::from_io(e, path);
-    if std::fs::metadata(path).map_err(f)?.is_dir() {
-        Err(FileError::IsDirectory)
-    } else {
-        std::fs::read(path).map_err(f)
-    }
-}
-
-fn decode_utf8(buf: &[u8]) -> FileResult<&str> {
-    Ok(std::str::from_utf8(
-        buf.strip_prefix(b"\xef\xbb\xbf").unwrap_or(buf),
-    )?)
 }

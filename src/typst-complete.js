@@ -41,7 +41,7 @@ const FUNCTIONS = [
   // Lists
   ["list", "list[${1:item}]", "Bullet list"],
   ["enum", "enum[${1:item}]", "Numbered list"],
-  ["terms", "terms((${1:term}: [${2:def}]))", "Term list"],
+  ["terms", "terms(terms.item[${1:term}][${2:description}])", "Term list"],
 
   // Refs & navigation
   ["label", 'label("${1:name}")', "Label"],
@@ -51,12 +51,14 @@ const FUNCTIONS = [
   ["cite", "cite(<${1:key}>)", "Citation"],
   ["bibliography", 'bibliography("${1:refs.bib}")', "Bibliography"],
   ["outline", "outline()", "Table of contents"],
+  ["title", "title[${1:Title}]", "Document title"],
 
   // Layout breaks
   ["pagebreak", "pagebreak()", "Page break"],
   ["colbreak", "colbreak()", "Column break"],
   ["linebreak", "linebreak()", "Line break"],
   ["parbreak", "parbreak()", "Paragraph break"],
+  ["divider", "divider()", "Thematic break"],
 
   // Embeds
   ["image", 'image("${1:path}")', "Image"],
@@ -71,7 +73,11 @@ const FUNCTIONS = [
   ["circle", "circle(radius: ${1:1cm})", "Circle"],
   ["ellipse", "ellipse(width: ${1:2cm}, height: ${2:1cm})", "Ellipse"],
   ["polygon", "polygon(${1:(0pt, 0pt), (1cm, 0pt), (0pt, 1cm)})", "Polygon"],
-  ["path", "path(${1:(0pt, 0pt), (1cm, 1cm)})", "Path"],
+  [
+    "curve",
+    "curve(\n  curve.move((${1:0pt}, ${2:0pt})),\n  curve.line((${3:1cm}, ${4:1cm})),\n)",
+    "Curve (lines and Béziers)",
+  ],
 
   // Math (in code position)
   ["math.equation", "math.equation(${1:body})", "Math equation"],
@@ -79,7 +85,8 @@ const FUNCTIONS = [
   // State / metadata
   ["counter", 'counter("${1:name}")', "Counter"],
   ["state", 'state("${1:name}", ${2:initial})', "State"],
-  ["locate", "locate(${1:loc} => ${2:body})", "Locate"],
+  ["context", "context ${1:counter(page).get().first()}", "Contextual content"],
+  ["locate", "context locate(<${1:label}>).page()", "Page of a label"],
   ["query", "query(${1:selector})", "Query"],
   ["measure", "measure(${1:content})", "Measure"],
 
@@ -88,6 +95,10 @@ const FUNCTIONS = [
   ["repr", "repr(${1:value})", "Debug repr"],
   ["eval", 'eval("${1:expr}")', "Evaluate"],
   ["read", 'read("${1:file}")', "Read file"],
+
+  // Bundle export: several output files from one project
+  ["document", 'document("${1:index.html}")[${2:body}]', "Output document (bundle)"],
+  ["asset", 'asset("${1:styles.css}", read("${2:styles.css}"))', "Output asset (bundle)"],
 ];
 
 // Math-mode shortcuts: typed as bare identifiers between `$...$`. Typst
@@ -152,31 +163,31 @@ const MATH_SYMBOLS = [
   "dot",
   "ast",
   "star",
-  "circ",
+  "compose",
   "bullet",
-  "oplus",
-  "ominus",
-  "otimes",
-  "odot",
-  "leq",
-  "geq",
-  "neq",
+  "plus.o",
+  "minus.o",
+  "times.o",
+  "dot.o",
+  "lt.eq",
+  "gt.eq",
+  "eq.not",
   "approx",
   "equiv",
   "prop",
-  "sim",
-  "simeq",
+  "tilde.op",
+  "tilde.eq",
   "subset",
   "supset",
-  "subseteq",
-  "supseteq",
+  "subset.eq",
+  "supset.eq",
   "in",
-  "notin",
-  "ni",
+  "in.not",
+  "in.rev",
   "union",
-  "sect",
+  "inter",
   "without",
-  "compl",
+  "complement",
   // Big operators
   "sum",
   "product",
@@ -191,12 +202,9 @@ const MATH_SYMBOLS = [
   "sup",
   "inf",
   // Calculus
-  "diff",
   "dif",
   "partial",
   "nabla",
-  "grad",
-  "curl",
   // Arrows
   "arrow",
   "arrow.r",
@@ -208,10 +216,8 @@ const MATH_SYMBOLS = [
   "arrow.r.double",
   "arrow.l.double",
   "mapsto",
-  "to",
   // Constants & sets
   "infinity",
-  "infty",
   "emptyset",
   "RR",
   "NN",
@@ -263,10 +269,7 @@ const MATH_SYMBOLS = [
   "hat",
   "tilde",
   "bar",
-  "dot",
-  "ddot",
-  "arrow",
-  "vec",
+  "dot.double",
   "underbrace",
   "overbrace",
   "underline",

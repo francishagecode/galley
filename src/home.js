@@ -1,0 +1,495 @@
+// The projects screen: shown whenever no document is open. Recent and pinned
+// projects with a thumbnail of their first page, the ways to start something
+// new, and the New Project dialog.
+
+import { createProject, open, paths, projects, reveal, ask } from "./platform.js";
+import { TEMPLATES } from "./templates.js";
+import { showContextMenu, fuzzyScore, timeAgo } from "./ui.js";
+
+const PARENT_KEY = "galley.newProjectParent";
+
+const ICONS = {
+  pin: '<svg viewBox="0 0 24 24"><path d="M9 4h6l-1 5 4 4H6l4-4z"/><path d="M12 13v7"/></svg>',
+  close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  folder:
+    '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  file: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>',
+};
+
+/** Icons for the template cards: a sketch of each kind of page. */
+const TEMPLATE_ART = {
+  blank:
+    '<svg viewBox="0 0 40 52"><rect x="1" y="1" width="38" height="50" rx="2"/><path d="M8 10h14"/></svg>',
+  article:
+    '<svg viewBox="0 0 40 52"><rect x="1" y="1" width="38" height="50" rx="2"/><path d="M12 8h16M14 12h12M8 18h24M8 22h24M8 26h18M8 32h24M8 36h24M8 40h20"/></svg>',
+  book: '<svg viewBox="0 0 40 52"><rect x="5" y="1" width="34" height="50" rx="2"/><path d="M1 5v44a2 2 0 0 0 2 2h2"/><path d="M13 16h18M16 22h12"/></svg>',
+  letter:
+    '<svg viewBox="0 0 40 52"><rect x="1" y="1" width="38" height="50" rx="2"/><path d="M24 7h9M24 10h9M7 16h10M7 19h10M8 26h24M8 30h24M8 34h18M8 42h9"/></svg>',
+};
+
+/**
+ * Wires up the projects screen in index.html. The callbacks open things;
+ * `openProject` gets a record from `projects.list()`.
+ */
+const MARK =
+  '<svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>';
+
+const ACTIONS = [
+  {
+    id: "home-new",
+    title: "New project",
+    detail: "From a template",
+    keys: "Ctrl N",
+    icon: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  },
+  {
+    id: "home-open-folder",
+    title: "Open folder",
+    detail: "A project on disk",
+    keys: "Ctrl Shift O",
+    icon: ICONS.folder,
+  },
+  {
+    id: "home-open-file",
+    title: "Open file",
+    detail: "A single .typ file",
+    keys: "Ctrl O",
+    icon: ICONS.file,
+  },
+  {
+    id: "home-scratch",
+    title: "Scratch document",
+    detail: "Try something out",
+    keys: "",
+    icon: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>',
+  },
+];
+
+function buildHome() {
+  const home = document.createElement("section");
+  home.id = "home";
+  home.className = "home";
+  home.hidden = true;
+  home.setAttribute("aria-label", "Projects");
+  home.innerHTML = `
+    <div class="home-titlebar" aria-hidden="true"></div>
+    <div class="home-inner">
+      <header class="home-header">
+        <span class="home-mark" aria-hidden="true">${MARK}</span>
+        <h1>Galley</h1>
+      </header>
+      <div class="home-actions">
+        ${ACTIONS.map(
+          (a) => `
+          <button id="${a.id}" class="home-action">
+            <span class="home-action-icon">${a.icon}</span>
+            <span class="home-action-text"><b>${a.title}</b><small>${a.detail}</small></span>
+            ${a.keys ? `<kbd>${a.keys}</kbd>` : ""}
+          </button>`,
+        ).join("")}
+      </div>
+      <div class="home-search-row">
+        <input id="home-search" class="home-search" type="search" placeholder="Filter projects" spellcheck="false" aria-label="Filter projects" />
+      </div>
+      <section id="home-pinned-wrap" class="home-section" hidden>
+        <h2>Pinned</h2>
+        <div id="home-pinned" class="project-grid"></div>
+      </section>
+      <section id="home-recent-wrap" class="home-section" hidden>
+        <h2>Recent</h2>
+        <div id="home-recent" class="project-grid"></div>
+      </section>
+      <p id="home-empty" class="home-empty" hidden>
+        Projects you open show up here, with a preview of their first page.
+      </p>
+      <p id="home-no-match" class="home-empty" hidden>No projects match.</p>
+    </div>`;
+  document.body.appendChild(home);
+  return home;
+}
+
+/**
+ * Builds the projects screen. The callbacks open things; `openProject` gets a
+ * record from `projects.list()` (or `{ kind, id }` for a new project).
+ */
+export function createHome({ openProject, openFolder, openFile, openScratch }) {
+  const homeEl = buildHome();
+  const searchEl = document.getElementById("home-search");
+  const pinnedWrap = document.getElementById("home-pinned-wrap");
+  const pinnedEl = document.getElementById("home-pinned");
+  const recentWrap = document.getElementById("home-recent-wrap");
+  const recentEl = document.getElementById("home-recent");
+  const emptyEl = document.getElementById("home-empty");
+  const noMatchEl = document.getElementById("home-no-match");
+  let records = [];
+
+  document.getElementById("home-new").addEventListener("click", () => newProject());
+  document.getElementById("home-open-folder").addEventListener("click", () => openFolder());
+  document.getElementById("home-open-file").addEventListener("click", () => openFile());
+  document.getElementById("home-scratch").addEventListener("click", () => openScratch());
+
+  searchEl.addEventListener("input", render);
+  searchEl.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && searchEl.value) {
+      e.preventDefault();
+      searchEl.value = "";
+      render();
+    } else if (e.key === "Enter") {
+      const first = homeEl.querySelector(".project-card");
+      if (first) activate(byId(first.dataset.id));
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      homeEl.querySelector(".project-card")?.focus();
+    }
+  });
+
+  // "/" or just typing on the screen goes to the filter box.
+  homeEl.addEventListener("keydown", (e) => {
+    if (e.target === searchEl || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "/" || (e.key.length === 1 && /\S/.test(e.key) && !e.target.closest("input"))) {
+      if (e.key === "/") e.preventDefault();
+      searchEl.focus();
+    }
+  });
+
+  const byId = (id) => records.find((r) => r.id === id);
+
+  async function refresh() {
+    try {
+      records = await projects.list();
+    } catch (e) {
+      console.warn("listing projects failed:", e);
+      records = [];
+    }
+    render();
+  }
+
+  function render() {
+    const query = searchEl.value.trim();
+    const visible = records
+      .map((r) => ({ r, score: fuzzyScore(query, `${r.name} ${r.location}`) }))
+      .filter((x) => x.score >= 0)
+      .sort((a, b) => (query ? b.score - a.score : 0))
+      .map((x) => x.r);
+    const pinned = visible.filter((r) => r.pinned);
+    const recent = visible.filter((r) => !r.pinned);
+    pinnedEl.replaceChildren(...pinned.map(card));
+    recentEl.replaceChildren(...recent.map(card));
+    pinnedWrap.hidden = pinned.length === 0;
+    recentWrap.hidden = recent.length === 0;
+    emptyEl.hidden = records.length > 0;
+    noMatchEl.hidden = records.length === 0 || visible.length > 0;
+    searchEl.parentElement.hidden = records.length < 2;
+  }
+
+  function card(r) {
+    const el = document.createElement("div");
+    el.className = "project-card";
+    el.classList.toggle("is-missing", !r.exists);
+    el.classList.toggle("is-pinned", r.pinned);
+    el.tabIndex = 0;
+    el.setAttribute("role", "button");
+    el.dataset.id = r.id;
+    el.title = r.id;
+
+    const thumb = document.createElement("div");
+    thumb.className = "project-thumb";
+    if (r.thumb && r.exists) {
+      const img = new Image();
+      img.alt = "";
+      img.draggable = false;
+      img.src = r.thumb;
+      img.onerror = () => img.replaceWith(placeholder(r));
+      thumb.appendChild(img);
+    } else {
+      thumb.appendChild(placeholder(r));
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "project-meta";
+    const name = document.createElement("div");
+    name.className = "project-name";
+    name.innerHTML = r.kind === "file" ? ICONS.file : ICONS.folder;
+    name.append(r.name);
+    const where = document.createElement("div");
+    where.className = "project-path";
+    where.textContent = r.location;
+    const when = document.createElement("div");
+    when.className = "project-time";
+    when.textContent = r.exists ? timeAgo(r.lastOpened) : "Not found";
+    meta.append(name, where, when);
+
+    const tools = document.createElement("div");
+    tools.className = "project-tools";
+    tools.append(
+      tool(ICONS.pin, r.pinned ? "Unpin" : "Pin to top", "pin", () => setPinned(r, !r.pinned)),
+      tool(ICONS.close, "Remove from recents", "remove", () => remove(r)),
+    );
+
+    el.append(thumb, meta, tools);
+    el.addEventListener("click", () => activate(r));
+    el.addEventListener("keydown", (e) => onCardKey(e, r, el));
+    el.addEventListener("contextmenu", (e) =>
+      showContextMenu(e, [
+        { label: "Open", action: () => activate(r), disabled: !r.exists },
+        { label: r.pinned ? "Unpin" : "Pin to Top", action: () => setPinned(r, !r.pinned) },
+        { label: "Show in File Manager", action: () => reveal(r.id), disabled: !r.exists },
+        "-",
+        { label: "Remove from Recents", action: () => remove(r) },
+      ]),
+    );
+    return el;
+  }
+
+  function placeholder(r) {
+    const el = document.createElement("div");
+    el.className = "thumb-empty";
+    el.textContent =
+      r.name
+        .replace(/\.typ$/i, "")
+        .slice(0, 1)
+        .toUpperCase() || "?";
+    return el;
+  }
+
+  function tool(icon, label, cls, action) {
+    const b = document.createElement("button");
+    b.className = `card-tool ${cls}`;
+    b.innerHTML = icon;
+    b.setAttribute("aria-label", label);
+    b.dataset.tip = label;
+    b.tabIndex = -1;
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      action();
+    });
+    return b;
+  }
+
+  function onCardKey(e, r, el) {
+    if (e.target !== el) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      activate(r);
+    } else if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      remove(r);
+    } else if (e.key.startsWith("Arrow")) {
+      e.preventDefault();
+      moveFocus(el, e.key);
+    }
+  }
+
+  // Arrow keys move to the nearest card in that direction.
+  function moveFocus(from, key) {
+    const a = from.getBoundingClientRect();
+    const cx = a.left + a.width / 2;
+    const cy = a.top + a.height / 2;
+    let best = null;
+    let bestDist = Infinity;
+    for (const el of homeEl.querySelectorAll(".project-card")) {
+      if (el === from) continue;
+      const b = el.getBoundingClientRect();
+      const dx = b.left + b.width / 2 - cx;
+      const dy = b.top + b.height / 2 - cy;
+      const ok =
+        (key === "ArrowRight" && dx > 1 && Math.abs(dy) < a.height / 2) ||
+        (key === "ArrowLeft" && dx < -1 && Math.abs(dy) < a.height / 2) ||
+        (key === "ArrowDown" && dy > 1) ||
+        (key === "ArrowUp" && dy < -1);
+      const dist = Math.abs(dx) + Math.abs(dy) * 2;
+      if (ok && dist < bestDist) {
+        best = el;
+        bestDist = dist;
+      }
+    }
+    if (best) best.focus();
+    else if (key === "ArrowUp") searchEl.focus();
+  }
+
+  async function activate(r) {
+    if (!r) return;
+    if (!r.exists) {
+      const drop = await ask({
+        message: `“${r.name}” can't be found.`,
+        detail: `It was at ${r.id}. It may have been moved, renamed or deleted.`,
+        confirm: "Remove from Recents",
+        cancel: "Keep",
+      });
+      if (drop) remove(r);
+      return;
+    }
+    openProject(r);
+  }
+
+  async function setPinned(r, pinned) {
+    await projects.update(r.id, { pinned });
+    refresh();
+  }
+
+  async function remove(r) {
+    await projects.remove(r.id);
+    records = records.filter((x) => x !== r);
+    render();
+  }
+
+  /* ---- New project ---------------------------------------------------- */
+
+  async function newProject() {
+    let parent;
+    try {
+      parent = localStorage.getItem(PARENT_KEY);
+    } catch {}
+    if (!parent) parent = (await paths()).documents;
+    let template = TEMPLATES[0];
+
+    const scrim = document.createElement("div");
+    scrim.className = "modal-scrim";
+    const dialog = document.createElement("form");
+    dialog.className = "modal new-project";
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-label", "New project");
+    dialog.innerHTML = `
+      <h2>New project</h2>
+      <div class="template-grid" role="radiogroup" aria-label="Template"></div>
+      <label class="field">
+        <span>Name</span>
+        <input name="name" required spellcheck="false" autocomplete="off" />
+      </label>
+      <div class="field">
+        <span>Location</span>
+        <div class="location">
+          <span class="location-path"></span>
+          <button type="button" class="ghost-btn" data-action="browse">Change…</button>
+        </div>
+      </div>
+      <p class="modal-error" role="alert" hidden></p>
+      <div class="modal-actions">
+        <button type="button" class="ghost-btn" data-action="cancel">Cancel</button>
+        <button type="submit" class="primary-btn">Create</button>
+      </div>`;
+    scrim.appendChild(dialog);
+    document.body.appendChild(scrim);
+
+    const grid = dialog.querySelector(".template-grid");
+    const nameEl = dialog.querySelector("input[name=name]");
+    const pathEl = dialog.querySelector(".location-path");
+    const errorEl = dialog.querySelector(".modal-error");
+    let nameTouched = false;
+
+    for (const t of TEMPLATES) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "template-card";
+      b.setAttribute("role", "radio");
+      b.dataset.id = t.id;
+      b.innerHTML = `<span class="template-art">${TEMPLATE_ART[t.id] ?? ""}</span>`;
+      const label = document.createElement("span");
+      label.className = "template-label";
+      label.textContent = t.label;
+      const desc = document.createElement("span");
+      desc.className = "template-desc";
+      desc.textContent = t.description;
+      b.append(label, desc);
+      b.addEventListener("click", () => choose(t));
+      b.addEventListener("dblclick", () => dialog.requestSubmit());
+      grid.appendChild(b);
+    }
+
+    function choose(t) {
+      template = t;
+      for (const b of grid.children) {
+        b.setAttribute("aria-checked", String(b.dataset.id === t.id));
+        b.classList.toggle("is-active", b.dataset.id === t.id);
+      }
+      if (!nameTouched) nameEl.value = t.name;
+      showPath();
+    }
+
+    function showPath() {
+      const name = nameEl.value.trim();
+      pathEl.textContent = name ? `${parent.replace(/[\\/]$/, "")}/${name}` : parent;
+      pathEl.title = pathEl.textContent;
+    }
+
+    nameEl.addEventListener("input", () => {
+      nameTouched = true;
+      errorEl.hidden = true;
+      showPath();
+    });
+
+    function close() {
+      scrim.remove();
+      document.removeEventListener("keydown", onKey, true);
+    }
+    function onKey(e) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+      }
+    }
+    document.addEventListener("keydown", onKey, true);
+
+    dialog.addEventListener("click", async (e) => {
+      const action = e.target.closest("[data-action]")?.dataset.action;
+      if (action === "cancel") close();
+      if (action === "browse") {
+        const chosen = await open({
+          directory: true,
+          defaultPath: parent,
+          title: "Create the project in…",
+        });
+        if (chosen) {
+          parent = chosen;
+          showPath();
+        }
+      }
+    });
+    scrim.addEventListener("pointerdown", (e) => {
+      if (e.target === scrim) close();
+    });
+
+    dialog.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const submit = dialog.querySelector("[type=submit]");
+      submit.disabled = true;
+      try {
+        const root = await createProject({ parent, name: nameEl.value, files: template.files });
+        try {
+          localStorage.setItem(PARENT_KEY, parent);
+        } catch {}
+        close();
+        openProject({ kind: "folder", id: root });
+      } catch (err) {
+        errorEl.textContent = String(err);
+        errorEl.hidden = false;
+        submit.disabled = false;
+        nameEl.focus();
+      }
+    });
+
+    choose(template);
+    nameEl.focus();
+    nameEl.select();
+  }
+
+  return {
+    show() {
+      homeEl.hidden = false;
+      document.body.classList.add("home-visible");
+      searchEl.value = "";
+      refresh().then(() => {
+        if (homeEl.hidden) return;
+        (homeEl.querySelector(".project-card") ?? document.getElementById("home-new")).focus();
+      });
+    },
+    hide() {
+      homeEl.hidden = true;
+      document.body.classList.remove("home-visible");
+    },
+    get visible() {
+      return !homeEl.hidden;
+    },
+    newProject,
+  };
+}

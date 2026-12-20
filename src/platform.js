@@ -7,8 +7,41 @@ export const invoke = (command, args) => window.galley.invoke(command, args);
 export const open = (options) => window.galley.open(options);
 export const save = (options) => window.galley.save(options);
 
-/** A native question (`{ message, detail, confirm, cancel }`); true when `confirm` is chosen. */
+/**
+ * A native question. With `{ message, detail, confirm, cancel }`, true when
+ * `confirm` is chosen; with `buttons` instead, the chosen index (the last
+ * button cancels).
+ */
 export const ask = (options) => window.galley.ask(options);
+
+/** Shows a file or folder in the system file manager. */
+export const reveal = (path) => window.galley.reveal(path);
+
+/** `{ documents, home }` folders. */
+export const paths = () => window.galley.paths();
+
+/**
+ * Creates the folder `<parent>/<name>` holding `files` (relative path → text);
+ * resolves to the folder. Rejects with a message if it already exists.
+ */
+export const createProject = (options) => window.galley.createProject(options);
+
+/** Recent projects, kept by the main process (see electron/projects.js). */
+export const projects = {
+  /** All of them: pinned first, then most recent, each with `exists` and `thumb`. */
+  list: () => window.galley.projects("list"),
+  /** Records `{ kind: "folder" | "file", path }` as opened; resolves to its record. */
+  open: (target) => window.galley.projects("open", target),
+  /** The project open at last quit, or null. */
+  session: () => window.galley.projects("session"),
+  /** Nothing is open any more (the projects screen is showing). */
+  close: () => window.galley.projects("close"),
+  /** Changes `pinned`, `entry` or `state` (merged). */
+  update: (id, patch) => window.galley.projects("update", id, patch),
+  remove: (id) => window.galley.projects("remove", id),
+  /** Saves a page of the last compile as the project's thumbnail. */
+  thumbnail: (id, pageHash) => window.galley.projects("thumbnail", id, pageHash),
+};
 
 /** Watches a folder (null to stop) for changes made outside Galley. */
 export const watch = (root) => window.galley.watch(root);
@@ -21,6 +54,13 @@ export const takeLaunchTarget = () => window.galley.takeLaunchTarget();
 
 /** Calls back with `{ root, file }` when `galley <path>` is run while Galley is open. */
 export const onOpenRequest = (callback) => window.galley.onOpenRequest(callback);
+
+/**
+ * Calls back when the window is asked to close. Closing waits until
+ * `closeWindow()` is called, so unsaved edits can be saved or asked about.
+ */
+export const onCloseRequested = (callback) => window.galley.onCloseRequested(callback);
+export const closeWindow = () => window.galley.closeWindow();
 
 /** URL of a preview page image rasterized by the engine (`<hash>-<width>.png`). */
 export const pageImageUrl = (name) => `galley-page://localhost/${name}`;

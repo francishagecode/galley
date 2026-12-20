@@ -2,18 +2,28 @@
 // src/platform.js.
 const { contextBridge, ipcRenderer } = require("electron");
 
+// For channels that answer { value } or { error } (see `handle` in main.js).
+async function call(channel, ...args) {
+  const result = await ipcRenderer.invoke(channel, ...args);
+  if ("error" in result) throw result.error;
+  return result.value;
+}
+
 contextBridge.exposeInMainWorld("galley", {
-  invoke: async (command, args) => {
-    const result = await ipcRenderer.invoke("galley:invoke", command, args);
-    if ("error" in result) throw result.error;
-    return result.value;
-  },
+  invoke: (command, args) => call("galley:invoke", command, args),
   open: (options) => ipcRenderer.invoke("galley:open", options),
   save: (options) => ipcRenderer.invoke("galley:save", options),
   ask: (options) => ipcRenderer.invoke("galley:ask", options),
+  reveal: (target) => ipcRenderer.invoke("galley:reveal", target),
+  paths: () => ipcRenderer.invoke("galley:paths"),
+  createProject: (options) => call("galley:create-project", options),
+  projects: (method, ...args) => call("galley:projects", method, ...args),
   watch: (root) => ipcRenderer.invoke("galley:watch", root),
   onFilesChanged: (callback) =>
     ipcRenderer.on("galley:files-changed", (_event, change) => callback(change)),
   takeLaunchTarget: () => ipcRenderer.invoke("galley:take-launch-target"),
   onOpenRequest: (callback) => ipcRenderer.on("galley:open", (_event, target) => callback(target)),
+  onCloseRequested: (callback) => ipcRenderer.on("galley:close-requested", () => callback()),
+  closeWindow: () => ipcRenderer.invoke("galley:close-window"),
+  setTitleBarColors: (colors) => ipcRenderer.send("galley:title-bar", colors),
 });
