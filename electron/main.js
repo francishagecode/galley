@@ -4,9 +4,11 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, shell } from "electron";
 import { readdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createProjectFolder, ProjectStore, THUMB_SCHEME } from "./projects.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(here, "../dist");
@@ -17,8 +19,10 @@ const isPrimary = app.requestSingleInstanceLock();
 if (!isPrimary) app.quit();
 
 const { Engine } = createRequire(import.meta.url)("../native/galley.node");
-// Cheap to create: font discovery runs on a background thread.
+// Cheap to create: the engine starts its own threads, and font discovery runs
+// on them.
 const engine = isPrimary ? new Engine(`galley/${app.getVersion()}`) : null;
+const projects = isPrimary ? new ProjectStore(app.getPath("userData")) : null;
 
 // The built app is served from app://galley/ rather than file:// so it gets a
 // stable origin (for localStorage) and a real Content-Security-Policy.
@@ -26,7 +30,7 @@ const CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'", // CodeMirror styles elements inline
-  "img-src 'self' data: blob: galley-page:",
+  `img-src 'self' data: blob: galley-page: ${THUMB_SCHEME}:`,
   "font-src 'self' data:",
   "connect-src 'self'",
   "object-src 'none'",
@@ -37,6 +41,7 @@ const CSP = [
 protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true } },
   { scheme: "galley-page", privileges: { standard: true, secure: true } },
+  { scheme: THUMB_SCHEME, privileges: { standard: true, secure: true } },
 ]);
 
 // --- Launch target ----------------------------------------------------------
@@ -111,17 +116,80 @@ ipcMain.handle("galley:save", async (event, options = {}) => {
   return canceled ? null : filePath;
 });
 
-// A question with two buttons; true when the first (`confirm`) is chosen.
+// A question. With `confirm` and `cancel`, true when `confirm` is chosen; with
+// `buttons`, the index of the chosen one (the last one cancels).
 ipcMain.handle("galley:ask", async (event, options) => {
+  const buttons = options.buttons ?? [options.confirm, options.cancel];
   const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
-    type: "question",
+    type: options.type ?? "question",
     message: options.message,
     detail: options.detail,
-    buttons: [options.confirm, options.cancel],
+    buttons,
     defaultId: 0,
-    cancelId: 1,
+    cancelId: buttons.length - 1,
   });
-  return response === 0;
+  return options.buttons ? response : response === 0;
+});
+
+ipcMain.handle("galley:reveal", (_event, target) => shell.showItemInFolder(target));
+
+ipcMain.handle("galley:close-window", (event) => {
+  BrowserWindow.fromWebContents(event.sender)?.allowClose?.();
+});
+
+// Tints the window controls drawn over the title bar to match the theme.
+// Not every platform has an overlay to tint (macOS draws its own).
+ipcMain.on("galley:title-bar", (event, { color, symbolColor } = {}) => {
+  try {
+    BrowserWindow.fromWebContents(event.sender)?.setTitleBarOverlay({
+      color,
+      symbolColor,
+      height: 44,
+    });
+  } catch {}
+});
+
+ipcMain.handle("galley:paths", () => ({
+  documents: app.getPath("documents"),
+  home: os.homedir(),
+}));
+
+// Like ipcMain.handle, but errors come back as { error } rather than a
+// rejection, so the renderer gets the plain message (see galley:invoke).
+function handle(channel, fn) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    try {
+      return { value: await fn(event, ...args) };
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
+  });
+}
+
+handle("galley:create-project", (_event, options) => createProjectFolder(options));
+
+// --- Projects ---------------------------------------------------------------
+
+// Thumbnails are the first page at card size, rasterized by the engine from
+// the last compile (so the renderer only names the page) and kept on disk.
+const THUMB_WIDTH = 480;
+
+const projectMethods = {
+  list: () => projects.list(),
+  open: (target) => projects.open(target),
+  session: () => projects.session(),
+  close: () => projects.close(),
+  update: (id, patch) => projects.update(id, patch),
+  remove: (id) => projects.remove(id),
+  thumbnail: async (id, pageHash) => {
+    if (!/^[0-9a-f]{32}$/.test(pageHash)) return;
+    projects.saveThumbnail(id, await engine.pagePng(`${pageHash}-${THUMB_WIDTH}.png`));
+  },
+};
+
+handle("galley:projects", (_event, method, ...args) => {
+  if (!Object.hasOwn(projectMethods, method)) throw new Error(`unknown method: ${method}`);
+  return projectMethods[method](...args);
 });
 
 // --- Watching ---------------------------------------------------------------
@@ -230,6 +298,15 @@ function registerProtocols() {
     });
   });
 
+  protocol.handle(THUMB_SCHEME, async (request) => {
+    const file = projects.thumbPath(new URL(request.url).pathname.slice(1));
+    const png = file && (await readFile(file).catch(() => null));
+    if (!png) return new Response(null, { status: 404 });
+    return new Response(png, {
+      headers: { "content-type": "image/png", "cache-control": "max-age=31536000, immutable" },
+    });
+  });
+
   protocol.handle("app", async (request) => {
     const file = path.join(distDir, decodeURIComponent(new URL(request.url).pathname));
     if (path.relative(distDir, file).startsWith("..")) return new Response(null, { status: 403 });
@@ -280,7 +357,11 @@ function createWindow() {
     minHeight: 500,
     title: "Galley",
     show: false, // shown once the first frame is ready, so it never flashes white
-    backgroundColor: "#303841", // the default theme's background
+    backgroundColor: "#000000", // the default theme's background
+    // The window controls sit in the app's own title bar (see src/chrome.js),
+    // tinted to match the theme through galley:title-bar.
+    titleBarStyle: "hidden",
+    titleBarOverlay: { color: "#000000", symbolColor: "#a3a3a3", height: 44 },
     // The taskbar icon on Linux; elsewhere it comes from the app bundle.
     icon: process.platform === "linux" ? path.join(here, "../build/icon.png") : undefined,
     webPreferences: {
@@ -292,7 +373,29 @@ function createWindow() {
   });
   if (state.maximized) win.maximize();
   win.once("ready-to-show", () => win.show());
-  win.on("close", () => saveWindowState(win));
+
+  // Closing asks the page first, so it can save (or ask about) unsaved
+  // edits; it answers with galley:close-window. If it doesn't answer (a hung
+  // or broken page), closing again after a moment goes through.
+  let closeAllowed = false;
+  let closeAskedAt = 0;
+  win.on("close", (event) => {
+    saveWindowState(win);
+    const contents = win.webContents;
+    if (closeAllowed || contents.isDestroyed() || contents.isCrashed()) return;
+    if (closeAskedAt && Date.now() - closeAskedAt > 3000) return;
+    event.preventDefault();
+    closeAskedAt = Date.now();
+    contents.send("galley:close-requested");
+  });
+  win.allowClose = () => {
+    closeAllowed = true;
+    win.close();
+  };
+  // A reload starts the handshake over.
+  win.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) closeAskedAt = 0;
+  });
 
   // Links open in the browser; the window itself never navigates away (e.g. to
   // a file dropped onto it), though reloading is fine.
@@ -342,6 +445,7 @@ app.on("second-instance", (_event, argv, workingDirectory) => {
 });
 
 app.on("window-all-closed", () => app.quit());
+app.on("will-quit", () => projects?.flush());
 
 app.whenReady().then(() => {
   if (!isPrimary) return;

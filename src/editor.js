@@ -22,6 +22,7 @@ import {
   closeBracketsKeymap,
 } from "@codemirror/autocomplete";
 import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
+import { setDiagnostics } from "@codemirror/lint";
 import { typstCompletions } from "./typst-complete.js";
 import { typstLanguage, typstHighlightStyle, typstWysiwygPlugin } from "./typst-language.js";
 
@@ -31,8 +32,9 @@ const lineNumbersCompartment = new Compartment();
 const tabSizeCompartment = new Compartment();
 
 // Theme uses CSS variables so the page-level color-scheme switcher
-// (theme-mariana / -monokai / -slate / -paper / -solar) retints the editor
-// too — no second source of truth for colors.
+// (theme-carbon / -mariana / -monokai / -slate / -paper / -solar) retints the
+// editor too — no second source of truth for colors. Borders, hovers and
+// surfaces use the derived tokens from styles.css (--line, --field, …).
 const themedEditor = EditorView.theme(
   {
     "&": {
@@ -42,25 +44,26 @@ const themedEditor = EditorView.theme(
       position: "relative",
     },
     ".cm-content": {
-      caretColor: "var(--fg)",
-      padding: "12px 14px 12px 6px",
+      caretColor: "var(--accent-text, var(--fg))",
+      padding: "14px 16px 14px 4px",
     },
     ".cm-gutters": {
       backgroundColor: "var(--bg)",
       color: "var(--fg-faint)",
       border: "none",
-      paddingRight: "8px",
+      paddingRight: "6px",
     },
     ".cm-lineNumbers .cm-gutterElement": {
-      padding: "0 4px 0 12px",
+      padding: "0 6px 0 14px",
+      fontVariantNumeric: "tabular-nums",
     },
-    ".cm-activeLine": { backgroundColor: "var(--accent-2)" },
+    ".cm-activeLine": { backgroundColor: "var(--field)" },
     ".cm-activeLineGutter": {
       backgroundColor: "transparent",
-      color: "var(--fg-dim)",
+      color: "var(--fg)",
     },
     ".cm-cursor, .cm-dropCursor": {
-      borderLeftColor: "var(--accent)",
+      borderLeftColor: "var(--accent-text, var(--accent))",
       borderLeftWidth: "2px",
     },
     "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
@@ -68,39 +71,42 @@ const themedEditor = EditorView.theme(
     },
     ".cm-matchingBracket, .cm-nonmatchingBracket": {
       backgroundColor: "var(--accent-2)",
-      outline: "1px solid var(--accent)",
+      outline: "1px solid var(--accent-3)",
+      borderRadius: "2px",
     },
     ".cm-tooltip.cm-tooltip-autocomplete": {
       backgroundColor: "var(--bg-elev)",
-      border: "1px solid var(--border)",
-      borderRadius: "var(--r-md)",
-      boxShadow: "0 10px 28px rgba(0,0,0,0.45), 0 2px 6px rgba(0,0,0,0.25)",
+      border: "1px solid var(--line)",
+      borderRadius: "10px",
+      boxShadow: "var(--shadow-pop)",
       color: "var(--fg)",
       fontFamily: "var(--ed-font)",
-      fontSize: "12px",
-      padding: "2px",
+      fontSize: "12.5px",
+      padding: "4px",
+      overflow: "hidden",
     },
     ".cm-tooltip.cm-tooltip-autocomplete > ul": {
-      maxHeight: "260px",
+      maxHeight: "280px",
       fontFamily: "inherit",
     },
     ".cm-tooltip.cm-tooltip-autocomplete > ul > li": {
-      padding: "3px 8px",
-      borderRadius: "3px",
+      padding: "5px 8px",
+      borderRadius: "6px",
+      lineHeight: "1.35",
     },
     ".cm-tooltip-autocomplete ul li[aria-selected]": {
-      backgroundColor: "var(--accent-2)",
+      backgroundColor: "var(--pressed)",
       color: "var(--fg)",
     },
     ".cm-completionLabel": { color: "var(--fg)" },
     ".cm-completionDetail": {
-      color: "var(--fg-dim)",
+      color: "var(--fg-faint)",
       fontStyle: "normal",
       marginLeft: "12px",
     },
     ".cm-completionMatchedText": {
       textDecoration: "none",
-      color: "var(--accent)",
+      color: "var(--accent-text, var(--accent))",
       fontWeight: "600",
     },
     ".cm-completionIcon": {
@@ -120,7 +126,7 @@ const themedEditor = EditorView.theme(
     ".cm-panels.cm-panels-top": {
       position: "absolute",
       top: "0 !important",
-      marginTop: "24px",
+      marginTop: "16px",
       left: "50%",
       transform: "translateX(-50%)",
       zIndex: "10",
@@ -133,18 +139,18 @@ const themedEditor = EditorView.theme(
       pointerEvents: "auto",
     },
     ".cm-panel.cm-search": {
-      padding: "20px 24px",
+      padding: "12px 14px",
       display: "flex",
       flexWrap: "wrap",
       alignItems: "center",
-      gap: "12px",
-      minWidth: "560px",
-      fontFamily: "-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif",
+      gap: "8px",
+      minWidth: "520px",
+      fontFamily: "var(--font-ui)",
       fontSize: "12px",
       backgroundColor: "var(--bg-elev)",
-      border: "1px solid var(--border)",
-      borderRadius: "var(--r-lg)",
-      boxShadow: "0 12px 32px rgba(0,0,0,0.4), 0 2px 8px rgba(0,0,0,0.28)",
+      border: "1px solid var(--line)",
+      borderRadius: "var(--r-xl, 12px)",
+      boxShadow: "var(--shadow-pop)",
     },
     ".cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-search label": {
       margin: "0",
@@ -154,42 +160,46 @@ const themedEditor = EditorView.theme(
       fontSize: "12px",
       display: "inline-flex",
       alignItems: "center",
-      gap: "4px",
+      gap: "5px",
+      cursor: "pointer",
+    },
+    ".cm-search input[type=checkbox]": {
+      accentColor: "var(--accent)",
     },
     ".cm-textfield": {
-      backgroundColor: "var(--bg-elev-2)",
+      backgroundColor: "var(--field)",
       color: "var(--fg)",
-      border: "1px solid var(--border)",
-      borderRadius: "var(--r-sm)",
-      padding: "7px 12px",
-      fontSize: "12px",
+      border: "1px solid var(--field-line)",
+      borderRadius: "var(--r-md)",
+      padding: "6px 10px",
+      fontSize: "12.5px",
       fontFamily: "var(--ed-font)",
       outline: "none",
-      minWidth: "260px",
+      minWidth: "240px",
+      transition: "border-color 0.12s ease, box-shadow 0.12s ease",
     },
     ".cm-textfield:focus": {
       borderColor: "var(--accent)",
-      boxShadow: "0 0 0 1px var(--accent-3)",
+      boxShadow: "0 0 0 3px var(--accent-2)",
     },
     ".cm-button": {
-      backgroundColor: "var(--bg-elev-2)",
+      backgroundColor: "var(--field)",
       color: "var(--fg)",
-      border: "1px solid var(--border)",
-      borderRadius: "var(--r-sm)",
-      padding: "5px 12px",
+      border: "1px solid var(--field-line)",
+      borderRadius: "var(--r-md)",
+      padding: "5px 10px",
+      fontFamily: "var(--font-ui)",
       fontSize: "12px",
       fontWeight: "500",
       cursor: "pointer",
       backgroundImage: "none",
     },
     ".cm-button:hover": {
-      backgroundColor: "var(--bg-elev-3)",
-      borderColor: "var(--border-strong)",
+      backgroundColor: "var(--pressed)",
+      borderColor: "var(--line-strong)",
     },
     ".cm-button:active": {
-      backgroundColor: "var(--accent-2)",
-      color: "var(--accent)",
-      borderColor: "var(--accent)",
+      backgroundColor: "var(--chip)",
       backgroundImage: "none",
     },
     ".cm-panel.cm-search [name=close]": {
@@ -203,6 +213,34 @@ const themedEditor = EditorView.theme(
     ".cm-panel.cm-search [name=close]:hover": {
       color: "var(--fg)",
     },
+    // Compile errors and warnings (see showDiagnostics).
+    ".cm-lintRange-error, .cm-lintRange-warning": {
+      backgroundImage: "none",
+      textDecoration: "underline wavy",
+      textDecorationSkipInk: "none",
+      textUnderlineOffset: "3px",
+      textDecorationThickness: "1px",
+    },
+    ".cm-lintRange-error": { textDecorationColor: "var(--error)" },
+    ".cm-lintRange-warning": { textDecorationColor: "var(--warn, #e0a84a)" },
+    ".cm-tooltip.cm-tooltip-lint": {
+      backgroundColor: "var(--bg-elev)",
+      border: "1px solid var(--border)",
+      borderRadius: "var(--r-md)",
+      boxShadow: "0 10px 28px rgba(0,0,0,0.45), 0 2px 6px rgba(0,0,0,0.25)",
+      color: "var(--fg)",
+      padding: "2px",
+      maxWidth: "520px",
+    },
+    ".cm-diagnostic": {
+      padding: "5px 9px 5px 8px",
+      fontFamily: "-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif",
+      fontSize: "12.5px",
+      lineHeight: "1.45",
+      whiteSpace: "pre-wrap",
+    },
+    ".cm-diagnostic-error": { borderLeft: "3px solid var(--error)" },
+    ".cm-diagnostic-warning": { borderLeft: "3px solid var(--warn, #e0a84a)" },
   },
   { dark: true },
 );
@@ -244,6 +282,7 @@ function buildExtensions(onChange, opts) {
     EditorView.lineWrapping,
     EditorView.updateListener.of((update) => {
       if (update.docChanged) onChange(update);
+      if (update.docChanged || update.selectionSet) opts.onCursor?.(update);
     }),
   ];
 }
@@ -258,6 +297,14 @@ export function createEditorState(initialDoc, onChange, opts = {}) {
 export function createEditor(parent, initialDoc, onChange, opts = {}) {
   const state = createEditorState(initialDoc, onChange, opts);
   return new EditorView({ state, parent });
+}
+
+/**
+ * Shows compile diagnostics (`{ from, to, severity, message }`, offsets into
+ * the current text) as squiggles with hover messages, replacing earlier ones.
+ */
+export function showDiagnostics(view, diagnostics) {
+  view.dispatch(setDiagnostics(view.state, diagnostics));
 }
 
 export function setLineNumbers(view, on) {

@@ -1,0 +1,949 @@
+/* =====================================================================
+   Projects screen, quick pick, context menu, dialogs, diagnostics and
+   preview sync. Built on the tokens and look of styles.css (T3 Code's
+   quiet dark): hairline borders, #141414 surfaces, one blue accent.
+   --------------------------------------------------------------------- */
+
+/* Hidden until boot picks the projects screen or a project, so the default
+   document never flashes. */
+body.booting #app,
+body.home-visible #app {
+  visibility: hidden;
+}
+
+/* ---------------------------------------------------------------------
+   Projects screen
+   --------------------------------------------------------------------- */
+
+.home {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  overflow-y: auto;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.home[hidden] {
+  display: none;
+}
+
+/* The window has no native frame: this strip drags it and keeps clear of
+   the window buttons drawn over the top-right corner. */
+.home-titlebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  height: var(--topbar-h);
+  background: linear-gradient(var(--bg) 55%, transparent);
+  -webkit-app-region: drag;
+}
+
+.home-inner {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: calc(var(--topbar-h) + 64px) 40px 64px;
+}
+
+/* centred hero, like T3 Code's "What should we build?" */
+.home-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 36px;
+  text-align: center;
+}
+
+.home-mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 18%),
+    0 8px 24px -8px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.home-mark svg,
+.home-action-icon svg,
+.project-name svg,
+.card-tool svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.home-mark svg {
+  width: 24px;
+  height: 24px;
+  stroke-width: 2;
+}
+
+.home-header h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.home-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+  margin-bottom: 44px;
+}
+
+.home-action {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: color-mix(in srgb, var(--bg-elev) 70%, transparent);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    scale 0.08s ease;
+}
+
+.home-action:hover {
+  background: var(--bg-elev);
+  border-color: var(--line-strong);
+}
+
+.home-action:active {
+  scale: 0.98;
+}
+
+.home-action:focus-visible,
+.project-card:focus-visible,
+.template-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.home-action-icon {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--pressed);
+  color: var(--fg);
+}
+
+#home-new .home-action-icon {
+  background: var(--accent);
+  color: var(--accent-fg);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 16%);
+}
+
+.home-action-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.home-action-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.home-action-text b {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.home-action-text small {
+  font-size: 12px;
+  color: var(--fg-faint);
+}
+
+.home-action kbd,
+.quickpick kbd {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-faint);
+  white-space: nowrap;
+}
+
+.home-action kbd {
+  position: absolute;
+  top: 9px;
+  right: 11px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.home-action:hover kbd,
+.home-action:focus-visible kbd {
+  opacity: 1;
+}
+
+.home-search-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: -30px;
+}
+
+.home-search-row[hidden] {
+  display: none;
+}
+
+.home-search {
+  width: 240px;
+  height: 30px;
+  padding: 0 10px 0 30px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--r-lg);
+  background: var(--field)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a8a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E")
+    no-repeat 10px center / 14px;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.home-search::placeholder {
+  color: var(--fg-faint);
+}
+
+.home-search:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-2);
+}
+
+.home-section {
+  margin-bottom: 36px;
+}
+
+.home-section[hidden] {
+  display: none;
+}
+
+/* T3-style section label: small, muted, sentence case */
+.home-section h2 {
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 30px;
+  color: var(--fg-faint);
+}
+
+.home-empty {
+  padding: 40px 0;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-xl);
+  font-size: 13px;
+  text-align: center;
+  color: var(--fg-faint);
+}
+
+.home-empty[hidden] {
+  display: none;
+}
+
+.project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 14px;
+}
+
+.project-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: color-mix(in srgb, var(--bg-elev) 70%, transparent);
+  cursor: pointer;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease,
+    translate 0.15s ease;
+}
+
+.project-card:hover {
+  border-color: var(--line-strong);
+  background: var(--bg-elev);
+  translate: 0 -1px;
+}
+
+.project-thumb {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  aspect-ratio: 4 / 3;
+  padding: 16px 22px 0;
+  overflow: hidden;
+  background: var(--bg-page);
+  border-bottom: 1px solid var(--line);
+}
+
+.project-thumb img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: white;
+  border-radius: 2px 2px 0 0;
+  box-shadow: var(--page-shadow);
+  transition: translate 0.2s ease;
+}
+
+.project-card:hover .project-thumb img {
+  translate: 0 -2px;
+}
+
+.thumb-empty {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 16px;
+  border-radius: 14px;
+  background: var(--pressed);
+  color: var(--fg-dim);
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.project-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px 12px;
+}
+
+.project-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.project-name svg {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--fg-faint);
+}
+
+.project-path,
+.project-time {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--fg-faint);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Show the end of long paths (the part that tells projects apart). */
+.project-path {
+  direction: rtl;
+  text-align: left;
+}
+
+/* In a right-to-left box the "~/" or "/" a path starts with would jump to
+   its end; left-to-right marks at both ends keep it in place. */
+.project-path::before,
+.project-path::after,
+.quickpick-detail::before,
+.quickpick-detail::after,
+.location-path::before,
+.location-path::after {
+  content: "\200E";
+}
+
+.project-card.is-missing .project-thumb,
+.project-card.is-missing .project-name {
+  opacity: 0.45;
+}
+
+.project-card.is-missing .project-time {
+  color: var(--error);
+}
+
+.project-tools {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.project-card:hover .project-tools,
+.project-card:focus-within .project-tools {
+  opacity: 1;
+}
+
+/* A pinned project always shows its pin. */
+.project-card.is-pinned .project-tools {
+  opacity: 1;
+}
+.project-card.is-pinned:not(:hover) .card-tool.remove {
+  display: none;
+}
+
+.card-tool {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-elev);
+  color: var(--fg-dim);
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 25%);
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.card-tool:hover {
+  background: var(--bg-elev-2);
+  color: var(--fg);
+}
+
+.card-tool svg {
+  width: 13px;
+  height: 13px;
+}
+
+.project-card.is-pinned .card-tool.pin {
+  border-color: var(--accent-3);
+  background: color-mix(in srgb, var(--bg-elev) 80%, var(--accent));
+  color: var(--accent-text);
+}
+
+.card-tool.remove:hover {
+  color: var(--error);
+}
+
+/* ---------------------------------------------------------------------
+   Context menu
+   --------------------------------------------------------------------- */
+
+.context-menu {
+  position: fixed;
+  z-index: 300;
+  min-width: 200px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-pop);
+  font-family: var(--font-ui);
+  animation: menu-in 0.1s ease-out;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item:hover:not(:disabled),
+.menu-item:focus-visible {
+  background: var(--pressed);
+  outline: none;
+}
+
+.menu-item:disabled {
+  color: var(--fg-faint);
+  cursor: default;
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+
+/* ---------------------------------------------------------------------
+   Quick pick (Ctrl+P, Ctrl+R) — a T3-style command palette
+   --------------------------------------------------------------------- */
+
+.quickpick-scrim,
+.modal-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  background: rgb(0 0 0 / 45%);
+  font-family: var(--font-ui);
+  animation: scrim-in 0.12s ease-out;
+}
+
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.quickpick {
+  width: min(620px, calc(100vw - 40px));
+  margin-top: 14vh;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-pop);
+  animation: palette-in 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes palette-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+}
+
+.quickpick-input {
+  width: 100%;
+  height: 48px;
+  padding: 0 16px;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 15px;
+  outline: none;
+}
+
+.quickpick-input::placeholder {
+  color: var(--fg-faint);
+}
+
+.quickpick-list {
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.quickpick-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--r-lg);
+  cursor: pointer;
+}
+
+.quickpick-item[aria-selected="true"] {
+  background: var(--pressed);
+}
+
+.quickpick-label {
+  font-size: 13px;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.quickpick-detail {
+  flex: 1;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--fg-faint);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+
+.quickpick-empty {
+  padding: 14px 10px;
+  font-size: 13px;
+  color: var(--fg-faint);
+}
+
+/* ---------------------------------------------------------------------
+   Dialogs (New project)
+   --------------------------------------------------------------------- */
+
+.modal-scrim {
+  align-items: center;
+  background: rgb(0 0 0 / 55%);
+}
+
+.modal {
+  width: min(640px, calc(100vw - 40px));
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  padding: 22px 22px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--bg-elev);
+  color: var(--fg);
+  box-shadow: var(--shadow-pop);
+  animation: palette-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.modal h2 {
+  margin: 0 0 16px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.template-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.template-card:hover {
+  border-color: var(--line-strong);
+  background: var(--hover);
+}
+
+.template-card.is-active {
+  border-color: var(--accent);
+  background: var(--accent-2);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.template-art svg {
+  width: 40px;
+  height: 52px;
+  margin-bottom: 6px;
+  fill: var(--bg);
+  stroke: var(--fg-faint);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.template-card.is-active .template-art svg {
+  stroke: var(--accent-text);
+}
+
+.template-label {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.template-desc {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--fg-faint);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-dim);
+}
+
+.field input {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--r-lg);
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  outline: none;
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.field input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-2);
+}
+
+.location {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.location-path {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: transparent;
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 32px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+
+.modal-error {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  color: var(--error);
+}
+
+.modal-error[hidden] {
+  display: none;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* same look as .btn-outline / .btn-primary in styles.css */
+.ghost-btn,
+.primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--r-lg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    scale 0.08s ease;
+}
+
+.ghost-btn:active,
+.primary-btn:active:not(:disabled) {
+  scale: 0.97;
+}
+
+.ghost-btn {
+  background: var(--field);
+  color: var(--fg);
+}
+
+.ghost-btn:hover {
+  background: var(--pressed);
+  border-color: var(--line-strong);
+}
+
+.primary-btn {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 16%);
+}
+
+.primary-btn:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--bg));
+}
+
+.primary-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* ---------------------------------------------------------------------
+   Editor chrome: main-file badge, preview target, diagnostics, sync
+   --------------------------------------------------------------------- */
+
+.tree-badge {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-2);
+  color: var(--accent-text);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 17px;
+  text-transform: lowercase;
+}
+
+/* The open file previews on its own: the main file doesn't include it. */
+.preview-target.is-standalone {
+  border-style: dashed;
+  color: var(--warn);
+  cursor: help;
+}
+
+.btn-home-injected {
+  margin-right: 2px;
+}
+
+/* The error box, as a list of diagnostics (heading from styles.css). */
+.error-box.has-diagnostics {
+  padding: 10px 6px 6px;
+  font-family: var(--font-ui);
+  white-space: normal;
+}
+
+.error-box.has-diagnostics::before {
+  padding: 0 8px;
+}
+
+.diag-item {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  padding: 7px 8px;
+  border-radius: var(--r-lg);
+}
+
+.diag-item + .diag-item {
+  margin-top: 2px;
+}
+
+.diag-item.is-link {
+  cursor: pointer;
+}
+
+.diag-item.is-link:hover {
+  background: var(--hover);
+}
+
+.diag-where {
+  grid-row: span 2;
+  padding-top: 1px;
+  font-family: var(--ed-font);
+  font-size: 11.5px;
+  color: var(--fg-faint);
+  white-space: nowrap;
+}
+
+.diag-item.is-link .diag-where {
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+.diag-item.is-link:hover .diag-where {
+  color: var(--fg-dim);
+}
+
+.diag-message {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--fg);
+}
+
+.diag-item.is-warning .diag-message {
+  color: var(--warn);
+}
+
+.diag-hint {
+  grid-column: 2;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg-dim);
+}
+
+/* Marks where the cursor is in the preview after it scrolls there. */
+.sync-marker {
+  position: absolute;
+  z-index: 2;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-3);
+  pointer-events: none;
+  animation: sync-fade 1.4s ease-out forwards;
+}
+
+@keyframes sync-fade {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}

@@ -9,6 +9,14 @@ and the native [`typst`](https://crates.io/crates/typst) crate. Compiling and
 page rendering run in Rust, off the UI thread, so typing and scrolling stay at
 your display's full refresh rate. No cloud round-trip.
 
+Typst itself (currently 0.15.1) is compiled into the app, along with its
+default fonts, so there's nothing else to install. Packages from
+[Typst Universe](https://typst.app/universe) download on first use into the
+same cache the Typst CLI uses. HTML export, multi-file bundles and the extra
+accessibility elements, which the CLI keeps behind `--features`, are always
+on. Exports cover PDF (including PDF/A and PDF/UA), PNG, SVG, HTML and
+bundles.
+
 ## Install
 
 Download the latest release from the

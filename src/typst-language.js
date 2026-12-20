@@ -1,168 +1,574 @@
-import { StreamLanguage, HighlightStyle } from "@codemirror/language";
+import { StreamLanguage, HighlightStyle, syntaxTree } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 import { ViewPlugin, Decoration } from "@codemirror/view";
 import { RangeSetBuilder } from "@codemirror/state";
 
-// A pragmatic, line-by-line Typst tokenizer. Not a full grammar — just enough
-// to colour markers, strings, comments, functions, math, and inline emphasis.
+// A mode-aware Typst tokenizer, modelled on the lexer in typst-syntax.
+//
+// Typst has three syntactic modes (markup, code and math) that nest freely:
+// `#` drops from markup or math into code, `[...]` goes back to markup, and
+// `$...$` enters math. The parser state keeps a stack of frames, one per open
+// mode, so a token is always read in the mode Typst itself would use.
+//
+// Frames:
+//   markup  { t: "m", end: "]" | null, strong, emph, heading, term, depth, fresh }
+//   code    { t: "c", end: ")" | "}" | null, embed: null | "atom" | "stmt", ... }
+//   math    { t: "$" }
+//
+// An embedded expression (`#foo.bar(x)[y]`) gets a code frame with no closing
+// delimiter. An "atom" frame ends as soon as the next character can't continue
+// the expression; a "stmt" frame (`#let`, `#set`, `#if`, ...) runs to the end
+// of the line or a `;`.
+
+const IDENT = /^[\p{ID_Start}_][\p{ID_Continue}-]*/u;
+const IDENT_START = /[\p{ID_Start}_]/u;
+const MATH_IDENT = /^\p{ID_Start}(?:(?!_)\p{ID_Continue})*/u;
+const LABEL = /^<[\p{L}\p{N}_:.-]+>/u;
+const REF = /^@[\p{L}\p{N}_](?:[\p{L}\p{N}_:.-]*[\p{L}\p{N}_])?/u;
+const NUMBER =
+  /^(?:0x[0-9a-fA-F]+|0o[0-7]+|0b[01]+|(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(?:pt|mm|cm|in|em|fr|deg|rad|%)?/;
+const CODE_OPERATOR = /^(?:=>|==|!=|<=|>=|\+=|-=|\*=|\/=|\.\.|[+\-*/=<>])/;
+const MATH_OPERATOR =
+  /^(?:<==>|<=>|<->|-->|==>|<==|->|=>|<-|<=|>=|!=|:=|::=|=:|\.\.\.|\|\||\[\||\|\]|[+\-*/=<>!^_&'|~])/;
+const KEYWORD_END = "(?![\\p{ID_Continue}-])";
+const STMT_KEYWORD = new RegExp(
+  `^(?:let|set|show|import|include|if|for|while|return)${KEYWORD_END}`,
+  "u",
+);
+const CODE_KEYWORDS = new Set([
+  "let",
+  "set",
+  "show",
+  "import",
+  "include",
+  "if",
+  "else",
+  "for",
+  "in",
+  "while",
+  "return",
+  "break",
+  "continue",
+  "context",
+  "as",
+  "and",
+  "or",
+  "not",
+]);
+const CONSTANTS = new Set(["none", "auto", "true", "false"]);
+const ELSE_AHEAD = new RegExp(`^\\s*else${KEYWORD_END}`, "u");
+
+const markupFrame = (end) => ({
+  t: "m",
+  end,
+  strong: false,
+  emph: false,
+  heading: false,
+  term: false,
+  depth: 0,
+  fresh: end !== null,
+});
+const codeFrame = (end, embed = null) => ({
+  t: "c",
+  end,
+  embed,
+  want: false, // embedded atom: expecting a primary expression next
+  skipSpace: false, // ... which may come after whitespace (`#context x`)
+  dot: false, // last token was a `.` field access
+  ctrl: false, // `#if` / `#for` / `#while`: body blocks may be followed by `else`
+  pendingBody: false, // a control-flow body just closed
+  selector: false, // next identifier follows `set` / `show`
+});
+const mathFrame = () => ({ t: "$" });
+
+const top = (state) => state.stack[state.stack.length - 1];
+const push = (state, frame) => state.stack.push(frame);
+const pop = (state) => {
+  if (state.stack.length > 1) state.stack.pop();
+};
+const rest = (stream) => stream.string.slice(stream.pos);
+const isWordy = (ch) => !!ch && /[\p{L}\p{N}]/u.test(ch);
+
+// --- Shared token readers -----------------------------------------------
+
+function readBlockComment(stream, state) {
+  while (!stream.eol()) {
+    if (stream.match("/*")) state.comment++;
+    else if (stream.match("*/")) {
+      state.comment--;
+      if (state.comment === 0) break;
+    } else stream.next();
+  }
+  return "comment";
+}
+
+function readComment(stream, state) {
+  if (stream.match("//")) {
+    stream.skipToEnd();
+    return "comment";
+  }
+  if (stream.match("/*")) {
+    state.comment = 1;
+    return readBlockComment(stream, state);
+  }
+  return undefined;
+}
+
+function readString(stream, state) {
+  while (!stream.eol()) {
+    const ch = stream.next();
+    if (ch === "\\") {
+      stream.next();
+      continue;
+    }
+    if (ch === '"') {
+      state.str = false;
+      return "string";
+    }
+  }
+  state.str = true; // Typst strings may span lines
+  return "string";
+}
+
+function openRaw(stream, state) {
+  const ticks = stream.match(/^`+/)[0].length;
+  if (ticks === 2) return "rawDelim"; // `` is an empty raw span
+  state.raw = ticks;
+  state.rawLang = ticks >= 3 && !stream.eol() && !/\s/.test(stream.peek());
+  return "rawDelim";
+}
+
+function readRaw(stream, state) {
+  if (state.rawLang) {
+    state.rawLang = false;
+    if (stream.match(/^[\p{L}\p{N}_+#.-]+/u)) return "rawLang";
+  }
+  const fence = "`".repeat(state.raw);
+  const idx = rest(stream).indexOf(fence);
+  if (idx === 0) {
+    stream.pos += fence.length;
+    state.raw = 0;
+    return "rawDelim";
+  }
+  if (idx > 0) stream.pos += idx;
+  else stream.skipToEnd();
+  return "raw";
+}
+
+// Pop frames up to and including the nearest one closed by `ch`, without
+// crossing into a different mode. Returns false if nothing matches.
+function closeFrame(state, ch, mode) {
+  for (let i = state.stack.length - 1; i > 0; i--) {
+    const f = state.stack[i];
+    if (f.end === ch) {
+      state.stack.length = i;
+      return true;
+    }
+    if (f.t !== mode && f.end !== null) return false;
+  }
+  return false;
+}
+
+function identStyle(stream, f, inParens) {
+  const next = stream.peek();
+  if (next === "(" || next === "[") return "function";
+  if (f.dot) return "property";
+  if (inParens && /^\s*:(?!:)/.test(rest(stream))) return "property";
+  return "variable";
+}
+
+// --- Embedded code (`#...`) ---------------------------------------------
+
+// The start of an expression: called right after `#`, or after `context`.
+function primary(stream, state, f) {
+  if (f.skipSpace && stream.eatSpace()) return null;
+  f.skipSpace = false;
+
+  if (!f.dot && stream.match(STMT_KEYWORD)) {
+    const kw = stream.current().replace(/^#/, "");
+    f.embed = "stmt";
+    f.want = false;
+    f.ctrl = kw === "if" || kw === "for" || kw === "while";
+    f.selector = kw === "set" || kw === "show";
+    return "keyword";
+  }
+  const id = stream.match(IDENT, false);
+  if (id) {
+    const name = id[0];
+    if (name === "context" && !f.dot) {
+      stream.pos += name.length;
+      f.skipSpace = true; // stay in `want`
+      return "keyword";
+    }
+    stream.pos += name.length;
+    f.want = false;
+    if (!f.dot && CONSTANTS.has(name)) return "constant";
+    if (!f.dot && (name === "break" || name === "continue")) return "keyword";
+    const style = identStyle(stream, f, false);
+    f.dot = false;
+    return style;
+  }
+
+  const ch = stream.peek();
+  f.want = false;
+  if (ch === "(") return (stream.next(), push(state, codeFrame(")")), "punctuation");
+  if (ch === "[") return (stream.next(), push(state, markupFrame("]")), "punctuation");
+  if (ch === "{") return (stream.next(), push(state, codeFrame("}")), "punctuation");
+  if (ch === "$") return (stream.next(), push(state, mathFrame()), "mathDelim");
+  if (ch === '"') return (stream.next(), readString(stream, state));
+  if (ch === "`") return openRaw(stream, state);
+  if (stream.match(NUMBER)) return "number";
+
+  // Nothing that can start an expression: the `#` stands alone.
+  pop(state);
+  return stream.current() ? null : undefined;
+}
+
+function embedStart(stream, state) {
+  stream.next(); // '#'
+  push(state, codeFrame(null, "atom"));
+  const f = top(state);
+  f.want = true;
+  const style = primary(stream, state, f);
+  return style === undefined ? null : style;
+}
+
+// Inside an "atom" embed after a complete primary: only `.field`, `(args)`
+// and `[content]`, with no whitespace in between, continue the expression.
+function atomContinue(stream, state, f) {
+  const ch = stream.peek();
+  if (ch === "." && IDENT_START.test(stream.string.charAt(stream.pos + 1))) {
+    stream.next();
+    f.want = true;
+    f.dot = true;
+    return "punctuation";
+  }
+  if (ch === "(") return (stream.next(), push(state, codeFrame(")")), "punctuation");
+  if (ch === "[") return (stream.next(), push(state, markupFrame("]")), "punctuation");
+  pop(state);
+  return undefined;
+}
+
+// --- Code mode ----------------------------------------------------------
+
+function codeToken(stream, state, f) {
+  if (f.embed === "atom") {
+    if (f.want) {
+      const style = primary(stream, state, f);
+      if (style !== undefined) return style;
+      return token(stream, state);
+    }
+    const style = atomContinue(stream, state, f);
+    return style === undefined ? token(stream, state) : style;
+  }
+
+  if (f.pendingBody) {
+    const m = ELSE_AHEAD.exec(rest(stream));
+    if (!m) {
+      pop(state);
+      return token(stream, state);
+    }
+    if (stream.eatSpace()) return null;
+    stream.pos += 4;
+    f.pendingBody = false;
+    return "keyword";
+  }
+
+  if (stream.eatSpace()) return null;
+
+  const comment = readComment(stream, state);
+  if (comment) return comment;
+
+  const ch = stream.peek();
+  const selector = f.selector;
+  f.selector = false;
+  const dot = f.dot;
+  f.dot = false;
+
+  if (ch === '"') return (stream.next(), readString(stream, state));
+  if (ch === "`") return openRaw(stream, state);
+  if (ch === "<" && stream.match(LABEL)) return "label";
+  if (/[\d.]/.test(ch) && stream.match(NUMBER)) return "number";
+
+  const id = stream.match(IDENT);
+  if (id) {
+    const name = id[0];
+    if (CONSTANTS.has(name)) return "constant";
+    if (!dot && CODE_KEYWORDS.has(name)) {
+      if (name === "set" || name === "show") f.selector = true;
+      return "keyword";
+    }
+    f.dot = dot;
+    const style = selector ? "function" : identStyle(stream, f, f.end === ")");
+    f.dot = false;
+    return style;
+  }
+
+  if (ch === "." && IDENT_START.test(stream.string.charAt(stream.pos + 1))) {
+    stream.next();
+    f.dot = true;
+    return "punctuation";
+  }
+
+  const bodyOpens = f.embed === "stmt" && f.ctrl;
+  switch (ch) {
+    case "(":
+      stream.next();
+      push(state, codeFrame(")"));
+      return "punctuation";
+    case "{":
+      stream.next();
+      if (bodyOpens) f.pendingBody = true;
+      push(state, codeFrame("}"));
+      return "punctuation";
+    case "[":
+      stream.next();
+      if (bodyOpens) f.pendingBody = true;
+      push(state, markupFrame("]"));
+      return "punctuation";
+    case "$":
+      stream.next();
+      push(state, mathFrame());
+      return "mathDelim";
+    case ")":
+    case "}":
+    case "]":
+      if (!closeFrame(state, ch, "c") && f.embed) {
+        // `[#let x = 1]` in plain markup brackets: the bracket belongs to
+        // the markup around this embedded expression, which ends here.
+        for (let g = top(state); g.t === "c" && g.embed; g = top(state)) pop(state);
+        return token(stream, state);
+      }
+      stream.next();
+      return "punctuation";
+    case ";":
+      stream.next();
+      if (f.embed) pop(state);
+      return "punctuation";
+    case ",":
+    case ":":
+      stream.next();
+      return "punctuation";
+  }
+
+  if (stream.match(CODE_OPERATOR)) return "operator";
+  stream.next();
+  return null;
+}
+
+// --- Markup mode --------------------------------------------------------
+
+function textStyle(f) {
+  const parts = [];
+  if (f.heading) parts.push("heading");
+  if (f.strong || f.term) parts.push("strong");
+  if (f.emph) parts.push("emph");
+  return parts.length ? parts.join(" ") : null;
+}
+
+function readLink(stream) {
+  const m = rest(stream).match(/^https?:\/\/[^\s<>"[\]{}]+/);
+  if (!m) return false;
+  let url = m[0];
+  const unbalanced = (s) => s.split("(").length < s.split(")").length;
+  while (/[.,;:!?'"]$/.test(url) || (url.endsWith(")") && unbalanced(url))) {
+    url = url.slice(0, -1);
+  }
+  stream.pos += url.length;
+  return true;
+}
+
+function markupToken(stream, state, f) {
+  if (stream.eatSpace()) return textStyle(f);
+
+  const atStart = f.fresh || /^\s*$/.test(stream.string.slice(0, stream.pos));
+  f.fresh = false;
+
+  if (atStart) {
+    if (stream.match(/^=+(?=\s|$)/)) {
+      f.heading = true;
+      return "headingMark";
+    }
+    if (stream.match(/^(?:[-+]|\d+\.)(?=\s|$)/)) return "listMark";
+    if (stream.match(/^\/(?=\s)/)) {
+      f.term = true;
+      return "listMark";
+    }
+  }
+
+  const ch = stream.peek();
+
+  if (ch === "\\") {
+    stream.next();
+    if (stream.eol() || /\s/.test(stream.peek())) return "escape"; // line break
+    if (stream.match(/^u\{[0-9a-fA-F]*\}/)) return "escape";
+    stream.next();
+    return "escape";
+  }
+
+  if (ch === "/") {
+    const comment = readComment(stream, state);
+    if (comment) return comment;
+  }
+  if (ch === "h" && readLink(stream)) return "link";
+  if (ch === "#") return embedStart(stream, state);
+  if (ch === "$") {
+    stream.next();
+    push(state, mathFrame());
+    return "mathDelim";
+  }
+  if (ch === "`") return openRaw(stream, state);
+  if (ch === "<" && stream.match(LABEL)) return "label";
+  if (ch === "@" && stream.match(REF)) return "ref";
+
+  if (ch === "*" || ch === "_") {
+    const prev = stream.string.charAt(stream.pos - 1);
+    const next = stream.string.charAt(stream.pos + 1);
+    stream.next();
+    if (isWordy(prev) && isWordy(next)) return textStyle(f); // snake_case, 2*3
+    if (ch === "*") {
+      f.strong = !f.strong;
+      return "strongMark";
+    }
+    f.emph = !f.emph;
+    return "emphMark";
+  }
+
+  if (f.term && ch === ":") {
+    stream.next();
+    f.term = false;
+    return "listMark";
+  }
+
+  if (ch === "[") {
+    stream.next();
+    f.depth++;
+    return textStyle(f);
+  }
+  if (ch === "]") {
+    stream.next();
+    if (f.depth > 0) {
+      f.depth--;
+      return textStyle(f);
+    }
+    if (f.end === "]") {
+      pop(state);
+      return "punctuation";
+    }
+    return textStyle(f);
+  }
+
+  if (stream.match(/^(?:---|--|-\?|\.\.\.|~)/)) return "shorthand";
+
+  if (!stream.match(/^[\p{L}\p{N}]+/u)) stream.next();
+  return textStyle(f);
+}
+
+// --- Math mode ----------------------------------------------------------
+
+function mathToken(stream, state) {
+  if (stream.eatSpace()) return null;
+  const ch = stream.peek();
+
+  if (ch === "$") {
+    stream.next();
+    pop(state);
+    return "mathDelim";
+  }
+  if (ch === "\\") {
+    stream.next();
+    if (!stream.eol() && !/\s/.test(stream.peek())) {
+      if (!stream.match(/^u\{[0-9a-fA-F]*\}/)) stream.next();
+    }
+    return "escape";
+  }
+  if (ch === "/") {
+    const comment = readComment(stream, state);
+    if (comment) return comment;
+  }
+  if (ch === "#") return embedStart(stream, state);
+  if (ch === '"') return (stream.next(), readString(stream, state));
+
+  const id = stream.match(MATH_IDENT);
+  if (id) {
+    // Single letters are variables, even before `(`: `f(x)`, `n(n+1)`.
+    if (id[0].length === 1 && !stream.match(/^\.\p{L}/u, false)) return "variable";
+    stream.match(/^(?:\.\p{L}[\p{L}\p{N}]*)+/u);
+    return stream.peek() === "(" ? "function" : "mathSymbol";
+  }
+  if (stream.match(/^\d+(?:\.\d+)?/)) return "number";
+  if (stream.match(MATH_OPERATOR)) return "operator";
+  stream.next();
+  return "punctuation";
+}
+
+// --- Driver -------------------------------------------------------------
+
+function paragraphBreak(state) {
+  for (let f = top(state); f.t === "c" && f.embed; f = top(state)) pop(state);
+  for (const f of state.stack) {
+    if (f.t === "m") f.strong = f.emph = f.heading = f.term = false;
+  }
+}
+
+function startOfLine(stream, state) {
+  if (/^\s*$/.test(stream.string)) return paragraphBreak(state);
+  // An embedded expression ends at the newline (an `#if` body may still be
+  // followed by `else` on the next line).
+  for (let f = top(state); f.t === "c" && f.embed; f = top(state)) {
+    if (f.pendingBody && ELSE_AHEAD.test(stream.string)) break;
+    pop(state);
+  }
+  for (const f of state.stack) {
+    if (f.t !== "m") continue;
+    if (f.heading) {
+      f.heading = false;
+      f.strong = false;
+      f.emph = false;
+    }
+    f.term = false;
+  }
+}
+
+function token(stream, state) {
+  if (state.comment) return readBlockComment(stream, state);
+  if (state.raw) return readRaw(stream, state);
+  if (state.str) return readString(stream, state);
+  const f = top(state);
+  if (f.t === "c") return codeToken(stream, state, f);
+  if (f.t === "$") return mathToken(stream, state);
+  return markupToken(stream, state, f);
+}
+
 const typstStream = {
+  name: "typst",
+
   startState() {
     return {
-      math: 0,
-      strong: false,
-      emph: false,
-      inBlockComment: false,
-      inRawBlock: false,
+      stack: [markupFrame(null)],
+      comment: 0, // nesting depth of /* */
+      raw: 0, // backtick count of the open raw span
+      rawLang: false,
+      str: false,
     };
   },
 
   copyState(s) {
-    return { ...s };
+    return { ...s, stack: s.stack.map((f) => ({ ...f })) };
   },
 
   token(stream, state) {
-    // Multi-line raw block ```lang ... ```
-    if (state.inRawBlock) {
-      if (stream.match("```")) {
-        state.inRawBlock = false;
-        return "rawDelim";
-      }
-      stream.skipToEnd();
-      return "raw";
+    // Every token consumes text, so sol() holds only for a line's first one.
+    if (stream.sol() && !state.comment && !state.raw && !state.str) {
+      startOfLine(stream, state);
     }
+    return token(stream, state);
+  },
 
-    // Multi-line block comment
-    if (state.inBlockComment) {
-      while (!stream.eol()) {
-        if (stream.match("*/")) {
-          state.inBlockComment = false;
-          return "comment";
-        }
-        stream.next();
-      }
-      return "comment";
-    }
-
-    // Line-start patterns (markup only)
-    if (stream.sol() && state.math === 0) {
-      // Heading: 1–6 leading `=` followed by space
-      const headingMatch = stream.match(/^={1,6}(?=\s)/);
-      if (headingMatch) return "headingMark";
-
-      // Bullet / numbered / term list markers (allow leading indent)
-      const bullet = stream.match(/^[ \t]*[-+](?=\s)/);
-      if (bullet) return "listMark";
-      const term = stream.match(/^[ \t]*\/(?=\s)/);
-      if (term) return "listMark";
-    }
-
-    // Block-comment open
-    if (stream.match("/*")) {
-      state.inBlockComment = true;
-      return "comment";
-    }
-
-    // Line comment
-    if (stream.match("//")) {
-      stream.skipToEnd();
-      return "comment";
-    }
-
-    // Raw block open
-    if (stream.match("```")) {
-      state.inRawBlock = true;
-      return "rawDelim";
-    }
-
-    // Math delimiter
-    if (stream.peek() === "$") {
-      stream.next();
-      state.math = state.math ? 0 : 1;
-      return "mathDelim";
-    }
-
-    // Inside math
-    if (state.math > 0) {
-      if (stream.match(/^[A-Za-z][A-Za-z0-9._]*/)) return "mathSym";
-      if (stream.match(/^\d+(\.\d+)?/)) return "number";
-      if (stream.match(/^[+\-*/=<>!&|^~]+/)) return "operator";
-      if (stream.match(/^[_^]/)) return "operator";
-      stream.next();
-      return null;
-    }
-
-    // # — function call / variable / set / show / let / if / for / etc.
-    if (stream.peek() === "#") {
-      stream.next();
-      const kwMatch = stream.match(
-        /^(set|show|let|import|include|if|else|for|while|return|break|continue|context|none|auto|true|false)\b/,
-      );
-      if (kwMatch) return "keyword";
-      if (stream.match(/^[A-Za-z_][A-Za-z0-9_.]*/)) return "function";
-      return "punctuation";
-    }
-
-    // Label <name>
-    if (stream.peek() === "<") {
-      const startPos = stream.pos;
-      stream.next();
-      if (stream.match(/^[A-Za-z_][A-Za-z0-9_:.-]*>/)) return "label";
-      stream.pos = startPos + 1;
-    }
-
-    // Reference @name
-    if (stream.peek() === "@") {
-      stream.next();
-      if (stream.match(/^[A-Za-z_][A-Za-z0-9_:.-]*/)) return "ref";
-      return null;
-    }
-
-    // Strong: *
-    if (stream.peek() === "*") {
-      stream.next();
-      state.strong = !state.strong;
-      return "strongMark";
-    }
-
-    // Emph: _
-    if (stream.peek() === "_") {
-      stream.next();
-      state.emph = !state.emph;
-      return "emphMark";
-    }
-
-    // Inline raw `code`
-    if (stream.peek() === "`") {
-      stream.next();
-      while (!stream.eol() && stream.peek() !== "`") {
-        stream.next();
-      }
-      if (stream.peek() === "`") stream.next();
-      return "raw";
-    }
-
-    // String "..."
-    if (stream.peek() === '"') {
-      stream.next();
-      while (!stream.eol()) {
-        const ch = stream.next();
-        if (ch === "\\" && !stream.eol()) {
-          stream.next();
-          continue;
-        }
-        if (ch === '"') break;
-      }
-      return "string";
-    }
-
-    // URLs (auto-link): http(s)://...
-    if (stream.match(/^https?:\/\/[^\s\])]+/)) return "link";
-
-    // Eat one char applying current inline state
-    stream.next();
-    if (state.strong) return "strong";
-    if (state.emph) return "emph";
-    return null;
+  // An empty line is a paragraph break: it ends embedded expressions and
+  // any unclosed strong/emph.
+  blankLine(state) {
+    if (!state.comment && !state.raw && !state.str) paragraphBreak(state);
   },
 
   languageData: {
@@ -170,26 +576,33 @@ const typstStream = {
   },
 
   tokenTable: {
-    headingMark: t.heading,
+    headingMark: t.special(t.heading),
+    heading: t.heading,
     listMark: t.list,
-    comment: t.comment,
-    mathDelim: t.special(t.string),
-    mathSym: t.variableName,
-    number: t.number,
-    operator: t.operator,
-    keyword: t.keyword,
-    function: t.function(t.variableName),
-    label: t.labelName,
-    ref: t.atom,
     strongMark: t.special(t.strong),
     emphMark: t.special(t.emphasis),
-    raw: t.monospace,
-    rawDelim: t.special(t.string),
-    string: t.string,
     strong: t.strong,
     emph: t.emphasis,
+    escape: t.escape,
+    shorthand: t.contentSeparator,
     link: t.link,
+    label: t.labelName,
+    ref: t.atom,
+    raw: t.monospace,
+    rawDelim: t.special(t.string),
+    rawLang: t.typeName,
+    comment: t.comment,
+    string: t.string,
+    number: t.number,
+    constant: t.bool,
+    keyword: t.keyword,
+    function: t.function(t.variableName),
+    variable: t.variableName,
+    property: t.propertyName,
+    operator: t.operator,
     punctuation: t.punctuation,
+    mathDelim: t.special(t.string),
+    mathSymbol: t.atom,
   },
 };
 
@@ -204,57 +617,54 @@ export const typstHighlightStyle = HighlightStyle.define([
   { tag: t.emphasis, class: "tok-emph" },
   { tag: t.special(t.strong), class: "tok-strong-mark" },
   { tag: t.special(t.emphasis), class: "tok-emph-mark" },
-  { tag: t.processingInstruction, class: "tok-comment" },
+  { tag: t.escape, class: "tok-escape" },
+  { tag: t.contentSeparator, class: "tok-shorthand" },
   { tag: t.monospace, class: "tok-raw" },
+  { tag: t.special(t.string), class: "tok-raw-delim" },
+  { tag: t.typeName, class: "tok-raw-lang" },
   { tag: t.string, class: "tok-string" },
   { tag: t.comment, class: "tok-comment" },
   { tag: t.function(t.variableName), class: "tok-function" },
   { tag: t.keyword, class: "tok-keyword" },
   { tag: t.labelName, class: "tok-label" },
   { tag: t.atom, class: "tok-atom" },
+  { tag: t.bool, class: "tok-atom" },
   { tag: t.variableName, class: "tok-variable" },
+  { tag: t.propertyName, class: "tok-property" },
   { tag: t.number, class: "tok-number" },
   { tag: t.operator, class: "tok-operator" },
-  { tag: t.special(t.string), class: "tok-raw-delim" },
   { tag: t.punctuation, class: "tok-punct" },
   { tag: t.link, class: "tok-link" },
 ]);
 
-// Line decorations: scale heading lines and tag list lines for indented look.
-// We DO NOT replace or hide markers — they remain visible (Obsidian-style with
-// the line "selected", but applied always).
-const HEADING_RE = /^(={1,6})\s/;
-const LIST_RE = /^[ \t]*[-+]\s/;
-const TERM_RE = /^[ \t]*\/\s/;
-
-const headingLineDecos = [
-  Decoration.line({ class: "cm-h1" }),
-  Decoration.line({ class: "cm-h2" }),
-  Decoration.line({ class: "cm-h3" }),
-  Decoration.line({ class: "cm-h4" }),
-  Decoration.line({ class: "cm-h5" }),
-  Decoration.line({ class: "cm-h6" }),
-];
+// Line decorations: scale heading lines and tag list lines for a hanging
+// indent. Markers stay visible. Lines are classified from the syntax tree, so
+// a `= ` inside a raw block or a code argument is never mistaken for a heading.
+const headingLineDecos = [1, 2, 3, 4, 5, 6].map((n) => Decoration.line({ class: `cm-h${n}` }));
 const listLineDeco = Decoration.line({ class: "cm-list-line" });
 const termLineDeco = Decoration.line({ class: "cm-list-line cm-term-line" });
 
 function buildLineDecorations(view) {
   const builder = new RangeSetBuilder();
+  const { doc } = view.state;
+  const tree = syntaxTree(view.state);
   for (const { from, to } of view.visibleRanges) {
-    let pos = from;
-    while (pos <= to) {
-      const line = view.state.doc.lineAt(pos);
-      const text = line.text;
-      const hm = HEADING_RE.exec(text);
-      if (hm) {
-        const level = Math.min(hm[1].length, 6);
-        builder.add(line.from, line.from, headingLineDecos[level - 1]);
-      } else if (LIST_RE.test(text)) {
-        builder.add(line.from, line.from, listLineDeco);
-      } else if (TERM_RE.test(text)) {
-        builder.add(line.from, line.from, termLineDeco);
+    for (let pos = from; pos <= to; ) {
+      const line = doc.lineAt(pos);
+      const indent = /^\s*/.exec(line.text)[0].length;
+      if (indent < line.length) {
+        const start = line.from + indent;
+        const node = tree.resolveInner(start, 1);
+        if (node.from === start) {
+          if (node.name === "headingMark") {
+            const level = Math.min(node.to - node.from, 6);
+            builder.add(line.from, line.from, headingLineDecos[level - 1]);
+          } else if (node.name === "listMark") {
+            const term = line.text.charAt(indent) === "/";
+            builder.add(line.from, line.from, term ? termLineDeco : listLineDeco);
+          }
+        }
       }
-      if (line.to + 1 <= pos) break;
       pos = line.to + 1;
     }
   }
@@ -267,10 +677,13 @@ export const typstWysiwygPlugin = ViewPlugin.fromClass(
       this.decorations = buildLineDecorations(view);
     }
     update(u) {
-      if (u.docChanged || u.viewportChanged) {
+      if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) {
         this.decorations = buildLineDecorations(u.view);
       }
     }
   },
   { decorations: (v) => v.decorations },
 );
+
+// Exposed for tests: run the tokenizer over a document without an editor.
+export const typstStreamSpec = typstStream;
