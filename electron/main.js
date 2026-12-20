@@ -2,8 +2,25 @@
 // with the Rust Typst engine (engine/, bound in native/) doing compiles and
 // page rendering off the main thread.
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, shell } from "electron";
-import { readdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  constants as fsConstants,
+  readdirSync,
+  readFileSync,
+  statSync,
+  watch,
+  writeFileSync,
+} from "node:fs";
+import {
+  copyFile,
+  mkdir,
+  readdir,
+  readFile,
+  stat,
+  unlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -24,13 +41,16 @@ const { Engine } = createRequire(import.meta.url)("../native/galley.node");
 const engine = isPrimary ? new Engine(`galley/${app.getVersion()}`) : null;
 const projects = isPrimary ? new ProjectStore(app.getPath("userData")) : null;
 
+// Thumbnails of the open project's images, for the resources panel.
+const ASSET_SCHEME = "galley-asset";
+
 // The built app is served from app://galley/ rather than file:// so it gets a
 // stable origin (for localStorage) and a real Content-Security-Policy.
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'", // CodeMirror styles elements inline
-  `img-src 'self' data: blob: galley-page: ${THUMB_SCHEME}:`,
+  `img-src 'self' data: blob: galley-page: ${THUMB_SCHEME}: ${ASSET_SCHEME}:`,
   "font-src 'self' data:",
   "connect-src 'self'",
   "object-src 'none'",
@@ -42,6 +62,7 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true } },
   { scheme: "galley-page", privileges: { standard: true, secure: true } },
   { scheme: THUMB_SCHEME, privileges: { standard: true, secure: true } },
+  { scheme: ASSET_SCHEME, privileges: { standard: true, secure: true } },
 ]);
 
 // --- Launch target ----------------------------------------------------------
@@ -76,7 +97,127 @@ ipcMain.handle("galley:take-launch-target", () => {
 const nodeCommands = {
   read_file_text: ({ path }) => readFile(path, "utf8"),
   write_file_text: ({ path, content }) => writeFile(path, content),
+  import_assets: ({ root, folder, paths }) => importAssets(root, folder, paths),
+  write_asset: ({ root, folder, name, data }) => writeAsset(root, folder, name, data),
+  trash_file: async ({ path: file }) => {
+    if (!inOpenProject(file)) throw new Error("Only files in the open project can be removed.");
+    await shell.trashItem(file);
+  },
 };
+
+// --- Project images -----------------------------------------------------------
+
+// What Typst can show as an image, and so what the resources panel lists.
+const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".pdf"]);
+const isImage = (file) => IMAGE_EXTENSIONS.has(path.extname(file).toLowerCase());
+
+const isInside = (file, dir) => {
+  const rel = path.relative(dir, path.resolve(file));
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+};
+
+/** Whether `file` is under the folder the window has open (and watches). */
+const inOpenProject = (file) => Boolean(watchedRoot) && isInside(file, watchedRoot);
+
+/** The folder for new images: `folder` under the open project. */
+function assetFolder(root, folder) {
+  if (!watchedRoot || path.resolve(root) !== path.resolve(watchedRoot)) {
+    throw new Error("Images can only be added to the open project.");
+  }
+  const dir = path.resolve(root, folder || "images");
+  if (dir !== path.resolve(root) && !isInside(dir, root)) {
+    throw new Error("Images go in a folder of the project.");
+  }
+  return dir;
+}
+
+/**
+ * A path in `dir` for a file named `name`: that name if it's free, or already
+ * holds exactly `data`; otherwise `name-2.png`, `name-3.png`, ….
+ */
+async function freePath(dir, name, data) {
+  const ext = path.extname(name);
+  const base = path.basename(name, ext);
+  for (let i = 1; ; i++) {
+    const candidate = path.join(dir, i === 1 ? name : `${base}-${i}${ext}`);
+    const existing = await readFile(candidate).catch((e) => (e.code === "ENOENT" ? null : e));
+    if (existing === null) return { path: candidate, exists: false };
+    if (Buffer.isBuffer(existing) && data && existing.equals(data)) {
+      return { path: candidate, exists: true };
+    }
+  }
+}
+
+/**
+ * Copies image files into the project's `folder` (images already in the
+ * project stay where they are). Resolves to where each one is now.
+ */
+async function importAssets(root, folder, files) {
+  const dir = assetFolder(root, folder);
+  const out = [];
+  for (const file of files ?? []) {
+    if (!isImage(file)) continue;
+    if (isInside(file, root)) {
+      out.push(path.resolve(file));
+      continue;
+    }
+    const data = await readFile(file);
+    await mkdir(dir, { recursive: true });
+    const dest = await freePath(dir, path.basename(file), data);
+    if (!dest.exists) await copyFile(file, dest.path, fsConstants.COPYFILE_EXCL);
+    out.push(dest.path);
+  }
+  return out;
+}
+
+/** Saves image bytes (a pasted screenshot, say) as `folder/name`; resolves to its path. */
+async function writeAsset(root, folder, name, data) {
+  const dir = assetFolder(root, folder);
+  name = path.basename(String(name ?? ""));
+  if (!isImage(name)) throw new Error("That isn't an image Typst can show.");
+  const bytes = Buffer.from(data);
+  await mkdir(dir, { recursive: true });
+  const dest = await freePath(dir, name, bytes);
+  if (!dest.exists) await writeFile(dest.path, bytes, { flag: "wx" });
+  return dest.path;
+}
+
+// Thumbnails are cached on disk by file, size and modification time, and
+// forgotten when they haven't been used for a couple of months.
+const thumbCacheDir = path.join(app.getPath("userData"), "asset-thumbnails");
+const THUMB_CACHE_DAYS = 60;
+
+async function assetThumbnail(file, size) {
+  if (!inOpenProject(file) || !isImage(file)) return null;
+  const info = await stat(file).catch(() => null);
+  if (!info?.isFile()) return null;
+  const key = createHash("sha1")
+    .update(`${path.resolve(file)}\0${info.size}\0${info.mtimeMs}\0${size}`)
+    .digest("hex");
+  const cached = path.join(thumbCacheDir, `${key}.png`);
+  const hit = await readFile(cached).catch(() => null);
+  if (hit) {
+    const now = new Date();
+    utimes(cached, now, now).catch(() => {});
+    return hit;
+  }
+  const png = await engine.assetPng(path.resolve(file), size);
+  if (png) {
+    mkdir(thumbCacheDir, { recursive: true })
+      .then(() => writeFile(cached, png))
+      .catch(() => {});
+  }
+  return png;
+}
+
+async function pruneThumbnailCache() {
+  const before = Date.now() - THUMB_CACHE_DAYS * 86400e3;
+  for (const name of await readdir(thumbCacheDir).catch(() => [])) {
+    const file = path.join(thumbCacheDir, name);
+    const info = await stat(file).catch(() => null);
+    if (info && info.mtimeMs < before) await unlink(file).catch(() => {});
+  }
+}
 
 // Errors come back as { error } rather than a rejection so the renderer gets
 // the plain message instead of Electron's "Error invoking remote method" text.
@@ -276,9 +417,11 @@ function watchTree(root, onChange) {
 // The window watches the folder it has open, so edits made outside Galley (in
 // another editor, by git, by a script) reach it. Null stops watching.
 let projectWatcher = null;
+let watchedRoot = null;
 ipcMain.handle("galley:watch", (event, root) => {
   projectWatcher?.close();
   projectWatcher = null;
+  watchedRoot = root ? path.resolve(root) : null;
   if (!root) return;
   const sender = event.sender;
   projectWatcher = watchTree(root, (paths, restructured) => {
@@ -301,6 +444,20 @@ function registerProtocols() {
   protocol.handle(THUMB_SCHEME, async (request) => {
     const file = projects.thumbPath(new URL(request.url).pathname.slice(1));
     const png = file && (await readFile(file).catch(() => null));
+    if (!png) return new Response(null, { status: 404 });
+    return new Response(png, {
+      headers: { "content-type": "image/png", "cache-control": "max-age=31536000, immutable" },
+    });
+  });
+
+  // galley-asset://localhost/thumb?path=<file>&size=<px>&v=<modified>
+  protocol.handle(ASSET_SCHEME, async (request) => {
+    const url = new URL(request.url);
+    const file = url.searchParams.get("path");
+    const size = Math.round(
+      Math.min(2048, Math.max(16, Number(url.searchParams.get("size")) || 256)),
+    );
+    const png = file ? await assetThumbnail(file, size).catch(() => null) : null;
     if (!png) return new Response(null, { status: 404 });
     return new Response(png, {
       headers: { "content-type": "image/png", "cache-control": "max-age=31536000, immutable" },
@@ -458,4 +615,5 @@ app.whenReady().then(() => {
   );
   registerProtocols();
   createWindow();
+  setTimeout(() => pruneThumbnailCache().catch(() => {}), 15000);
 });

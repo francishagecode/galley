@@ -82,11 +82,44 @@
         </section>
 
         <section class="sidebar-section sidebar-outline">
-          <div class="sidebar-header">
-            <span class="sidebar-label">Outline</span>
+          <div class="sidebar-header sidebar-tabs" role="tablist" aria-label="Sidebar">
+            <button
+              id="tab-outline"
+              class="sidebar-tab"
+              role="tab"
+              data-tab="outline"
+              aria-controls="outline-panel"
+            >
+              Outline
+            </button>
+            <button
+              id="tab-images"
+              class="sidebar-tab"
+              role="tab"
+              data-tab="images"
+              aria-controls="resources-panel"
+            >
+              Images
+            </button>
           </div>
-          <nav id="sidebar-list" class="sidebar-list"></nav>
-          <div class="sidebar-empty" id="sidebar-empty" hidden>No headings or page breaks yet.</div>
+          <div
+            id="outline-panel"
+            class="sidebar-panel"
+            role="tabpanel"
+            aria-labelledby="tab-outline"
+          >
+            <nav id="sidebar-list" class="sidebar-list"></nav>
+            <div class="sidebar-empty" id="sidebar-empty" hidden>
+              No headings or page breaks yet.
+            </div>
+          </div>
+          <div
+            id="resources-panel"
+            class="sidebar-panel"
+            role="tabpanel"
+            aria-labelledby="tab-images"
+            hidden
+          ></div>
         </section>
       </aside>
 
@@ -471,6 +504,36 @@
                 <span class="pane-title">Preview</span>
                 <span id="preview-target" class="preview-target"></span>
                 <span class="topbar-spacer"></span>
+                <div
+                  class="seg seg-icons page-layout-seg"
+                  id="page-layout-seg"
+                  role="group"
+                  aria-label="Pages"
+                >
+                  <button
+                    data-layout="single"
+                    class="is-active"
+                    data-tip="Single pages"
+                    aria-label="Single pages"
+                    aria-pressed="true"
+                  >
+                    <svg viewBox="0 0 24 24">
+                      <rect x="6.5" y="3" width="11" height="18" rx="1.5" />
+                    </svg>
+                  </button>
+                  <button
+                    data-layout="spread"
+                    data-tip="Spreads: facing pages side by side"
+                    data-tip-pos="left"
+                    aria-label="Spreads"
+                    aria-pressed="false"
+                  >
+                    <svg viewBox="0 0 24 24">
+                      <rect x="2" y="4" width="9" height="16" rx="1.5" />
+                      <rect x="13" y="4" width="9" height="16" rx="1.5" />
+                    </svg>
+                  </button>
+                </div>
                 <div class="zoom-group">
                   <button
                     id="btn-zoom-out"

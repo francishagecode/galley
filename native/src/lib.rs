@@ -54,4 +54,17 @@ impl JsEngine {
         );
         Ok(promise)
     }
+
+    /// Renders the image file at `path` as a PNG thumbnail at most `size`
+    /// pixels on its longer side; resolves to null when it isn't an image.
+    #[napi(ts_return_type = "Promise<Buffer | null>")]
+    pub fn asset_png<'env>(&self, env: &'env Env, path: String, size: u32) -> Result<Object<'env>> {
+        let (deferred, promise) = env.create_deferred()?;
+        self.engine.asset_png(
+            path,
+            size,
+            Box::new(move |png| deferred.resolve(move |_| Ok(png.map(Buffer::from)))),
+        );
+        Ok(promise)
+    }
 }

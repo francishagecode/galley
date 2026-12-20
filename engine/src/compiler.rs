@@ -19,6 +19,7 @@ use typst_html::HtmlDocument;
 use typst_layout::PagedDocument;
 
 use crate::typst_world::{untitled_id, EditorWorld, SharedAssets};
+use crate::visual::{self, ImageOp, Target};
 use crate::{export, Shared};
 
 /// Work the compile thread hands off to another thread, so a long export
@@ -216,6 +217,31 @@ impl Compiler {
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
+        struct PageArgs {
+            page_index: usize,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct AssetArgs {
+            file: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct InsertArgs {
+            path: Option<String>,
+            offset: u32,
+            container: [u32; 2],
+            text: String,
+            select_at: Option<u32>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ImageEditArgs {
+            target: Target,
+            edit: ImageOp,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct ExportArgs {
             format: String,
             path: String,
@@ -233,6 +259,33 @@ impl Compiler {
                 .and_then(|a: ClickArgs| json(self.jump_from_click(a.page_index, a.x, a.y)?)),
             "jump_from_cursor" => parse(args).and_then(|a: CursorArgs| {
                 json(self.jump_from_cursor(a.path.as_deref(), a.offset_utf16)?)
+            }),
+            "page_layout" => parse(args).and_then(|a: PageArgs| {
+                let (world, doc) = self.compiled()?;
+                json(visual::page_layout(world, doc, a.page_index)?)
+            }),
+            "find_image" => parse(args).and_then(|target: Target| {
+                let (world, doc) = self.compiled()?;
+                json(visual::find_image(world, doc, &target))
+            }),
+            "asset_uses" => parse(args).and_then(|a: AssetArgs| {
+                let (world, doc) = self.compiled()?;
+                json(visual::asset_uses(world, doc, &a.file))
+            }),
+            "insert_block" => parse(args).and_then(|a: InsertArgs| {
+                let (world, _) = self.compiled()?;
+                json(visual::insert_block(
+                    world,
+                    a.path.as_deref(),
+                    a.offset,
+                    a.container,
+                    &a.text,
+                    a.select_at,
+                )?)
+            }),
+            "edit_image" => parse(args).and_then(|a: ImageEditArgs| {
+                let (world, _) = self.compiled()?;
+                json(visual::edit_image(world, &a.target, a.edit)?)
             }),
             "export_document" => {
                 let request = parse::<ExportArgs>(args).map(|a| export::Request {
@@ -402,6 +455,14 @@ impl Compiler {
             total_ms: t_total.elapsed().as_millis() as u64,
         };
         Ok(result)
+    }
+
+    /// The world and document of the last successful compile.
+    fn compiled(&self) -> Result<(&EditorWorld, &PagedDocument), String> {
+        match (&self.world, &self.document) {
+            (Some(world), Some(doc)) => Ok((world, doc)),
+            _ => Err("nothing compiled yet".into()),
+        }
     }
 
     pub fn jump_from_click(&self, page_index: usize, x: f64, y: f64) -> Result<JumpResult, String> {

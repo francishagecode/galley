@@ -147,7 +147,7 @@ impl EditorWorld {
         world
     }
 
-    fn root(&self) -> &Path {
+    pub(crate) fn root(&self) -> &Path {
         &self.files.loader().root
     }
 

@@ -1,4 +1,5 @@
 import "./projects.css";
+import "./images.css";
 import "./chrome.js";
 import {
   ask,
@@ -9,6 +10,7 @@ import {
   onOpenRequest,
   open,
   pageImageUrl,
+  pathForFile,
   projects,
   reveal,
   save,
@@ -16,6 +18,8 @@ import {
   watch,
 } from "./platform.js";
 import { Annotation, ChangeSet } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { isolateHistory, redo, undo } from "@codemirror/commands";
 import {
   createEditor,
   createEditorState,
@@ -31,6 +35,8 @@ import {
 } from "./editor.js";
 import { createHome } from "./home.js";
 import { quickPick, showContextMenu } from "./ui.js";
+import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
+import { createArrange, defaultWidth } from "./arrange.js";
 
 const DEFAULT_DOC = `= Hello, Typst!
 
@@ -72,6 +78,8 @@ const DEFAULT_SETTINGS = {
   sidebarVisible: true,
   autosave: true,
   autosaveDelay: 1000, // ms of idle before autosave fires
+  sidebarTab: "outline", // the sidebar's lower section: "outline" or "images"
+  thumbSize: "m", // the images' thumbnails: "s", "m" or "l"
   uiVersion: UI_VERSION,
 };
 
@@ -135,6 +143,9 @@ const project = {
 let entrySources = null;
 // What the preview shows: the file compiled last (null: the scratch document).
 let previewedPath;
+// Whether the last compile succeeded, so the preview is of the text the engine
+// has (after a failed one it still shows the document before).
+let previewCurrent = false;
 
 // buffers map: path -> { state: EditorState, dirty: bool, diskText: string }
 // We keep each file's CodeMirror state around so switching files preserves
@@ -238,6 +249,7 @@ function handleEdit(update) {
   if (update.changes) {
     const s = getSyncState();
     s.pending = s.pending.compose(update.changes);
+    arrange.mapChanges(activePath, update.changes);
   }
   updateStatus();
   scheduleCompile();
@@ -250,6 +262,7 @@ function editorOptions() {
     lineNumbers: settings.lineNumbers,
     tabSize: settings.tabSize,
     onCursor: scheduleCursorSync,
+    domHandlers: { dragover: onEditorDragOver, drop: onEditorDrop, paste: onEditorPaste },
   };
 }
 
@@ -647,9 +660,11 @@ async function compile() {
     if (started !== session) return;
     // The engine may or may not have taken the edits; start from full text.
     for (const sync of syncByFile.values()) sync.hash = null;
+    previewCurrent = false;
     setError(String(e));
     return;
   }
+  previewCurrent = result.success && !result.resync.length;
   if (result.resync.length) return; // the next edit tries again
 
   const entryCompiled = project.kind === "folder" && target === project.entry;
@@ -662,7 +677,12 @@ async function compile() {
 
   if (result.success) {
     previewedPath = target;
-    requestAnimationFrame(() => renderPages(result.pages));
+    arrange.invalidate();
+    requestAnimationFrame(() => {
+      renderPages(result.pages);
+      arrange.compiled();
+    });
+    noteUsedImages(result.sources);
     clearError();
     setDiagnostics(result.diagnostics);
     const n = result.pages.length;
@@ -821,7 +841,7 @@ function loadPageImage(slot) {
 
 function releasePageImage(slot) {
   if (!slot.dataset.shown && !slot.dataset.loading) return;
-  slot.replaceChildren();
+  slot.querySelector("img")?.remove();
   delete slot.dataset.shown;
   delete slot.dataset.loading;
 }
@@ -842,6 +862,7 @@ function removePageSlot(slot) {
 }
 
 function clearPreview() {
+  arrange.clear();
   for (const slot of [...previewEl.children]) removePageSlot(slot);
   pageHashByIndex = [];
 }
@@ -1029,7 +1050,9 @@ function flushProjectState() {
       state: {
         activePath,
         collapsed: Array.from(project.collapsed),
-        zoom: zoomPercent,
+        zoom: zooms.single,
+        spreadZoom: zooms.spread,
+        spreads,
         editorWidth: splitEl.style.getPropertyValue("--editor-w") || null,
         viewMode,
       },
@@ -1038,10 +1061,12 @@ function flushProjectState() {
 }
 
 function restoreViewState(state = {}) {
-  setZoom(typeof state.zoom === "number" ? state.zoom : 100);
   if (state.editorWidth) splitEl.style.setProperty("--editor-w", state.editorWidth);
   else splitEl.style.removeProperty("--editor-w");
   applyViewMode(["editor", "both", "preview"].includes(state.viewMode) ? state.viewMode : "both");
+  zooms.single = typeof state.zoom === "number" ? state.zoom : 100;
+  zooms.spread = typeof state.spreadZoom === "number" ? state.spreadZoom : null;
+  setSpreads(state.spreads === true, { keepPlace: false });
 }
 
 /** Forgets the open project's files and preview, leaving an empty editor. */
@@ -1059,6 +1084,8 @@ function resetWorkspace() {
   clearPreview();
   entrySources = null;
   previewedPath = undefined;
+  previewCurrent = false;
+  usedImages = new Set();
   activePath = null;
   dirty = false;
   lastCompileStatus = "";
@@ -1073,6 +1100,7 @@ function resetWorkspace() {
   });
   Object.assign(thumb, { latest: null, saved: null, at: 0 });
   view.setState(newEditorState(""));
+  resources.setFiles([], null);
 }
 
 /** Shows the workspace (rather than the projects screen) once a project is open. */
@@ -1080,6 +1108,7 @@ function showWorkspace() {
   document.body.classList.remove("booting");
   home.hide();
   renderFileTree();
+  showProjectImages();
   updateStatus();
   updatePreviewTarget();
   renderOutline();
@@ -1115,6 +1144,7 @@ async function refreshProjectFiles() {
     project.files = [];
   }
   renderFileTree();
+  showProjectImages();
 }
 
 async function openFolder() {
@@ -1912,6 +1942,14 @@ const MIN_ZOOM = 20;
 const MAX_ZOOM = 500;
 let zoomPercent = 100;
 
+// Pages one under another, or as spreads: facing pages side by side, as in a
+// printed book. Each keeps its own zoom (null: fit the pane when first shown),
+// since a spread is twice as wide.
+let spreads = false;
+const zooms = { single: 100, spread: null };
+const layoutKey = () => (spreads ? "spread" : "single");
+const pageLayoutSeg = document.getElementById("page-layout-seg");
+
 function applyZoom() {
   const w = BASE_PAGE_WIDTH * (zoomPercent / 100);
   previewEl.style.setProperty("--page-width", `${w}px`);
@@ -1921,17 +1959,78 @@ function applyZoom() {
 
 function setZoom(p) {
   zoomPercent = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, p));
+  zooms[layoutKey()] = zoomPercent;
   applyZoom();
   saveProjectState();
+}
+
+/** Zooms so a page, or a spread, fills the preview's width; false while it's hidden. */
+function fitZoom() {
+  const gap = spreads ? parseFloat(getComputedStyle(previewEl).columnGap) || 0 : 0;
+  const avail = previewScrollEl.clientWidth - 40 - gap;
+  if (avail <= 0) return false;
+  setZoom((avail / (BASE_PAGE_WIDTH * (spreads ? 2 : 1))) * 100);
+  return true;
+}
+
+/** The page at the middle of the preview, and where in it, to keep in view. */
+function previewPlace() {
+  const view = previewScrollEl.getBoundingClientRect();
+  const middle = view.top + view.height / 2;
+  for (const [index, slot] of [...previewEl.children].entries()) {
+    const r = slot.getBoundingClientRect();
+    if (r.bottom >= middle && r.height) {
+      return { index, at: Math.max(0, Math.min(1, (middle - r.top) / r.height)) };
+    }
+  }
+  return null;
+}
+
+function returnToPlace(place) {
+  const slot = place && previewEl.children[place.index];
+  if (!slot) return;
+  const view = previewScrollEl.getBoundingClientRect();
+  const r = slot.getBoundingClientRect();
+  previewScrollEl.scrollTop += r.top + place.at * r.height - (view.top + view.height / 2);
+  if (r.left < view.left || r.right > view.right) {
+    previewScrollEl.scrollLeft += r.left + r.width / 2 - (view.left + view.width / 2);
+  }
+}
+
+/** Shows pages as spreads or one under another, keeping the page in view. */
+function setSpreads(on, { keepPlace = true } = {}) {
+  const place = keepPlace ? previewPlace() : null;
+  spreads = on;
+  previewEl.classList.toggle("is-spread", on);
+  for (const button of pageLayoutSeg.querySelectorAll("button")) {
+    const active = (button.dataset.layout === "spread") === on;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+  const saved = zooms[layoutKey()];
+  if (saved != null) {
+    zoomPercent = saved;
+    applyZoom();
+  } else if (!fitZoom()) {
+    // Hidden for now: the same width as the pages were.
+    zoomPercent = on ? Math.max(MIN_ZOOM, zooms.single / 2) : 100;
+    applyZoom();
+  }
+  returnToPlace(place);
+  saveProjectState();
+}
+
+for (const button of pageLayoutSeg.querySelectorAll("button")) {
+  button.addEventListener("click", () => {
+    const on = button.dataset.layout === "spread";
+    if (on !== spreads) setSpreads(on);
+  });
 }
 
 bindClick("btn-zoom-in", () => setZoom(zoomPercent + 10));
 bindClick("btn-zoom-out", () => setZoom(zoomPercent - 10));
 bindClick("btn-zoom-reset", () => setZoom(100));
-bindClick("btn-zoom-fit", () => {
-  const avail = previewScrollEl.clientWidth - 40;
-  if (avail > 0) setZoom((avail / BASE_PAGE_WIDTH) * 100);
-});
+bindClick("btn-zoom-fit", fitZoom);
 
 /* =====================================================================
    Keyboard shortcuts
@@ -2002,6 +2101,14 @@ window.addEventListener("keydown", (e) => {
 previewEl.addEventListener("click", async (e) => {
   const pageEl = e.target.closest(".page");
   if (!pageEl) return;
+  // An image: selected for arranging, and its call shown in the editor
+  // (leaving the keyboard with the image).
+  const picked = await arrange.pick(e);
+  if (picked === "drag") return;
+  if (picked === "image") {
+    if (arrange.selected) showSource(arrange.selected, { focus: false });
+    return;
+  }
   const vbWidth = Number(pageEl.dataset.vbWidth);
   const vbHeight = Number(pageEl.dataset.vbHeight);
   if (!vbWidth || !vbHeight) return;
@@ -2315,6 +2422,493 @@ sidebarToggleBtn.addEventListener("click", () => {
 });
 
 applySidebarVisibility();
+
+/* =====================================================================
+   Images: the sidebar's images panel, and arranging them in the preview
+   --------------------------------------------------------------------- */
+
+// The sidebar's lower section shows the outline or the project's images.
+const sidebarTabsEl = document.querySelector(".sidebar-tabs");
+const outlinePanelEl = document.getElementById("outline-panel");
+const resourcesPanelEl = document.getElementById("resources-panel");
+
+function applySidebarTab() {
+  const tab = settings.sidebarTab === "images" ? "images" : "outline";
+  for (const button of sidebarTabsEl.querySelectorAll(".sidebar-tab")) {
+    const on = button.dataset.tab === tab;
+    button.classList.toggle("is-active", on);
+    button.setAttribute("aria-selected", String(on));
+    button.tabIndex = on ? 0 : -1;
+  }
+  outlinePanelEl.hidden = tab !== "outline";
+  resourcesPanelEl.hidden = tab !== "images";
+}
+
+function setSidebarTab(tab) {
+  settings.sidebarTab = tab;
+  applySidebarTab();
+  saveSettings(settings);
+}
+
+sidebarTabsEl.addEventListener("click", (e) => {
+  const button = e.target.closest(".sidebar-tab");
+  if (button) setSidebarTab(button.dataset.tab);
+});
+sidebarTabsEl.addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  e.preventDefault();
+  setSidebarTab(settings.sidebarTab === "images" ? "outline" : "images");
+  sidebarTabsEl.querySelector(".sidebar-tab.is-active")?.focus();
+});
+
+applySidebarTab();
+
+/** Shows a passing message in the status bar. */
+function flashStatus(message) {
+  updateStatus(message);
+  clearTimeout(flashStatus.timer);
+  flashStatus.timer = setTimeout(() => updateStatus(), 3000);
+}
+
+// Images the document showed when it last compiled.
+let usedImages = new Set();
+
+function noteUsedImages(sources) {
+  usedImages = new Set(sources.filter((p) => IMAGE_FILE.test(p)));
+  resources.setUsed(usedImages);
+}
+
+function showProjectImages() {
+  if (project.kind === "folder") resources.setFiles(project.files, project.root);
+  else resources.setFiles([], null);
+  resources.setUsed(usedImages);
+}
+
+/**
+ * Where new images go, relative to the project: the top-level folder that
+ * already has the most of them, or `images`.
+ */
+function imageFolder() {
+  const counts = new Map();
+  for (const f of project.files) {
+    if (f.is_dir || !IMAGE_FILE.test(f.name)) continue;
+    const slash = f.rel_path.indexOf("/");
+    if (slash > 0) {
+      const top = f.rel_path.slice(0, slash);
+      counts.set(top, (counts.get(top) ?? 0) + 1);
+    }
+  }
+  let best = "images";
+  let most = 0;
+  for (const [folder, n] of counts) {
+    if (n > most) [best, most] = [folder, n];
+  }
+  return best;
+}
+
+/** Adds image files (paths) to the project; resolves to their paths in it. */
+async function addImagePaths(paths) {
+  if (project.kind !== "folder") {
+    flashStatus("Open a folder to add images to it.");
+    return [];
+  }
+  const images = paths.filter((p) => p && IMAGE_FILE.test(p));
+  if (!images.length) {
+    flashStatus("Only PNG, JPEG, GIF, WebP, SVG and PDF images can go in a document.");
+    return [];
+  }
+  let added;
+  try {
+    added = await invoke("import_assets", {
+      root: project.root,
+      folder: imageFolder(),
+      paths: images,
+    });
+  } catch (e) {
+    alertError("Couldn't add the images.", e);
+    return [];
+  }
+  await refreshProjectFiles();
+  for (const path of added) resources.highlight(path);
+  return added;
+}
+
+const addImageFiles = (files) => addImagePaths(files.map((f) => pathForFile(f)));
+
+async function chooseImages() {
+  if (project.kind !== "folder") return;
+  const picked = await open({
+    title: "Add images",
+    multiple: true,
+    filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg", "pdf"] }],
+  });
+  const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+  if (paths.length) await addImagePaths(paths);
+}
+
+/** A pasted image, saved into the project; resolves to its path. */
+async function savePastedImage(file) {
+  if (project.kind !== "folder") {
+    flashStatus("Open a folder to paste images into it.");
+    return null;
+  }
+  const ext = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/gif": "gif",
+    "image/webp": "webp",
+    "image/svg+xml": "svg",
+  }[file.type];
+  if (!ext) {
+    flashStatus("That kind of image can't go in a document.");
+    return null;
+  }
+  // Copied images are all called image.png; name them for when they came.
+  const d = new Date();
+  const two = (n) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
+  const named = file.name && file.name !== "image.png" && IMAGE_FILE.test(file.name);
+  const name = named ? file.name : `pasted-${stamp}.${ext}`;
+  try {
+    const path = await invoke("write_asset", {
+      root: project.root,
+      folder: imageFolder(),
+      name,
+      data: new Uint8Array(await file.arrayBuffer()),
+    });
+    await refreshProjectFiles();
+    resources.highlight(path);
+    return path;
+  } catch (e) {
+    alertError("Couldn't save the pasted image.", e);
+    return null;
+  }
+}
+
+/* ----- Typst for new images ----- */
+
+const fmtNumber = (n, digits) => String(Number(n.toFixed(digits)));
+const cm = (pt) => `${fmtNumber((pt / 72) * 2.54, 2)}cm`;
+
+/**
+ * The markup for images at `paths`, laid out as `style` ("inline", "figure",
+ * "page" or "free"), `pct` percent of the column wide; "free" places them
+ * `dx`, `dy` (points) from the top left of the text. `selectAt` is where the
+ * (first) image's call starts in it.
+ */
+function blockFor(paths, style, { pct = 60, dx = 0, dy = 0 } = {}) {
+  const root = compileRoot();
+  const image = (path, args) => `image(${typstString(typstPath(path, root))}${args})`;
+  const width = `, width: ${fmtNumber(pct, 1)}%`;
+  const one = (path) => {
+    switch (style) {
+      case "figure":
+        return `#figure(\n  ${image(path, width)},\n  caption: [Caption],\n)`;
+      case "page":
+        return `#page(margin: 0pt, header: none, footer: none, ${image(path, ', width: 100%, height: 100%, fit: "cover"')})`;
+      case "free":
+        return `#place(top + left, dx: ${cm(dx)}, dy: ${cm(dy)}, ${image(path, width)})`;
+      default:
+        return `#${image(path, width)}`;
+    }
+  };
+  const text = paths.map(one).join("\n\n");
+  return { text, selectAt: text.indexOf("image(") };
+}
+
+/**
+ * Puts images in the editor as a block of their own: on `pos`'s line if it's
+ * blank, otherwise after that line, with blank lines around.
+ */
+function insertImagesInEditor(paths, style, pos = view.state.selection.main.head) {
+  if (!paths.length) return;
+  const ratio = paths.length === 1 ? resources.asset(paths[0])?.ratio : null;
+  const block = blockFor(paths, style, { pct: style === "page" ? 100 : defaultWidth(ratio) });
+  const { doc } = view.state;
+  const line = doc.lineAt(Math.min(pos, doc.length));
+  const indent = /^\s*/.exec(line.text)[0];
+  const text = block.text.replace(/\n/g, `\n${indent}`);
+  const selectAt =
+    block.selectAt + (block.text.slice(0, block.selectAt).split("\n").length - 1) * indent.length;
+  const hasText = (n) => n >= 1 && n <= doc.lines && doc.line(n).text.trim() !== "";
+  let from;
+  let to;
+  let before;
+  if (line.text.trim() === "") {
+    [from, to] = [line.from, line.to];
+    before = hasText(line.number - 1) ? `\n${indent}` : indent;
+  } else {
+    from = to = line.to;
+    before = `\n\n${indent}`;
+  }
+  const after = hasText(line.number + 1) ? "\n" : "";
+  view.dispatch({
+    changes: { from, to, insert: before + text + after },
+    selection: { anchor: from + before.length + selectAt },
+    scrollIntoView: true,
+    userEvent: "input.drop",
+  });
+  view.focus();
+}
+
+/* ----- Dropping and pasting into the editor ----- */
+
+const IMAGE_TYPE = /^image\/|^application\/pdf$/;
+
+function isImageDrag(dataTransfer) {
+  if (!dataTransfer) return false;
+  if ([...dataTransfer.types].includes(ASSET_MIME)) return true;
+  return [...dataTransfer.items].some((item) => item.kind === "file" && IMAGE_TYPE.test(item.type));
+}
+
+function onEditorDragOver(e) {
+  if (!isImageDrag(e.dataTransfer)) return false;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+  return false; // the drop cursor shows where it goes
+}
+
+function onEditorDrop(e, editor) {
+  if (!isImageDrag(e.dataTransfer)) return false;
+  e.preventDefault();
+  const pos =
+    editor.posAtCoords({ x: e.clientX, y: e.clientY }) ?? editor.state.selection.main.head;
+  const dragged = e.dataTransfer.getData(ASSET_MIME);
+  const files = [...e.dataTransfer.files];
+  (async () => {
+    const paths = dragged ? [dragged] : await addImageFiles(files);
+    if (paths.length) insertImagesInEditor(paths, "inline", pos);
+  })();
+  return true;
+}
+
+function onEditorPaste(e) {
+  const data = e.clipboardData;
+  if (!data || data.getData("text/plain")) return false;
+  const file = [...data.files].find((f) => IMAGE_TYPE.test(f.type));
+  if (!file) return false;
+  e.preventDefault();
+  const pos = view.state.selection.main.head;
+  savePastedImage(file).then((path) => path && insertImagesInEditor([path], "inline", pos));
+  return true;
+}
+
+/* ----- Edits from the engine ----- */
+
+const hasUnsentEdits = () =>
+  [...syncByFile.values()].some((sync) => sync.hash === null || !sync.pending.empty);
+
+/** Whether the engine has compiled exactly what the editor shows. */
+function engineInSync() {
+  if (!project.kind || compiling || compileTimer || needsRecompile || !previewCurrent) return false;
+  return !hasUnsentEdits() && previewedPath === previewTarget();
+}
+
+/**
+ * Waits for the engine to catch up with the editor, so the positions it gives
+ * are current. Resolves to whether it did.
+ */
+async function engineReady(timeout = 4000) {
+  const until = performance.now() + timeout;
+  while (!engineInSync()) {
+    const idle = !compiling && !compileTimer && !needsRecompile;
+    if (idle && !hasUnsentEdits() && !previewCurrent) {
+      flashStatus("Fix the compile error first, then try again.");
+      return false;
+    }
+    if (idle) scheduleCompile();
+    if (performance.now() > until || !project.kind) {
+      flashStatus("The preview is still catching up. Try again in a moment.");
+      return false;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return true;
+}
+
+/**
+ * Makes edits the engine worked out (`{ path, from, to, insert, expect }`) in
+ * the editor, like typing, so they can be undone and are saved as usual. The
+ * file the edited image is in (`select`) is shown, with the cursor on it.
+ * Resolves to whether they were made.
+ */
+async function applyEngineEdits(edits, select) {
+  if (!edits.length) return true;
+  const keyOf = (path) => path ?? UNTITLED;
+  const byFile = new Map();
+  for (const edit of edits) {
+    const key = keyOf(edit.path);
+    if (!byFile.has(key)) byFile.set(key, []);
+    byFile.get(key).push(edit);
+  }
+  try {
+    for (const key of byFile.keys()) if (key !== UNTITLED) await ensureBuffer(key);
+  } catch (e) {
+    alertError("Couldn't open the file to change it.", e);
+    return false;
+  }
+  const focus = keyOf(select ? select.path : edits[0].path);
+  if (focus !== syncKey() && !(await loadFileIntoView(focus))) return false;
+
+  const docOf = (key) => (key === syncKey() ? view.state.doc : buffers.get(key)?.state.doc);
+  for (const [key, list] of byFile) {
+    const doc = docOf(key);
+    const changed = list.some(
+      (e) => !doc || e.to > doc.length || doc.sliceString(e.from, e.to) !== e.expect,
+    );
+    if (changed) {
+      flashStatus("The text changed meanwhile. Try again.");
+      return false;
+    }
+  }
+  for (const [key, list] of byFile) {
+    const changes = list.map(({ from, to, insert }) => ({ from, to, insert }));
+    const annotations = isolateHistory.of("full");
+    if (key === syncKey()) {
+      const spec = { changes, annotations, scrollIntoView: true, userEvent: "input.preview" };
+      if (select && keyOf(select.path) === key) spec.selection = { anchor: select.from };
+      view.dispatch(spec);
+      // The preview is where the edit was made; it shouldn't scroll to the cursor.
+      cancelCursorSync();
+    } else {
+      // Another open file: like an edit typed there.
+      const buf = buffers.get(key);
+      const tr = buf.state.update({ changes, annotations, userEvent: "input.preview" });
+      buf.state = tr.state;
+      buf.dirty = true;
+      const sync = syncByFile.get(key);
+      if (sync) sync.pending = sync.pending.compose(tr.changes);
+      arrange.mapChanges(key, tr.changes);
+      autosaveBuffer(key);
+    }
+  }
+  renderFileTree();
+  scheduleCompile();
+  return true;
+}
+
+/**
+ * Asks the engine for an edit (`command` with `args`) and makes it. Resolves
+ * to where the image is afterwards, null when there's none, or undefined
+ * when nothing changed.
+ */
+async function engineEdit(command, args) {
+  if (!(await engineReady())) return undefined;
+  let result;
+  try {
+    result = await invoke(command, args);
+  } catch (e) {
+    flashStatus(String(e));
+    return undefined;
+  }
+  if (!(await applyEngineEdits(result.edits, result.select))) return undefined;
+  return result.select ?? null;
+}
+
+const editImage = (target, edit) => engineEdit("edit_image", { target, edit });
+
+const insertBlock = (anchor, text, selectAt) =>
+  engineEdit("insert_block", {
+    path: anchor.path,
+    offset: anchor.offset,
+    container: anchor.container,
+    text,
+    selectAt,
+  });
+
+/** Shows an image's call (`{ path, from }`, as the engine counts) in the editor. */
+async function showSource(target, { focus = true } = {}) {
+  if (target.path && target.path !== activePath) {
+    if (!(await loadFileIntoView(target.path))) return;
+  }
+  const at = Math.min(fromEngine(syncKey(), target.from), view.state.doc.length);
+  view.dispatch({
+    selection: { anchor: at },
+    effects: EditorView.scrollIntoView(at, { y: "center" }),
+  });
+  cancelCursorSync(); // the image is on screen already
+  if (focus) view.focus();
+}
+
+/** Undoes or redoes in the editor; resolves to where the cursor is then. */
+function historyStep(command) {
+  command(view);
+  return { path: activePath, from: view.state.selection.main.head };
+}
+
+const arrange = createArrange({
+  previewEl,
+  paneEl: document.querySelector(".preview-pane"),
+  invoke,
+  ready: () => engineReady(),
+  editImage,
+  insertBlock,
+  importFiles: addImageFiles,
+  blockFor,
+  jumpTo: (target) => showSource(target),
+  undo: () => historyStep(undo),
+  redo: () => historyStep(redo),
+  status: flashStatus,
+});
+
+/* ----- The images panel ----- */
+
+// Clicking an image again shows its next use.
+const findState = { path: null, index: 0 };
+
+async function showImageUses(asset) {
+  let uses = [];
+  try {
+    uses = await invoke("asset_uses", { file: asset.path });
+  } catch {}
+  if (!uses.length) {
+    flashStatus(`${asset.name} isn't in the document. Drag it onto a page to place it.`);
+    return;
+  }
+  findState.index = findState.path === asset.path ? (findState.index + 1) % uses.length : 0;
+  findState.path = asset.path;
+  const use = uses[findState.index];
+  await arrange.show(use);
+  showSource(use, { focus: false });
+  if (uses.length > 1) flashStatus(`${asset.name}: ${findState.index + 1} of ${uses.length}`);
+}
+
+async function trashImage(asset) {
+  const used = usedImages.has(asset.path);
+  const ok = await ask({
+    message: `Move ${asset.name} to the trash?`,
+    detail: used
+      ? "The document shows it, so it won't compile until those images are taken out too."
+      : "You can get it back from the trash.",
+    confirm: "Move to Trash",
+    cancel: "Cancel",
+  });
+  if (!ok) return;
+  try {
+    await invoke("trash_file", { path: asset.path });
+  } catch (e) {
+    alertError(`Couldn't move ${asset.name} to the trash.`, e);
+    return;
+  }
+  await refreshProjectFiles();
+  triggerCompile();
+}
+
+const resources = createResources(resourcesPanelEl, {
+  onInsert: (asset, style) => {
+    if (project.kind === "folder" && asset) insertImagesInEditor([asset.path], style);
+  },
+  onFind: (asset) => asset && showImageUses(asset),
+  onReveal: (path) => reveal(path),
+  onTrash: (asset) => asset && trashImage(asset),
+  onImport: (files) => addImageFiles(files),
+  onAdd: () => chooseImages(),
+  size: settings.thumbSize,
+  onSize: (size) => {
+    settings.thumbSize = size;
+    saveSettings(settings);
+  },
+});
 
 /* =====================================================================
    Boot

@@ -454,3 +454,329 @@ fn imports_packages_from_typst_universe() {
     let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
     assert_eq!(r["success"], true, "{r}");
 }
+
+// ---------------------------------------------------------------------------
+// Editing in the preview: images and the blocks around them.
+
+const ART: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="red"/></svg>"#;
+
+/// A 4×2 red PNG.
+const RED_PNG: [u8; 75] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 2, 8, 2, 0,
+    0, 0, 240, 202, 234, 52, 0, 0, 0, 18, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 71, 8,
+    214, 127, 6, 6, 0, 111, 170, 7, 249, 66, 253, 221, 173, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66,
+    96, 130,
+];
+
+const BOOK: &str = "#set page(width: 10cm, height: 10cm, margin: 1cm)\n= Goblins\n\nSmall and mean.\n\n#image(\"art.svg\", width: 50%)\n\nThey bite.\n";
+
+/// `text` with the engine's edits for `path` made (offsets are UTF-16; the
+/// test texts are ASCII, so they're bytes too).
+fn apply_edits(text: &str, path: &str, result: &Value) -> String {
+    let mut edits: Vec<&Value> = result["edits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["path"] == path)
+        .collect();
+    edits.sort_by_key(|e| std::cmp::Reverse(e["from"].as_u64().unwrap()));
+    let mut out = text.to_string();
+    for e in edits {
+        let (from, to) = (
+            e["from"].as_u64().unwrap() as usize,
+            e["to"].as_u64().unwrap() as usize,
+        );
+        assert_eq!(&out[from..to], e["expect"].as_str().unwrap());
+        out.replace_range(from..to, e["insert"].as_str().unwrap());
+    }
+    out
+}
+
+fn book_engine(text: &str) -> (Project, Engine, String) {
+    let project = Project::new(&[("main.typ", text), ("art.svg", ART)]);
+    let engine = Engine::new("galley-test");
+    let main = project.path("main.typ");
+    let result = compile(&engine, 1, &project.root(), &main, json!([]));
+    assert_eq!(result["success"], true, "{result}");
+    (project, engine, main)
+}
+
+/// Compiles `text` as the main file's unsaved text.
+fn recompile(engine: &Engine, project: &Project, session: u64, text: &str) {
+    let main = project.path("main.typ");
+    let result = compile(
+        engine,
+        session,
+        &project.root(),
+        &main,
+        json!([{ "path": main, "fullSource": text }]),
+    );
+    assert_eq!(result["success"], true, "{result}");
+}
+
+#[test]
+fn page_layout_finds_images_and_the_blocks_around_them() {
+    let (project, engine, main) = book_engine(BOOK);
+    let layout = call(&engine, "page_layout", json!({ "pageIndex": 0 }));
+
+    let images = layout["images"].as_array().unwrap();
+    assert_eq!(images.len(), 1, "{layout}");
+    let image = &images[0];
+    assert_eq!(image["path"], main);
+    assert_eq!(image["from"], utf16_offset(BOOK, "image("));
+    assert_eq!(image["style"], "inline");
+    assert_eq!(image["editable"], true);
+    assert_eq!(image["movable"], true);
+    assert_eq!(image["restylable"], true);
+    assert_eq!(image["width"], "50%");
+    assert_eq!(image["src"], project.path("art.svg"));
+
+    // Half of the 8cm body.
+    let body = layout["body"].as_array().unwrap();
+    let body_width = body[2].as_f64().unwrap();
+    assert!((body_width - 8.0 / 2.54 * 72.0).abs() < 0.5, "{layout}");
+    let width = image["rect"][2].as_f64().unwrap();
+    assert!((width - body_width / 2.0).abs() < 0.5, "{layout}");
+
+    // The heading, both paragraphs and the image, top to bottom.
+    let blocks = layout["blocks"].as_array().unwrap();
+    let starts: Vec<u64> = blocks
+        .iter()
+        .map(|b| b["before"].as_u64().unwrap())
+        .collect();
+    assert_eq!(
+        starts,
+        ["= Goblins", "Small and mean.", "#image", "They bite."]
+            .map(|s| u64::from(utf16_offset(BOOK, s)))
+    );
+    let para = &blocks[1];
+    assert_eq!(para["after"], utf16_offset(BOOK, "Small and mean.") + 15);
+    assert_eq!(para["container"], json!([0, BOOK.len()]));
+}
+
+#[test]
+fn text_from_templates_and_headers_is_no_place_to_drop() {
+    let text = "#let card(body) = block[Card: #body]\n#set page(width: 10cm, height: auto, margin: 1cm, header: [Running head])\n#card[Inside]\n\nOutside.\n";
+    let (_project, engine, _) = book_engine(text);
+    let layout = call(&engine, "page_layout", json!({ "pageIndex": 0 }));
+    let starts: Vec<u64> = layout["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["before"].as_u64().unwrap())
+        .collect();
+    // The text given to the card and the paragraph after it; not the
+    // header, nor the card's own "Card:" text.
+    assert_eq!(
+        starts,
+        ["Inside", "Outside."].map(|s| u64::from(utf16_offset(text, s)))
+    );
+}
+
+#[test]
+fn images_made_by_functions_are_not_editable() {
+    let text = "#let art(w) = image(\"art.svg\", width: w)\n#art(40%)\n";
+    let (_project, engine, main) = book_engine(text);
+    let layout = call(&engine, "page_layout", json!({ "pageIndex": 0 }));
+    let image = &layout["images"][0];
+    assert_eq!(image["editable"], false, "{layout}");
+    assert_eq!(image["movable"], false);
+    let err = engine
+        .invoke_blocking(
+            "edit_image",
+            &json!({
+                "target": { "path": main, "from": image["from"] },
+                "edit": { "op": "remove" },
+            })
+            .to_string(),
+        )
+        .unwrap_err();
+    assert!(err.contains("function"), "{err}");
+}
+
+#[test]
+fn resizing_restyling_and_moving_images_edit_their_calls() {
+    let (project, engine, main) = book_engine(BOOK);
+    let from = utf16_offset(BOOK, "image(");
+    let target = json!({ "path": main, "from": from });
+
+    // Resizing scales the width in its own unit.
+    let result = call(
+        &engine,
+        "edit_image",
+        json!({ "target": target, "edit": { "op": "resize", "scale": 1.5, "widthPt": 170.0, "heightPt": 85.0 } }),
+    );
+    let text = apply_edits(BOOK, &main, &result);
+    assert!(text.contains("#image(\"art.svg\", width: 75%)"), "{text}");
+    assert_eq!(result["select"], json!({ "path": main, "from": from }));
+
+    // Placed freely, at an offset in the file's units (none yet: cm).
+    let result = call(
+        &engine,
+        "edit_image",
+        json!({ "target": target, "edit": { "op": "restyle", "style": "free", "dx": 72.0 / 2.54, "dy": 144.0 / 2.54 } }),
+    );
+    let text = apply_edits(BOOK, &main, &result);
+    let placed = "#place(top + left, dx: 1cm, dy: 2cm, image(\"art.svg\", width: 50%))";
+    assert!(text.contains(placed), "{text}");
+    let from = result["select"]["from"].as_u64().unwrap() as usize;
+    assert!(text[from..].starts_with("image("), "{text}");
+
+    // Now it moves by its offsets.
+    recompile(&engine, &project, 1, &text);
+    let layout = call(&engine, "page_layout", json!({ "pageIndex": 0 }));
+    assert_eq!(layout["images"][0]["style"], "free", "{layout}");
+    let result = call(
+        &engine,
+        "edit_image",
+        json!({ "target": { "path": main, "from": from }, "edit": { "op": "move", "dx": 72.0 / 2.54, "dy": -72.0 / 2.54 } }),
+    );
+    let moved = apply_edits(&text, &main, &result);
+    assert!(moved.contains("dx: 2cm, dy: 1cm,"), "{moved}");
+
+    // A page of its own fills it.
+    let result = call(
+        &engine,
+        "edit_image",
+        json!({ "target": { "path": main, "from": from }, "edit": { "op": "restyle", "style": "page" } }),
+    );
+    let page = apply_edits(&text, &main, &result);
+    assert!(
+        page.contains("#page(margin: 0pt, header: none, footer: none, image(\"art.svg\", width: 100%, height: 100%, fit: \"cover\"))"),
+        "{page}"
+    );
+
+    // And back in the text, without the page's sizing.
+    recompile(&engine, &project, 1, &page);
+    let from = utf16_offset(&page, "image(");
+    let result = call(
+        &engine,
+        "edit_image",
+        json!({ "target": { "path": main, "from": from }, "edit": { "op": "restyle", "style": "figure" } }),
+    );
+    let figure = apply_edits(&page, &main, &result);
+    assert!(
+        figure.contains("#figure(image(\"art.svg\", width: 100%), caption: [Caption])"),
+        "{figure}"
+    );
+}
+
+#[test]
+fn images_move_between_blocks_and_new_ones_go_in_between() {
+    let (_project, engine, main) = book_engine(BOOK);
+    let layout = call(&engine, "page_layout", json!({ "pageIndex": 0 }));
+    let blocks = layout["blocks"].as_array().unwrap();
+    let last = &blocks[3];
+
+    // Dragged below the last paragraph.
+    let result = call(
+        &engine,
+        "edit_image",
+        json!({
+            "target": { "path": main, "from": utf16_offset(BOOK, "image(") },
+            "edit": { "op": "relocate", "path": main, "offset": last["after"], "container": last["container"] },
+        }),
+    );
+    let text = apply_edits(BOOK, &main, &result);
+    assert_eq!(
+        text,
+        "#set page(width: 10cm, height: 10cm, margin: 1cm)\n= Goblins\n\nSmall and mean.\n\nThey bite.\n\n#image(\"art.svg\", width: 50%)\n"
+    );
+    let from = result["select"]["from"].as_u64().unwrap() as usize;
+    assert!(text[from..].starts_with("image("), "{text} at {from}");
+
+    // Dropping onto where it already is changes nothing.
+    let image = &blocks[2];
+    let result = call(
+        &engine,
+        "edit_image",
+        json!({
+            "target": { "path": main, "from": utf16_offset(BOOK, "image(") },
+            "edit": { "op": "relocate", "path": main, "offset": image["before"], "container": image["container"] },
+        }),
+    );
+    assert_eq!(result["edits"], json!([]));
+
+    // A new image between the heading and the first paragraph.
+    let heading = &blocks[0];
+    let block = "#image(\"/art.svg\", width: 40%)";
+    let result = call(
+        &engine,
+        "insert_block",
+        json!({ "path": main, "offset": heading["after"], "container": heading["container"], "text": block, "selectAt": 1 }),
+    );
+    let text = apply_edits(BOOK, &main, &result);
+    assert!(
+        text.contains("= Goblins\n\n#image(\"/art.svg\", width: 40%)\n\nSmall and mean."),
+        "{text}"
+    );
+    let from = result["select"]["from"].as_u64().unwrap() as usize;
+    assert!(
+        text[from..].starts_with("image(\"/art.svg\""),
+        "{text} at {from}"
+    );
+
+    // Removing closes up the gap.
+    let result = call(
+        &engine,
+        "edit_image",
+        json!({ "target": { "path": main, "from": utf16_offset(BOOK, "image(") }, "edit": { "op": "remove" } }),
+    );
+    let text = apply_edits(BOOK, &main, &result);
+    assert!(text.contains("Small and mean.\n\nThey bite."), "{text}");
+}
+
+#[test]
+fn finds_where_images_and_image_files_are_used() {
+    let text = "#set page(width: 10cm, height: 5cm, margin: 1cm)\n#image(\"art.svg\")\n#pagebreak()\n#image(\"/art.svg\", width: 2cm)\n";
+    let (project, engine, main) = book_engine(text);
+    let uses = call(
+        &engine,
+        "asset_uses",
+        json!({ "file": project.path("art.svg") }),
+    );
+    let pages: Vec<u64> = uses
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["page"].as_u64().unwrap())
+        .collect();
+    assert_eq!(pages, [0, 1], "{uses}");
+
+    let second = utf16_offset(text, "image(\"/art");
+    let found = call(
+        &engine,
+        "find_image",
+        json!({ "path": main, "from": second }),
+    );
+    assert_eq!(found["page"], 1, "{found}");
+    let width = found["rect"][2].as_f64().unwrap();
+    assert!((width - 72.0 / 2.54 * 2.0).abs() < 0.5, "{found}");
+}
+
+#[test]
+fn thumbnails_of_every_kind_of_image() {
+    let project = Project::new(&[("art.svg", ART), ("notes.txt", "not an image")]);
+    std::fs::write(project.path("red.png"), RED_PNG).unwrap();
+    let engine = Engine::new("galley-test");
+
+    let png = engine
+        .asset_png_blocking(&project.path("art.svg"), 64)
+        .unwrap();
+    assert!(png.starts_with(b"\x89PNG"));
+    // Wider than tall: 64×32.
+    assert_eq!(&png[16..24], &[0, 0, 0, 64, 0, 0, 0, 32]);
+
+    // Small images aren't scaled up.
+    let png = engine
+        .asset_png_blocking(&project.path("red.png"), 64)
+        .unwrap();
+    assert_eq!(&png[16..24], &[0, 0, 0, 4, 0, 0, 0, 2]);
+
+    assert!(engine
+        .asset_png_blocking(&project.path("notes.txt"), 64)
+        .is_none());
+    assert!(engine
+        .asset_png_blocking(&project.path("missing.png"), 64)
+        .is_none());
+}

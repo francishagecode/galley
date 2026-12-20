@@ -64,3 +64,14 @@ export const closeWindow = () => window.galley.closeWindow();
 
 /** URL of a preview page image rasterized by the engine (`<hash>-<width>.png`). */
 export const pageImageUrl = (name) => `galley-page://localhost/${name}`;
+
+/** Where a file dropped onto the window is on disk ("" for one that isn't a file). */
+export const pathForFile = (file) => window.galley.pathForFile(file);
+
+/**
+ * URL of a thumbnail of an image in the open project, at most `size` device
+ * pixels on its longer side. `version` (the file's modification time) makes
+ * a changed file load afresh.
+ */
+export const assetThumbUrl = (path, size, version = 0) =>
+  `galley-asset://localhost/thumb?path=${encodeURIComponent(path)}&size=${size}&v=${version}`;

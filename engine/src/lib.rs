@@ -12,13 +12,17 @@
 //!   delays the next compile.
 //! - exports and folder listings get a thread each: they're rare, and a
 //!   multi-second PDF export shouldn't hold up anything else.
+//! - a small **thumbnail pool** draws the project's images for the resources
+//!   panel, so a folder of big scans never delays the preview's pages.
 //!
 //! Results come back through a callback on the thread that produced them.
 
+mod assets;
 mod compiler;
 mod export;
 mod raster;
 mod typst_world;
+mod visual;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -52,6 +56,7 @@ struct Job {
 pub struct Engine {
     jobs: mpsc::Sender<Job>,
     render: rayon::ThreadPool,
+    thumbnails: rayon::ThreadPool,
     shared: Arc<Shared>,
 }
 
@@ -111,10 +116,17 @@ impl Engine {
             .stack_size(8 << 20)
             .build()
             .expect("failed to start the render threads");
+        let thumbnails = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .thread_name(|i| format!("galley-thumbnail-{i}"))
+            .stack_size(8 << 20)
+            .build()
+            .expect("failed to start the thumbnail threads");
 
         Self {
             jobs,
             render,
+            thumbnails,
             shared,
         }
     }
@@ -154,6 +166,32 @@ impl Engine {
             });
             reply(png)
         });
+    }
+
+    /// Renders the image file at `path` as a PNG thumbnail at most `size`
+    /// pixels on its longer side; `None` when it isn't an image Typst can show.
+    pub fn asset_png(&self, path: String, size: u32, reply: PngReply) {
+        self.thumbnails.spawn(move || {
+            let png = catch_unwind(AssertUnwindSafe(|| {
+                assets::thumbnail_png(std::path::Path::new(&path), size)
+            }))
+            .ok()
+            .flatten();
+            reply(png)
+        });
+    }
+
+    /// `asset_png`, waiting for the result. For tests and tools.
+    pub fn asset_png_blocking(&self, path: &str, size: u32) -> Option<Vec<u8>> {
+        let (tx, rx) = mpsc::channel();
+        self.asset_png(
+            path.into(),
+            size,
+            Box::new(move |png| {
+                let _ = tx.send(png);
+            }),
+        );
+        rx.recv().ok().flatten()
     }
 
     /// `invoke`, waiting for the result. For tests and tools.
@@ -199,6 +237,10 @@ pub struct DirEntryInfo {
     rel_path: String,
     name: String,
     is_dir: bool,
+    /// Last modified, in milliseconds since the Unix epoch (0 if unknown).
+    modified: u64,
+    /// In bytes (0 for folders).
+    size: u64,
 }
 
 pub fn list_project_files(root: &str) -> Result<Vec<DirEntryInfo>, String> {
@@ -253,6 +295,13 @@ fn walk_project(
             Ok(t) => t.is_dir(),
             Err(_) => continue,
         };
+        let meta = entry.metadata().ok();
+        let modified = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as u64);
+        let size = meta.as_ref().filter(|m| m.is_file()).map_or(0, |m| m.len());
         let rel = path
             .strip_prefix(root)
             .unwrap_or(&path)
@@ -263,6 +312,8 @@ fn walk_project(
             rel_path: rel,
             name,
             is_dir,
+            modified,
+            size,
         });
         if is_dir {
             walk_project(&path, root, out, depth + 1)?;

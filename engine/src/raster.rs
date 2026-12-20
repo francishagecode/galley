@@ -51,7 +51,7 @@ pub fn render_png(page: &Page, width: u32) -> Option<Vec<u8>> {
 /// grayscale, which encodes several times faster than RGBA and makes smaller
 /// files. Uses the fastest encoder settings: compressing harder took 5-6x as
 /// long as rendering the page, and these images never leave the machine.
-fn encode_png(width: u32, height: u32, data: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn encode_png(width: u32, height: u32, data: &[u8]) -> Option<Vec<u8>> {
     let (mut opaque, mut gray) = (true, true);
     for p in data.chunks_exact(4) {
         if p[3] != 255 {
