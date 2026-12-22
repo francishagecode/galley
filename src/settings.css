@@ -1,0 +1,458 @@
+/* =====================================================================
+   Settings screen, after T3 Code's: a large dialog with its sections on
+   the left and grouped rows (title, description, control) on the right.
+   Built on the tokens of styles.css.
+   --------------------------------------------------------------------- */
+
+/* The dialog fills the window, so a press beside .settings-window hits it. */
+.settings {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  /* clear of the window buttons, which are drawn over everything */
+  padding: max(40px, var(--topbar-h)) 40px 40px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+
+.settings[open] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.settings::backdrop {
+  background: rgb(0 0 0 / 55%);
+  animation: scrim-in 0.12s ease-out;
+}
+
+.settings-window {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  max-width: 1280px;
+  max-height: 960px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  outline: none;
+  background: var(--bg);
+  box-shadow: var(--shadow-pop);
+  animation: palette-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.settings svg {
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- sections ---------- */
+
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 1px;
+  width: 220px;
+  padding: 8px;
+  border-right: 1px solid var(--line);
+  background: var(--bg-sidebar);
+}
+
+.settings-nav .nav-row {
+  flex-shrink: 0;
+  font-weight: 500;
+}
+
+.settings-nav .nav-row.is-active svg {
+  color: var(--fg);
+}
+
+/* ---------- header ---------- */
+
+.settings-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-header {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+  height: 48px;
+  padding: 0 10px 0 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-header > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--fg-faint);
+}
+
+.settings-crumb {
+  font-weight: 500;
+  color: var(--fg-dim);
+}
+
+.settings-crumb.is-current {
+  flex: 1;
+  color: var(--fg);
+}
+
+.settings-restore[hidden] {
+  display: none;
+}
+
+.settings-restore:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* ---------- pages ---------- */
+
+.settings-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+}
+
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  max-width: 896px;
+  margin: 0 auto;
+  padding: 24px 24px 48px;
+}
+
+.settings-page[hidden] {
+  display: none;
+}
+
+.settings-section h2 {
+  margin: 0 0 10px;
+  padding: 0 17px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 28px;
+  letter-spacing: -0.01em;
+}
+
+.settings-group {
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: color-mix(in srgb, var(--bg-elev) 40%, transparent);
+}
+
+.settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 32px;
+  padding: 12px 16px;
+}
+
+.settings-row + .settings-row {
+  border-top: 1px solid var(--line-soft);
+}
+
+.settings-row.is-stacked {
+  grid-template-columns: minmax(0, 1fr);
+  padding-bottom: 16px;
+}
+
+.settings-row h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.settings-row p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg-dim);
+}
+
+.settings-row.is-disabled .settings-row-text {
+  opacity: 0.5;
+}
+
+/* Beside the title of a setting that isn't at its default. */
+.settings-reset {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg-faint);
+  cursor: pointer;
+}
+
+.settings-reset[hidden] {
+  display: none;
+}
+
+.settings-reset:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.settings-reset svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ---------- controls ---------- */
+
+.settings-row select {
+  width: 180px;
+}
+
+.switch {
+  width: 30px;
+  height: 18px;
+  padding: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--line-strong);
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.switch::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--fg-dim);
+  transition:
+    translate 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.switch[aria-checked="true"] {
+  background: var(--accent);
+}
+
+.switch[aria-checked="true"]::before {
+  translate: 12px 0;
+  background: var(--accent-fg);
+}
+
+.switch:focus-visible {
+  outline-offset: 2px;
+}
+
+.switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.stepper {
+  display: flex;
+  height: 30px;
+  overflow: hidden;
+  border: 1px solid var(--field-line);
+  border-radius: var(--r-lg);
+  background: var(--field);
+}
+
+.stepper:focus-within {
+  border-color: var(--accent);
+}
+
+.stepper:has(input:disabled) {
+  opacity: 0.5;
+}
+
+.stepper button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-dim);
+  cursor: pointer;
+}
+
+.stepper button:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.stepper button:disabled {
+  background: transparent;
+  color: var(--fg-faint);
+  cursor: default;
+}
+
+.stepper svg {
+  width: 13px;
+  height: 13px;
+}
+
+.stepper input {
+  appearance: textfield;
+  width: 48px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.stepper input::-webkit-inner-spin-button {
+  display: none;
+}
+
+/* ---------- theme cards ---------- */
+
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.theme-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.theme-card:hover {
+  border-color: var(--line-strong);
+  background: var(--hover);
+}
+
+.theme-card:has(:checked) {
+  border-color: var(--accent);
+  background: var(--accent-2);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.theme-card:has(:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.theme-card input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.theme-name {
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+}
+
+/* Galley in miniature: sidebar, a heading and text, and a page. It has the
+   theme's class, so these are that theme's colours. */
+.theme-sketch {
+  position: relative;
+  display: block;
+  height: 104px;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px rgb(127 127 127 / 25%);
+}
+
+.theme-sketch i {
+  position: absolute;
+  border-radius: 2px;
+}
+
+.theme-sketch i:nth-child(1) {
+  inset: 0 auto 0 0;
+  width: 22%;
+  border-right: 1px solid rgb(127 127 127 / 25%);
+  border-radius: 0;
+  background: var(--bg-sidebar);
+}
+
+.theme-sketch i:nth-child(2) {
+  top: 18%;
+  left: 29%;
+  width: 20%;
+  height: 7%;
+  background: var(--syn-heading);
+}
+
+.theme-sketch i:nth-child(3) {
+  top: 35%;
+  left: 29%;
+  width: 26%;
+  height: 5%;
+  background: var(--fg-dim);
+  box-shadow: 0 10px var(--fg-faint);
+}
+
+.theme-sketch i:nth-child(4) {
+  top: 65%;
+  left: 29%;
+  width: 14%;
+  height: 5%;
+  background: var(--syn-keyword);
+  box-shadow: 0 10px var(--syn-string);
+}
+
+.theme-sketch i:nth-child(5) {
+  inset: 14% 7% 14% auto;
+  width: 28%;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgb(127 127 127 / 25%);
+}
+
+/* A narrow window keeps the sections as icons. */
+@media (width < 768px) {
+  .settings {
+    padding-inline: 24px;
+    padding-bottom: 24px;
+  }
+
+  .settings-nav {
+    width: auto;
+  }
+
+  .settings-nav .nav-label {
+    display: none;
+  }
+}
