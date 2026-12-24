@@ -380,7 +380,7 @@ const themedEditor = EditorView.theme(
 // CodeMirror's keys for what are Galley's own commands (see commands.js), so that
 // a command whose shortcut is changed doesn't keep its old one here.
 const OWN_KEYS = new Set([
-  ...["Mod-f", "Mod-d", "Mod-/", "Mod-i", "Shift-Mod-k"],
+  ...["Mod-f", "Mod-d", "Mod-/", "Mod-i", "Shift-Mod-k", "Mod-Alt-g"],
   ...["Alt-ArrowUp", "Alt-ArrowDown", "Shift-Alt-ArrowDown"],
 ]);
 const notOurs = (bindings) => bindings.filter(({ key }) => !OWN_KEYS.has(key));

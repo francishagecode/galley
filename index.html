@@ -96,6 +96,15 @@
               Outline
             </button>
             <button
+              id="tab-search"
+              class="sidebar-tab"
+              role="tab"
+              data-tab="search"
+              aria-controls="search-panel"
+            >
+              Find
+            </button>
+            <button
               id="tab-images"
               class="sidebar-tab"
               role="tab"
@@ -120,11 +129,28 @@
             role="tabpanel"
             aria-labelledby="tab-outline"
           >
+            <div
+              id="outline-scope"
+              class="outline-scope"
+              role="group"
+              aria-label="Outline of"
+              hidden
+            >
+              <button type="button" data-scope="file">This file</button>
+              <button type="button" data-scope="document">Whole document</button>
+            </div>
             <nav id="sidebar-list" class="sidebar-list"></nav>
             <div class="sidebar-empty" id="sidebar-empty" hidden>
               No headings or page breaks yet.
             </div>
           </div>
+          <div
+            id="search-panel"
+            class="sidebar-panel search-panel"
+            role="tabpanel"
+            aria-labelledby="tab-search"
+            hidden
+          ></div>
           <div
             id="resources-panel"
             class="sidebar-panel"
@@ -640,6 +666,7 @@
             </section>
           </div>
         </main>
+        <footer id="status-line" class="status-line"></footer>
       </div>
     </div>
   </body>

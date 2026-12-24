@@ -3,6 +3,7 @@ import "./projects.css";
 import "./images.css";
 import "./settings.css";
 import "./git.css";
+import "./panels.css";
 import {
   ask,
   closeWindow,
@@ -53,10 +54,14 @@ import { createGit } from "./git.js";
 import { askClone, askIdentity } from "./git-dialogs.js";
 import { createFileActions, isText, isTypst, markupFor } from "./file-actions.js";
 import { createFileTree, treeRows } from "./file-tree.js";
+import { askLine, askPage, nextProblem, pickHeading, pickProblem } from "./go-to.js";
 import { createHome } from "./home.js";
 import { createLanguage } from "./language.js";
+import { createSearchPanel } from "./search-panel.js";
 import { createSettingsMenu, THEMES } from "./settings.js";
+import { createStatusLine } from "./status-line.js";
 import { quickPick, showContextMenu } from "./ui.js";
+import { createOutline, fileOutline, headingAt } from "./outline.js";
 import { createPlaces } from "./places.js";
 import { movedPath } from "./references.js";
 import { isName } from "./typst-language.js";
@@ -103,7 +108,9 @@ const DEFAULT_SETTINGS = {
   sidebarVisible: true,
   autosave: true,
   autosaveDelay: 1000, // ms of idle before autosave fires
-  sidebarTab: "outline", // the sidebar's lower section: "outline", "images" or "git"
+  sidebarTab: "outline", // the sidebar's lower section: "outline", "search", "images" or "git"
+  outlineScope: "file", // the outline of the open "file", or of the whole "document"
+  statusLine: true, // problems, line and column, words and page along the bottom
   hoverInfo: true, // say what the thing under the pointer is
   showTextFiles: true, // list bibliographies, data and notes with the Typst files
   thumbSize: "m", // the images' thumbnails: "s", "m" or "l"
@@ -285,6 +292,7 @@ function handleEdit(update) {
   updateStatus();
   scheduleCompile();
   scheduleOutline();
+  searchPanel.refresh();
   if (!reload) scheduleAutosave();
 }
 
@@ -300,7 +308,10 @@ function editorOptions() {
     settings,
     complete: language.complete,
     extensions: [language.hover, ctrlClick],
-    onCursor: scheduleCursorSync,
+    onCursor() {
+      scheduleCursorSync();
+      cursorMoved();
+    },
     domHandlers: { dragover: onEditorDragOver, drop: onEditorDrop, paste: onEditorPaste },
   };
 }
@@ -361,6 +372,8 @@ const settingsMenu = createSettingsMenu({
   onChange(key) {
     applySettings();
     applyEditorSettings();
+    applyStatusLine();
+    renderFileTree();
     saveSettings(settings);
     if (key === "gitAutoFetch") git.refreshSoon();
     if (key !== "autosave") return;
@@ -451,6 +464,28 @@ function setDiagnostics(list) {
     diagnosticsByKey.get(key).push(d);
   }
   refreshEditorDiagnostics();
+  const of = (severity) => problems().filter((d) => d.severity === severity).length;
+  statusLine.problems(of("error"), of("warning"));
+}
+
+/** The last compile's errors and warnings that are somewhere in the project. */
+const problems = () =>
+  [...diagnosticsByKey].flatMap(([key, list]) => list.map((d) => ({ ...d, key })));
+
+async function chooseProblem() {
+  const found = problems();
+  if (!found.length) return flashStatus("There are no problems.");
+  const problem = await pickProblem(found);
+  if (problem) goToDiagnostic(problem);
+}
+
+function stepProblem(step) {
+  const key = syncKey();
+  const here = problems().map((d) => (d.key === key ? { ...d, from: fromEngine(key, d.from) } : d));
+  const problem = nextProblem(here, key, view.state.selection.main.head, step);
+  if (!problem) return flashStatus("There are no problems.");
+  // Back to the engine's own offsets, which goToDiagnostic takes.
+  goToDiagnostic(problems()[here.indexOf(problem)] ?? problem);
 }
 
 function refreshEditorDiagnostics() {
@@ -521,6 +556,15 @@ const places = createPlaces({
   },
 });
 
+async function goToLine() {
+  const { doc, selection } = view.state;
+  const at = await askLine({ line: doc.lineAt(selection.main.head).number, lines: doc.lines });
+  if (!at) return;
+  places.leave();
+  const line = view.state.doc.line(Math.min(at.line, view.state.doc.lines));
+  gotoOffset(view, Math.min(line.to, line.from + Math.max(0, at.column - 1)));
+}
+
 async function goToDiagnostic(d) {
   places.leave();
   if (!d.untitled && d.path !== activePath) {
@@ -579,6 +623,8 @@ async function triggerCompile() {
   } finally {
     compiling = false;
     statusEl.classList.remove("working");
+    scheduleCounts();
+    scheduleDocumentOutline();
     if (needsRecompile) {
       needsRecompile = false;
       queueMicrotask(triggerCompile);
@@ -893,6 +939,7 @@ function renderPages(pages) {
   }
   pageHashByIndex.length = pages.length;
   loadPageImages();
+  schedulePageNumber();
 }
 
 // The zoom or pixel ratio changed: pages on screen get images at the new size.
@@ -1118,6 +1165,11 @@ function resetWorkspace() {
   previewCurrent = false;
   usedImages = new Set();
   places.clear();
+  searchPanel.clear();
+  documentOutline = null;
+  statusLine.problems(0, 0);
+  statusLine.words();
+  statusLine.page(0, 0);
   activePath = null;
   dirty = false;
   lastCompileStatus = "";
@@ -1144,6 +1196,7 @@ function showWorkspace() {
   renderFileTree();
   showProjectImages();
   updateStatus();
+  cursorMoved();
   updatePreviewTarget();
   renderOutline();
   triggerCompile();
@@ -1428,6 +1481,7 @@ async function loadFileIntoView(path, opts = {}) {
   activePath = path;
   dirty = buf.dirty;
   refreshEditorDiagnostics();
+  cursorMoved();
   if (!opts.isInitial) {
     cursorSyncPending = true;
     saveProjectState();
@@ -1635,6 +1689,13 @@ function diffText(a, b) {
   return { from, to: endA, insert: b.slice(from, endB) };
 }
 
+/** A file's text with the line breaks CodeMirror has, so offsets in it hold there. */
+async function readText(path) {
+  return withLineFeeds(await invoke("read_file_text", { path }));
+}
+
+const withLineFeeds = (text) => text.replace(/\r\n?/g, "\n");
+
 async function reloadBuffer(path) {
   const buf = buffers.get(path);
   if (!buf) return;
@@ -1647,7 +1708,7 @@ async function reloadBuffer(path) {
   // Our own save, or a touch that changed nothing.
   if (disk === buf.diskText || buffers.get(path) !== buf) return;
   buf.diskText = disk;
-  const text = disk.replace(/\r\n?/g, "\n"); // CodeMirror's line breaks
+  const text = withLineFeeds(disk);
   const docText = () => (path === activePath ? getDocText(view) : buf.state.doc.toString());
   if (docText() === text) return;
 
@@ -1687,6 +1748,7 @@ async function reloadBuffer(path) {
 
 async function applyOutsideChanges({ paths, restructured }) {
   for (const path of paths) await reloadBuffer(path);
+  searchPanel.changed(paths);
   if (restructured) await refreshProjectFiles();
   // Open files compile from the editor (reloading them already did), but any
   // other file may be something the document imports.
@@ -2093,17 +2155,58 @@ function fitZoom() {
   return true;
 }
 
-/** The page at the middle of the preview, and where in it, to keep in view. */
-function previewPlace() {
+// The status line says which page is in the middle of the preview.
+let pageNumberFrame = null;
+function schedulePageNumber() {
+  pageNumberFrame ??= requestAnimationFrame(() => {
+    pageNumberFrame = null;
+    statusLine.page(shownPage(), previewEl.children.length);
+  });
+}
+previewScrollEl.addEventListener("scroll", schedulePageNumber, { passive: true });
+
+/** The index of the page at the middle of the preview, or the first one after it; -1 for none. */
+function middlePage() {
+  const slots = previewEl.children;
   const view = previewScrollEl.getBoundingClientRect();
   const middle = view.top + view.height / 2;
-  for (const [index, slot] of [...previewEl.children].entries()) {
-    const r = slot.getBoundingClientRect();
-    if (r.bottom >= middle && r.height) {
-      return { index, at: Math.max(0, Math.min(1, (middle - r.top) / r.height)) };
-    }
+  let low = 0;
+  let high = slots.length - 1;
+  while (low < high) {
+    const at = (low + high) >> 1;
+    if (slots[at].getBoundingClientRect().bottom >= middle) high = at;
+    else low = at + 1;
   }
-  return null;
+  return high;
+}
+
+const shownPage = () => middlePage() + 1;
+
+/** Scrolls the preview to a page, by number. */
+function showPage(number) {
+  const slot = previewEl.children[number - 1];
+  if (!slot) return;
+  cancelCursorSync();
+  if (viewMode === "editor") setViewMode("both");
+  const view = previewScrollEl.getBoundingClientRect();
+  previewScrollEl.scrollTop += slot.getBoundingClientRect().top - view.top - 24;
+}
+
+async function goToPage() {
+  const pages = previewEl.children.length;
+  if (!pages) return;
+  const page = await askPage({ page: shownPage(), pages });
+  if (page) showPage(page);
+}
+
+/** The page at the middle of the preview, and where in it, to keep in view. */
+function previewPlace() {
+  const index = middlePage();
+  const r = previewEl.children[index]?.getBoundingClientRect();
+  if (!r?.height) return null;
+  const view = previewScrollEl.getBoundingClientRect();
+  const at = (view.top + view.height / 2 - r.top) / r.height;
+  return { index, at: Math.max(0, Math.min(1, at)) };
 }
 
 function returnToPlace(place) {
@@ -2325,7 +2428,7 @@ const fileActions = createFileActions({
   invoke,
   project: () => (project.kind === "folder" ? project : null),
   hold: holdProject,
-  read: (path) => invoke("read_file_text", { path }),
+  read: readText,
   moved: filesMoved,
   async edit(byPath) {
     if (!(await changeFiles(byPath))) return;
@@ -2347,74 +2450,39 @@ const sidebarListEl = document.getElementById("sidebar-list");
 const sidebarEmptyEl = document.getElementById("sidebar-empty");
 const sidebarToggleBtn = document.getElementById("btn-sidebar");
 
-let outlineTimer = null;
+const outlineScopeEl = document.getElementById("outline-scope");
 
-// Parse the doc into headings (h1-h3) and explicit #pagebreak markers,
-// preserving source offsets so each entry can jump the editor.
-function buildOutline(text) {
-  const items = [];
-  const lines = text.split("\n");
-  let offset = 0;
-  let inRaw = false;
-  for (const line of lines) {
-    if (line.startsWith("```")) {
-      inRaw = !inRaw;
-      offset += line.length + 1;
-      continue;
-    }
-    if (!inRaw) {
-      const m = line.match(/^(={1,3})(?=\s)\s+(.+?)\s*$/);
-      if (m) {
-        items.push({
-          type: "heading",
-          level: m[1].length,
-          text: m[2],
-          offset,
-        });
-      }
-      const pb = /#pagebreak\b/g;
-      let pm;
-      while ((pm = pb.exec(line)) !== null) {
-        items.push({ type: "pagebreak", offset: offset + pm.index });
-      }
-    }
-    offset += line.length + 1;
-  }
-  return items;
-}
+// The headings of the whole document, as of the last compile that worked.
+let documentOutline = null;
+let outlineTimer = null;
+let documentOutlineTimer = null;
+
+const outline = createOutline(sidebarListEl, sidebarEmptyEl, { go: goToHeading });
+
+/** Whether the document is made of more than the main file. */
+const hasParts = () => {
+  const isPart = (path) => path !== project.entry && isTypst(path) && isInside(path, project.root);
+  return project.kind === "folder" && entrySources !== null && [...entrySources].some(isPart);
+};
 
 function renderOutline() {
+  const parts = hasParts();
+  outlineScopeEl.hidden = !parts;
+  const whole = parts && settings.outlineScope === "document";
+  for (const button of outlineScopeEl.children) {
+    const on = (button.dataset.scope === "document") === whole;
+    button.classList.toggle("is-active", on);
+    button.setAttribute("aria-pressed", String(on));
+  }
   const typst = project.kind && (!activePath || isTypst(activePath));
-  const items = typst ? buildOutline(getDocText(view)) : [];
-  sidebarListEl.replaceChildren();
-  if (items.length === 0) {
-    sidebarEmptyEl.hidden = false;
-    return;
-  }
-  sidebarEmptyEl.hidden = true;
-  const frag = document.createDocumentFragment();
-  for (const item of items) {
-    if (item.type === "heading") {
-      const a = document.createElement("a");
-      a.className = `outline-item level-${item.level}`;
-      a.textContent = item.text;
-      a.dataset.offset = item.offset;
-      a.title = item.text;
-      a.tabIndex = 0;
-      a.href = "#";
-      frag.appendChild(a);
-    } else {
-      const hr = document.createElement("div");
-      hr.className = "outline-pagebreak";
-      hr.dataset.offset = item.offset;
-      hr.setAttribute("role", "button");
-      hr.setAttribute("aria-label", "Page break");
-      hr.title = "Page break";
-      hr.tabIndex = 0;
-      frag.appendChild(hr);
-    }
-  }
-  sidebarListEl.appendChild(frag);
+  if (whole && documentOutline) outline.show(documentOutline);
+  else outline.show(typst ? fileOutline(view.state.doc.iterLines()) : []);
+  followOutline();
+}
+
+function followOutline() {
+  const whole = outline.items === documentOutline;
+  outline.follow(whole ? activePath : null, view.state.selection.main.head);
 }
 
 function scheduleOutline() {
@@ -2422,21 +2490,108 @@ function scheduleOutline() {
   outlineTimer = setTimeout(renderOutline, 120);
 }
 
-sidebarListEl.addEventListener("click", (e) => {
-  const target = e.target.closest("[data-offset]");
-  if (!target) return;
-  e.preventDefault();
-  places.leave();
-  gotoOffset(view, +target.dataset.offset);
+/** The document's headings, as items like those of `fileOutline`. */
+async function readDocumentOutline() {
+  const headings = await invoke("document_outline").catch(() => null);
+  return headings?.map(({ level, number, text, page, place }) => ({
+    type: "heading",
+    level,
+    number,
+    text,
+    page,
+    ...(place && { path: place.untitled ? null : place.path, offset: place.offset }),
+  }));
+}
+
+// Read again after a compile, if it's showing.
+function scheduleDocumentOutline() {
+  clearTimeout(documentOutlineTimer);
+  const showing = settings.sidebarVisible && settings.sidebarTab === "outline";
+  if (!showing || settings.outlineScope !== "document") return scheduleOutline();
+  documentOutlineTimer = setTimeout(async () => {
+    const started = session;
+    const headings = await readDocumentOutline();
+    if (started !== session) return;
+    documentOutline = headings ?? documentOutline;
+    renderOutline();
+  }, 200);
+}
+
+/** Goes to an item of the outline, in the file it's written in. */
+async function goToHeading(item) {
+  if (item.offset == null) {
+    // Made by a function or a package: there's only the page it's on.
+    if (item.page != null) showPage(item.page + 1);
+  } else if (item.path === undefined) {
+    places.leave();
+    gotoOffset(view, item.offset);
+  } else {
+    await goToPlace({ path: item.path, untitled: item.path === null, offset: item.offset });
+  }
+}
+
+async function chooseHeading() {
+  const whole = hasParts();
+  const items = (whole && (await readDocumentOutline())) || fileOutline(view.state.doc.iterLines());
+  const { head } = view.state.selection.main;
+  const item = await pickHeading(items, {
+    selected: items[headingAt(items, whole ? activePath : null, head)],
+    fileName: whole ? fileName : null,
+  });
+  if (item) goToHeading(item);
+}
+
+outlineScopeEl.addEventListener("click", (e) => {
+  const scope = e.target.closest("[data-scope]")?.dataset.scope;
+  if (!scope) return;
+  settings.outlineScope = scope;
+  saveSettings(settings);
+  renderOutline();
+  scheduleDocumentOutline();
 });
 
-sidebarListEl.addEventListener("keydown", (e) => {
-  if (e.key !== "Enter" && e.key !== " ") return;
-  const target = e.target.closest("[data-offset]");
-  if (!target) return;
-  e.preventDefault();
-  gotoOffset(view, +target.dataset.offset);
-});
+/* =====================================================================
+   Status line
+   --------------------------------------------------------------------- */
+
+const statusLineEl = document.getElementById("status-line");
+const statusLine = createStatusLine(statusLineEl, { run: (command) => commands.run(command) });
+
+function applyStatusLine() {
+  statusLineEl.hidden = !settings.statusLine;
+  scheduleCounts();
+}
+
+let countTimer = null;
+let hadSelection = false;
+
+/** The cursor is somewhere else, or in another file. */
+function cursorMoved() {
+  const { doc, selection } = view.state;
+  const { head, empty } = selection.main;
+  const line = doc.lineAt(head);
+  if (project.kind) statusLine.cursor(line.number, head - line.from + 1);
+  followOutline();
+  if (!empty || hadSelection) scheduleCounts();
+  hadSelection = !empty;
+}
+
+// Counted by the engine, which knows prose from code, once it has the text.
+function scheduleCounts() {
+  clearTimeout(countTimer);
+  if (settings.statusLine) countTimer = setTimeout(countWords, 350);
+}
+
+async function countWords() {
+  if (!project.kind) return;
+  const path = activePath;
+  if (path && !isTypst(path)) return statusLine.words();
+  if (!(await engineCaughtUp(3000)) || path !== activePath) return;
+  const { from, to } = view.state.selection.main;
+  const selection = from === to ? null : [from, to];
+  const counts = await invoke("count_words", { path, selection }).catch(() => undefined);
+  if (path === activePath) statusLine.words(counts);
+}
 
 function applySidebarVisibility() {
   document.body.classList.toggle("sidebar-hidden", !settings.sidebarVisible);
@@ -2460,7 +2615,8 @@ const sidebarTabsEl = document.querySelector(".sidebar-tabs");
 const outlinePanelEl = document.getElementById("outline-panel");
 const resourcesPanelEl = document.getElementById("resources-panel");
 const gitPanelEl = document.getElementById("git-panel");
-const SIDEBAR_TABS = ["outline", "images", "git"];
+const searchPanelEl = document.getElementById("search-panel");
+const SIDEBAR_TABS = ["outline", "search", "images", "git"];
 
 function applySidebarTab() {
   const tab = SIDEBAR_TABS.includes(settings.sidebarTab) ? settings.sidebarTab : "outline";
@@ -2471,6 +2627,7 @@ function applySidebarTab() {
     button.tabIndex = on ? 0 : -1;
   }
   outlinePanelEl.hidden = tab !== "outline";
+  searchPanelEl.hidden = tab !== "search";
   resourcesPanelEl.hidden = tab !== "images";
   gitPanelEl.hidden = tab !== "git";
 }
@@ -2479,6 +2636,7 @@ function setSidebarTab(tab) {
   settings.sidebarTab = tab;
   applySidebarTab();
   saveSettings(settings);
+  if (tab === "outline") scheduleDocumentOutline();
 }
 
 sidebarTabsEl.addEventListener("click", (e) => {
@@ -2990,13 +3148,44 @@ const resources = createResources(resourcesPanelEl, {
    Git
    --------------------------------------------------------------------- */
 
-/** Brings up a panel of the sidebar: "outline", "images" or "git". */
+/** Brings up a panel of the sidebar (see SIDEBAR_TABS). */
 function showSidebarTab(tab) {
   toggleSidebar(true);
   setSidebarTab(tab);
 }
 
 const showGit = () => showSidebarTab("git");
+
+const searchPanel = createSearchPanel(searchPanelEl, {
+  files() {
+    if (project.kind === "file") return [{ path: activePath, rel: fileName(activePath) }];
+    const listed = project.files.filter((f) => !f.is_dir && isVisibleFile(f.name));
+    return listed.map((f) => ({ path: f.path, rel: f.rel_path }));
+  },
+  text(path) {
+    if (path === activePath) return getDocText(view);
+    return buffers.get(path)?.state.doc.toString() ?? null;
+  },
+  read: readText,
+  async open(path, from, to) {
+    places.leave();
+    if (path !== activePath && !(await loadFileIntoView(path))) return;
+    const { length } = view.state.doc;
+    view.dispatch({
+      selection: { anchor: Math.min(from, length), head: Math.min(to, length) },
+      effects: EditorView.scrollIntoView(Math.min(from, length), { y: "center" }),
+    });
+  },
+  replace: (byPath) => changeFiles(byPath),
+  leave: () => view.focus(),
+});
+
+function findInFiles() {
+  const { from, to } = view.state.selection.main;
+  const selected = view.state.sliceDoc(from, to);
+  showSidebarTab("search");
+  searchPanel.focus(selected.includes("\n") ? "" : selected);
+}
 
 const git = createGit({
   panelEl: gitPanelEl,
@@ -3110,7 +3299,14 @@ commands.bind({
   "edit.undo": () => undo(view),
   "edit.redo": () => redo(view),
   "edit.find": () => openFind(view),
+  "edit.findInFiles": { run: findInFiles, enabled: () => project.kind !== "scratch" },
   "edit.definition": () => goToDefinition(),
+  "edit.goToHeading": chooseHeading,
+  "edit.goToLine": goToLine,
+  "edit.problems": chooseProblem,
+  "edit.nextProblem": () => stepProblem(1),
+  "edit.previousProblem": () => stepProblem(-1),
+  "view.goToPage": goToPage,
   "edit.back": { run: () => places.back(), enabled: () => places.canGoBack() },
   "edit.forward": { run: () => places.forward(), enabled: () => places.canGoForward() },
   "edit.comment": () => toggleComment(view),
@@ -3174,6 +3370,7 @@ document.addEventListener("click", (e) => {
    --------------------------------------------------------------------- */
 
 applyZoom();
+applyStatusLine();
 renderFileTree();
 
 // Closing the window: save (or ask about) unsaved files first.
