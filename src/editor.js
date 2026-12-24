@@ -33,9 +33,9 @@ const lineNumbersCompartment = new Compartment();
 const tabSizeCompartment = new Compartment();
 
 // Theme uses CSS variables so the page-level color-scheme switcher
-// (theme-carbon / -mariana / -monokai / -slate / -paper / -solar) retints the
-// editor too — no second source of truth for colors. Borders, hovers and
-// surfaces use the derived tokens from styles.css (--line, --field, …).
+// (theme-midnight / -carbon / -mariana / -monokai / -slate / -paper / -solar)
+// retints the editor too — no second source of truth for colors. Borders,
+// hovers and surfaces use the derived tokens from styles.css (--line, …).
 const themedEditor = EditorView.theme(
   {
     "&": {
@@ -235,7 +235,7 @@ const themedEditor = EditorView.theme(
     },
     ".cm-diagnostic": {
       padding: "5px 9px 5px 8px",
-      fontFamily: "-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif",
+      fontFamily: "var(--font-ui)",
       fontSize: "12.5px",
       lineHeight: "1.45",
       whiteSpace: "pre-wrap",

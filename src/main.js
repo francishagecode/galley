@@ -1,3 +1,4 @@
+import "./fonts.css";
 import "./projects.css";
 import "./images.css";
 import "./settings.css";
@@ -72,14 +73,15 @@ $ integral_0^infinity e^(-x^2) dif x = sqrt(pi)/2 $
 
 const SETTINGS_KEY = "galley.settings.v2";
 // Bumped by UI changes that migrate saved settings. 2: Carbon replaced Mariana
-// as the default theme.
-const UI_VERSION = 2;
+// as the default theme. 3: Midnight replaced Carbon, and JetBrains Mono the
+// system's monospace font.
+const UI_VERSION = 3;
 const DEFAULT_SETTINGS = {
-  fontFamily: "ui-monospace, 'SF Mono', Menlo, monospace",
+  fontFamily: "'JetBrains Mono', ui-monospace, monospace",
   fontSize: 14, // px
   lineHeight: 16, // tenths -> 1.6
   tabSize: 2,
-  theme: "carbon",
+  theme: "midnight",
   lineNumbers: true,
   sidebarVisible: true,
   autosave: true,
@@ -98,10 +100,15 @@ function loadSettings() {
     if (!raw) return { ...DEFAULT_SETTINGS };
     const stored = JSON.parse(raw);
     const s = { ...DEFAULT_SETTINGS, ...stored };
-    // Mariana was the default before Carbon. Move its users over once; picking
-    // Mariana again afterwards sticks.
+    // Move settings still at an old default to the new one, once; picking the
+    // old one again afterwards sticks.
     if (!(stored.uiVersion >= UI_VERSION)) {
-      if (s.theme === "mariana") s.theme = "carbon";
+      if (s.theme === "carbon" || (s.theme === "mariana" && !(stored.uiVersion >= 2))) {
+        s.theme = DEFAULT_SETTINGS.theme;
+      }
+      if (s.fontFamily === "ui-monospace, 'SF Mono', Menlo, monospace") {
+        s.fontFamily = DEFAULT_SETTINGS.fontFamily;
+      }
       s.uiVersion = UI_VERSION;
       saveSettings(s);
     }
@@ -289,10 +296,14 @@ function applyEditorSettings() {
 function applySettings() {
   const root = document.documentElement;
   root.style.setProperty("--ed-font", settings.fontFamily);
+  // JetBrains Mono joins "==" and "===" into one shape, which hides the level
+  // of a heading. Other fonts keep the ligatures they're picked for.
+  const plain = settings.fontFamily.startsWith("'JetBrains Mono'");
+  root.style.setProperty("--ed-ligatures", plain ? "none" : "normal");
   root.style.setProperty("--ed-size", `${settings.fontSize}px`);
   root.style.setProperty("--ed-line", (settings.lineHeight / 10).toFixed(2));
 
-  if (!Object.hasOwn(THEMES, settings.theme)) settings.theme = "carbon";
+  if (!Object.hasOwn(THEMES, settings.theme)) settings.theme = DEFAULT_SETTINGS.theme;
   for (const t of Object.keys(THEMES)) document.body.classList.remove(`theme-${t}`);
   document.body.classList.add(`theme-${settings.theme}`);
 }

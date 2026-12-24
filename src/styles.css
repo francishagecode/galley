@@ -1,6 +1,7 @@
 /* =====================================================================
-   Galley — quiet, dense chrome in the spirit of T3 Code: a true-black
-   canvas, hairline borders, neutral greys and one blue accent.
+   Galley — quiet, dense chrome in the spirit of T3 Code: hairline
+   borders and one accent, set in the brand's serif. The default theme is
+   its night blue with the orange of the last light.
    ---------------------------------------------------------------------
    Each theme sets a small palette (surfaces, text, accent, syntax). The
    rest of the chrome (borders, hovers, fields, chips) is derived from it
@@ -20,11 +21,13 @@
   --pane-header-h: 38px;
   --sidebar-w: 256px;
 
-  --font-ui:
-    -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif;
-  --ed-font: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  /* see fonts.css */
+  --font-ui: "Newsreader", "Iowan Old Style", Georgia, serif;
+  --font-display: "Gloock", "Newsreader", Georgia, serif;
+  --ed-font: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --ed-size: 14px;
   --ed-line: 1.6;
+  --ed-ligatures: none;
 
   /* Window Controls Overlay: the window buttons Electron draws over the
      title bar. Both insets are 0 when the window has a normal frame. */
@@ -33,7 +36,54 @@
 }
 
 /* =====================================================================
-   THEME 1 — CARBON  (default; T3 Code's true-black dark)
+   THEME 1 — MIDNIGHT  (default; the brand's night blue and last light)
+   Also applies before a theme class is set.
+   --------------------------------------------------------------------- */
+:root,
+body:not([class*="theme-"]),
+.theme-midnight {
+  color-scheme: dark;
+  --bg: #0f1833;
+  --bg-sidebar: #0a1023;
+  --bg-elev: #17213f;
+  --bg-elev-2: #1e2a4d;
+  --bg-elev-3: #28355c;
+  --bg-page: #0b1228;
+
+  --fg: #eef1fa;
+  --fg-dim: #aab3cd;
+  --fg-faint: #828dae;
+
+  --accent: #ffae8c;
+  --accent-text: #ffb79a;
+  --error: #ff7b7f;
+  --ok: #5fd3a4;
+  --warn: #f7c65b;
+
+  --page-shadow: 0 0 0 1px rgb(255 255 255 / 6%), 0 12px 32px -8px rgb(2 5 16 / 80%);
+
+  --syn-heading: #ffb79a;
+  --syn-list: #f0804f;
+  --syn-strong: #ffffff;
+  --syn-emph: #e3e8f7;
+  --syn-mark: #7682a6;
+  --syn-comment: #828dae;
+  --syn-string: #f3dfa0;
+  --syn-raw: #9fd8bd;
+  --syn-raw-delim: #c3b1ff;
+  --syn-function: #9db8ff;
+  --syn-keyword: #9db8ff;
+  --syn-label: #7fd6d0;
+  --syn-atom: #7fd6d0;
+  --syn-variable: #c9d6ff;
+  --syn-number: #f2c078;
+  --syn-operator: #8fb8d8;
+  --syn-punct: #8f9aba;
+  --syn-link: #8fb0ff;
+}
+
+/* =====================================================================
+   THEME 2 — CARBON  (T3 Code's true-black dark)
    --------------------------------------------------------------------- */
 .theme-carbon {
   color-scheme: dark;
@@ -77,7 +127,7 @@
 }
 
 /* =====================================================================
-   THEME 2 — MARIANA  (cool blue-grey dark, Sublime's modern look)
+   THEME 3 — MARIANA  (cool blue-grey dark, Sublime's modern look)
    --------------------------------------------------------------------- */
 .theme-mariana {
   color-scheme: dark;
@@ -121,7 +171,7 @@
 }
 
 /* =====================================================================
-   THEME 3 — MONOKAI  (warm dark, iconic Sublime classic)
+   THEME 4 — MONOKAI  (warm dark, iconic Sublime classic)
    --------------------------------------------------------------------- */
 .theme-monokai {
   color-scheme: dark;
@@ -164,13 +214,17 @@
   --syn-link: #66d9ef;
 }
 
-/* Monokai's cyan accent is too light to carry white text. */
+/* Midnight's orange and Monokai's cyan are too light to carry white text. */
+.theme-midnight {
+  --accent-fg: #0f1833;
+}
+
 .theme-monokai {
   --accent-fg: #1a1b16;
 }
 
 /* =====================================================================
-   THEME 4 — SLATE  (medium-dark, soft on the eyes, low saturation)
+   THEME 5 — SLATE  (medium-dark, soft on the eyes, low saturation)
    --------------------------------------------------------------------- */
 .theme-slate {
   color-scheme: dark;
@@ -214,7 +268,7 @@
 }
 
 /* =====================================================================
-   THEME 5 — PAPER  (T3 Code's light: zinc greys on white)
+   THEME 6 — PAPER  (T3 Code's light: zinc greys on white)
    --------------------------------------------------------------------- */
 .theme-paper {
   color-scheme: light;
@@ -261,7 +315,7 @@
 }
 
 /* =====================================================================
-   THEME 6 — SOLAR  (Solarized Light — Ethan Schoonover's balanced palette)
+   THEME 7 — SOLAR  (Solarized Light — Ethan Schoonover's balanced palette)
    --------------------------------------------------------------------- */
 .theme-solar {
   color-scheme: light;
@@ -305,26 +359,6 @@
   --syn-operator: #586e75;
   --syn-punct: #839496;
   --syn-link: #268bd2;
-}
-
-/* Before a theme class is set — fall back to Carbon. */
-:root,
-body:not([class*="theme-"]) {
-  color-scheme: dark;
-  --bg: #000000;
-  --bg-sidebar: #050505;
-  --bg-elev: #141414;
-  --bg-elev-2: #1b1b1b;
-  --bg-elev-3: #242424;
-  --bg-page: #0a0a0a;
-  --fg: #f2f2f2;
-  --fg-dim: #a3a3a3;
-  --fg-faint: #6b6b6b;
-  --accent: #346bf1;
-  --accent-text: #6f9bff;
-  --error: #ff6467;
-  --ok: #00d492;
-  --warn: #fbbf24;
 }
 
 /* ---------------------------------------------------------------------
@@ -382,7 +416,6 @@ body,
 body {
   font-family: var(--font-ui);
   font-size: 13px;
-  font-feature-settings: "cv11", "ss01";
   background: var(--bg);
   color: var(--fg);
   -webkit-font-smoothing: antialiased;
@@ -405,7 +438,6 @@ button {
 
 /* Line icons (Lucide geometry) */
 #app button svg,
-.brand-mark svg,
 .project-badge svg,
 .crumb-sep {
   fill: none;
@@ -655,26 +687,14 @@ body.sidebar-hidden .sidebar {
 }
 
 .brand-mark {
-  display: grid;
-  place-items: center;
   width: 22px;
   height: 22px;
-  border-radius: 6px;
-  background: var(--accent);
-  color: var(--accent-fg);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%);
-}
-
-.brand-mark svg {
-  width: 14px;
-  height: 14px;
-  stroke-width: 2.2;
+  background: url("./icon.svg") center / contain no-repeat;
 }
 
 .brand-name {
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-family: var(--font-display);
+  font-size: 17px;
   color: var(--fg);
 }
 
@@ -1728,6 +1748,7 @@ body.sidebar-hidden .topbar {
 .cm-editor .cm-scroller {
   font-family: inherit;
   line-height: var(--ed-line);
+  font-variant-ligatures: var(--ed-ligatures);
 }
 
 .cm-editor.cm-focused {

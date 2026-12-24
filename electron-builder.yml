@@ -29,7 +29,18 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
   grantFileProtocolExtraPrivileges: false
 
+# The licence of the bundled typefaces has to come along with them.
+extraResources:
+  - from: node_modules/@fontsource-variable/newsreader/LICENSE
+    to: licenses/Newsreader.txt
+  - from: node_modules/@fontsource/gloock/LICENSE
+    to: licenses/Gloock.txt
+  - from: node_modules/@fontsource/jetbrains-mono/LICENSE
+    to: licenses/JetBrains Mono.txt
+
 linux:
+  # Every size is drawn on its own: the small ones use a simpler, sturdier mark.
+  icon: build/icons
   executableName: galley
   maintainer: Francis Hage
   category: Office
