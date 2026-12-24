@@ -22,10 +22,11 @@ import {
   closeBrackets,
   closeBracketsKeymap,
 } from "@codemirror/autocomplete";
-import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
+import { search, searchKeymap, searchPanelOpen, openSearchPanel } from "@codemirror/search";
 import { setDiagnostics } from "@codemirror/lint";
 import { typstCompletions } from "./typst-complete.js";
 import { typstLanguage, typstHighlightStyle, typstWysiwygPlugin } from "./typst-language.js";
+import { referenceCompletions } from "./visual/actions.js";
 import { visualMode } from "./visual/index.js";
 
 // Holds what depends on the settings, to swap it at runtime without rebuilding
@@ -127,9 +128,10 @@ const themedEditor = EditorView.theme(
     ".cm-panels.cm-panels-top": {
       position: "absolute",
       top: "0 !important",
-      marginTop: "16px",
-      left: "50%",
-      transform: "translateX(-50%)",
+      marginTop: "10px",
+      left: "auto",
+      right: "14px",
+      maxWidth: "calc(100% - 28px)",
       zIndex: "10",
       border: "none",
       backgroundColor: "transparent",
@@ -145,7 +147,9 @@ const themedEditor = EditorView.theme(
       flexWrap: "wrap",
       alignItems: "center",
       gap: "8px",
-      minWidth: "520px",
+      boxSizing: "border-box",
+      width: "520px",
+      maxWidth: "100%",
       fontFamily: "var(--font-ui)",
       fontSize: "12px",
       backgroundColor: "var(--bg-elev)",
@@ -168,6 +172,8 @@ const themedEditor = EditorView.theme(
       accentColor: "var(--accent)",
     },
     ".cm-textfield": {
+      boxSizing: "border-box",
+      maxWidth: "100%",
       backgroundColor: "var(--field)",
       color: "var(--fg)",
       border: "1px solid var(--field-line)",
@@ -214,6 +220,13 @@ const themedEditor = EditorView.theme(
     ".cm-panel.cm-search [name=close]:hover": {
       color: "var(--fg)",
     },
+    ".cm-searchMatch": {
+      backgroundColor: "color-mix(in srgb, var(--accent) 30%, transparent)",
+      borderRadius: "2px",
+    },
+    ".cm-searchMatch.cm-searchMatch-selected": {
+      backgroundColor: "color-mix(in srgb, var(--accent) 65%, transparent)",
+    },
     // Compile errors and warnings (see showDiagnostics).
     ".cm-lintRange-error, .cm-lintRange-warning": {
       backgroundImage: "none",
@@ -257,7 +270,7 @@ const shared = [
   closeBrackets(),
   typstLanguage,
   autocompletion({
-    override: [typstCompletions],
+    override: [typstCompletions, referenceCompletions],
     activateOnTyping: true,
     defaultKeymap: true,
     closeOnBlur: true,
@@ -299,6 +312,11 @@ function buildExtensions(onChange, opts) {
     history(),
     shared,
     search({ top: true }),
+    // What's found isn't left under the panel.
+    EditorView.scrollMargins.of((view) => {
+      const panel = searchPanelOpen(view.state) && view.dom.querySelector(".cm-search");
+      return panel ? { top: panel.offsetHeight + 24 } : null;
+    }),
     keymap.of([
       ...closeBracketsKeymap,
       ...searchKeymap,

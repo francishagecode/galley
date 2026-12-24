@@ -3,12 +3,15 @@
 import { Annotation, Facet, StateEffect, StateField } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
 import { SELECTION, layout } from "./layout.js";
-import { mapNodes, tidy } from "./tree.js";
+import { mapNodes, movement, updated } from "./tree.js";
 import { prepare } from "./widgets.js";
 
 /**
  * What the visual editor asks of the app:
- *   structure(text)          the document's structure (the engine's `structure`)
+ *   structure(text, since, touched)
+ *                            the document's structure, or how it changed since
+ *                            an earlier one by edits in a range (the engine's
+ *                            `structure`)
  *   fragments(state, items)  what the engine made of ranges, or null when that
  *                            isn't known now (its `fragments`)
  *   open(target)             opens a link or an included file
@@ -16,6 +19,7 @@ import { prepare } from "./widgets.js";
  */
 export const visualHost = Facet.define({ combine: (values) => values[0] ?? null });
 
+/** The document's structure, as `updated` in tree.js returns it. */
 export const setStructure = StateEffect.define();
 export const setFragments = StateEffect.define();
 
@@ -31,6 +35,7 @@ const keyOf = (f, t) => `${f},${t}`;
 function lay(value, state) {
   const { from, to } = state.selection.main;
   const fragment = (f, t) => value.fragments.get(keyOf(f, t))?.frag ?? null;
+  value.plain = true;
   value.layout = layout(state.doc, value.nodes, { from, to, typing: value.typing }, fragment);
   return value;
 }
@@ -43,16 +48,19 @@ export const visualField = StateField.define({
   update(value, tr) {
     let { nodes, fragments, fresh, ready } = value;
     let redo = false;
+    let plain = value.plain;
     if (tr.docChanged) {
+      plain &&= isPlain(value.layout, tr.changes, tr.startState.doc);
       nodes = mapNodes(nodes, tr.changes);
       fragments = mapFragments(fragments, tr.changes);
       fresh = false;
     }
     for (const effect of tr.effects) {
       if (effect.is(setStructure)) {
-        nodes = tidy(effect.value, tr.state.doc);
+        nodes = effect.value.nodes;
+        // Typing in the middle of a paragraph leaves the layout as it is.
+        redo ||= !ready || !plain || !effect.value.same;
         fresh = ready = true;
-        redo = true;
       } else if (effect.is(setFragments)) {
         fragments = new Map(fragments);
         for (const [f, t, frag, turn] of effect.value)
@@ -60,9 +68,9 @@ export const visualField = StateField.define({
         redo = true;
       }
     }
-    if (!redo && !tr.docChanged && !tr.selection) return value;
+    if (!redo && !tr.docChanged && !tr.selection && fresh === value.fresh) return value;
     const typing = typingAt(value, tr);
-    const next = { nodes, fragments, fresh, ready, typing, layout: value.layout };
+    const next = { nodes, fragments, fresh, ready, typing, plain, layout: value.layout };
     if (!redo && tr.docChanged) next.layout = mapLayout(value.layout, tr.changes);
     if (redo || layoutChanges(next.layout, tr.state.selection.main, typing))
       return lay(next, tr.state);
@@ -74,9 +82,40 @@ export const visualField = StateField.define({
   ],
 });
 
+/**
+ * Whether `changes` only change words, away from everything that is hidden,
+ * drawn or shown as code. The layout then only moves, if the structure does.
+ */
+function isPlain(layout, changes, doc) {
+  let plain = true;
+  changes.iterChanges((f, t, _f, _t, inserted) => {
+    const line = doc.lineAt(f);
+    if (inserted.lines > 1 || line.to < t) plain = false;
+    // Spaces at the start of a line are hidden.
+    if (!line.text.slice(0, f - line.from).trim()) plain = false;
+    // What's hidden between paragraphs moves along with the end of one.
+    const isNext = (from) => f === t && from === t && t === line.to;
+    const check = (from, to) => {
+      if (from <= t && f <= to && !isNext(from)) plain = false;
+    };
+    for (const u of layout.units) check(u.f, u.t);
+    for (const [from, to] of layout.code) check(from, to);
+    for (const run of layout.runs) check(run.f, run.t);
+    layout.decorations.between(f, t, (from, to) => {
+      if (from < to && ((from >= f && from <= t) || (to >= f && to <= t))) check(from, to);
+    });
+  });
+  return plain;
+}
+
 function mapFragments(fragments, changes) {
+  const { first } = movement(changes);
   const out = new Map();
-  for (const entry of fragments.values()) {
+  for (const [key, entry] of fragments) {
+    if (entry.t < first) {
+      out.set(key, entry);
+      continue;
+    }
     const f = changes.mapPos(entry.f, 1);
     const t = changes.mapPos(entry.t, -1);
     if (f < t) out.set(keyOf(f, t), { ...entry, f, t });
@@ -85,8 +124,11 @@ function mapFragments(fragments, changes) {
 }
 
 function mapLayout(old, changes) {
-  const span = (o) => ({ ...o, f: changes.mapPos(o.f, 1), t: changes.mapPos(o.t, -1) });
-  const pair = ([f, t]) => [changes.mapPos(f, 1), changes.mapPos(t, -1)];
+  const { first, last, by } = movement(changes);
+  const start = (pos) => (pos < first ? pos : pos > last ? pos + by : changes.mapPos(pos, 1));
+  const end = (pos) => (pos < first ? pos : pos > last ? pos + by : changes.mapPos(pos, -1));
+  const span = (o) => (o.t < first ? o : { ...o, f: start(o.f), t: end(o.t) });
+  const pair = (o) => (o[1] < first ? o : [start(o[0]), end(o[1])]);
   const wide = ([f, t]) => f < t;
   return {
     ...old,
@@ -94,15 +136,16 @@ function mapLayout(old, changes) {
     atomic: old.atomic.map(pair).filter(wide),
     runs: old.runs
       .map((run) => {
+        if (run.t < first) return run;
         const { f, t } = span(run);
-        const place = (pos) => Math.min(Math.max(changes.mapPos(pos, -1), f), t);
+        const place = (pos) => Math.min(Math.max(end(pos), f), t);
         return { f, t, stops: run.stops.map(place), breaks: run.breaks.map(place) };
       })
       .filter((run) => run.f < run.t),
     units: old.units.map(span).filter((u) => u.f < u.t),
     wants: old.wants.map(span).filter((w) => w.f < w.t),
     code: old.code.map(pair).filter(wide),
-    asked: old.asked.map(({ f, t, ...rest }) => ({ ...span({ f, t }), ...rest })),
+    asked: old.asked.map(span),
   };
 }
 
@@ -134,6 +177,18 @@ function atomicSet(value) {
   return set;
 }
 
+/** The range that `changes` edited, with the one edited before them. */
+export function touchedBy(changes, before) {
+  let [f, t] = before
+    ? [changes.mapPos(before[0], -1), changes.mapPos(before[1], 1)]
+    : [Infinity, 0];
+  changes.iterChangedRanges((_f, _t, from, to) => {
+    f = Math.min(f, from);
+    t = Math.max(t, to);
+  });
+  return [f, t];
+}
+
 // Counts compiles, to know which pictures may be old.
 let turns = 1;
 
@@ -144,6 +199,8 @@ export const visualSync = ViewPlugin.fromClass(
       this.view = view;
       this.host = view.state.facet(visualHost);
       this.asking = false;
+      this.since = null; // which of the engine's structures the editor has
+      this.touched = null; // where the text has been edited since
       this.turn = ++turns;
       this.fetching = null;
       if (!view.state.field(visualField).fresh) this.ask();
@@ -152,12 +209,14 @@ export const visualSync = ViewPlugin.fromClass(
 
     update(update) {
       if (update.docChanged) {
+        this.touched = touchedBy(update.changes, this.touched);
         if (this.fetching) this.fetching.changes = this.fetching.changes.compose(update.changes);
         this.ask();
       }
       if (
         update.viewportChanged ||
-        update.startState.field(visualField).layout !== update.state.field(visualField).layout
+        update.startState.field(visualField).layout !== update.state.field(visualField).layout ||
+        update.startState.field(visualField).fresh !== update.state.field(visualField).fresh
       ) {
         this.later();
       }
@@ -174,10 +233,15 @@ export const visualSync = ViewPlugin.fromClass(
       try {
         for (;;) {
           const { doc } = this.view.state;
-          const nodes = await this.host.structure(doc.toString());
+          const update = await this.host.structure(doc.toString(), this.since, this.touched);
           if (this.gone) return;
-          if (this.view.state.doc !== doc) continue;
-          this.view.dispatch({ effects: setStructure.of(nodes) });
+          const { state } = this.view;
+          if (state.doc !== doc) continue;
+          const now = updated(state.field(visualField).nodes, update, doc);
+          this.since = now ? update.id : null;
+          if (now) this.touched = null;
+          if (!now) continue;
+          this.view.dispatch({ effects: setStructure.of(now) });
           return;
         }
       } catch (e) {

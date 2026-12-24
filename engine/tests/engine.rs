@@ -901,6 +901,34 @@ fn cuts_out_what_the_documents_own_functions_make() {
 }
 
 #[test]
+fn leaves_out_what_belongs_to_the_next_block() {
+    let engine = Engine::new("galley-test");
+    let text = "#let note(title, body) = block(stroke: 1pt, inset: 4pt)[*#title* #body]\n\
+                #let job(name) = [#name #h(1fr) 2024]\n\
+                #job[Baker]\n- Bread\n\n\
+                #note([One])[first]\n#note([Two])[second]\n\n\
+                #set heading(numbering: \"1.\")\n#job[Cook]\n= Soup\n";
+    let r = cut(
+        &engine,
+        text,
+        &[
+            ("#job[Baker]", false),
+            ("#note([One])[first]", false),
+            ("#note([Two])[second]", false),
+            ("#job[Cook]", false),
+        ],
+    );
+    let t = texts(&r);
+    assert_eq!(t[0], "Baker2024");
+    assert_eq!(t[1], "One first");
+    assert_eq!(t[2], "Two second");
+    assert_eq!(t[3], "Cook2024");
+    // Only its own box.
+    let height = |i: usize| r["items"][i]["height"].as_f64().unwrap();
+    assert!((height(1) - height(2)).abs() < 1.0, "{r}");
+}
+
+#[test]
 fn finds_the_baseline_wherever_an_equation_is_in_its_line() {
     let engine = Engine::new("galley-test");
     let parts = ["$tau$", "$sigma$", "$rho$", "$1/2$", "$1/3$"].map(|part| (part, true));

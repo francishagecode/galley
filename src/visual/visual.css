@@ -473,6 +473,7 @@ input.cm-v-lang {
 }
 
 .cm-v-chip b {
+  flex: none;
   font-weight: 550;
 }
 
@@ -561,6 +562,19 @@ input.cm-v-lang {
 
 .cm-v-table.is-selected td {
   background: var(--v-pick);
+}
+
+/* Someone is in it, rather than having all of it selected. */
+.cm-v-table.is-editing td {
+  background: none;
+}
+
+.cm-v-table.is-editing .is-head td {
+  background: var(--v-soft);
+}
+
+.cm-visual:has(.is-editing) > .cm-scroller > .cm-selectionLayer {
+  display: none;
 }
 
 .cm-v-table td:focus-within {

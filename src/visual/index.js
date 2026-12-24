@@ -9,9 +9,10 @@
 //   edits.js     what Enter, Backspace and so on do
 //   format.js    styles and kinds of paragraph, for the toolbar
 //   bar.js       the bar beside what's selected
+//   paste.js     what is copied and pasted
 //   table-*.js   tables
 import { EditorSelection, EditorState, Prec, RangeSetBuilder } from "@codemirror/state";
-import { Decoration, EditorView, ViewPlugin, keymap } from "@codemirror/view";
+import { Decoration, EditorView, ViewPlugin, keymap, placeholder } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { highlightTree } from "@lezer/highlight";
 import { typstHighlightStyle } from "../typst-language.js";
@@ -19,6 +20,7 @@ import { bars } from "./bar.js";
 import * as edits from "./edits.js";
 import { guard } from "./guard.js";
 import { settle } from "./layout.js";
+import { clipboard } from "./paste.js";
 import { insideTable, planned, visualField, visualHost, visualSync } from "./state.js";
 import { visualTables } from "./table-editor.js";
 import { ITEMS, markBody, markName, pathAt, walk } from "./tree.js";
@@ -34,10 +36,12 @@ export function visualMode(host) {
     visualTables,
     guard,
     Prec.high(keymap.of(keys)),
+    clipboard,
     mouse,
     sourceColors,
     brackets,
     bars,
+    host.cellExtensions ? placeholder("Start writing") : [],
     EditorView.updateListener.of(tidyUp),
     EditorView.editorAttributes.of((view) => ({
       class: `cm-visual${view.state.field(visualField).ready ? "" : " is-loading"}`,
@@ -221,6 +225,8 @@ const keys = [
   { key: "ArrowUp", run: pass(false) },
   { key: "ArrowDown", run: pass(true) },
   { key: "Tab", run: tab(edits.indent, 1), shift: tab(edits.outdent, -1) },
+  { key: "Alt-ArrowUp", run: command((state) => edits.moveBlocks(state, -1)) },
+  { key: "Alt-ArrowDown", run: command((state) => edits.moveBlocks(state, 1)) },
   { key: "Escape", run: close },
 ];
 

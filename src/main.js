@@ -45,7 +45,14 @@ import { createSettingsMenu, THEMES } from "./settings.js";
 import { quickPick, showContextMenu } from "./ui.js";
 import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
 import { createArrange, defaultWidth } from "./arrange.js";
-import { actionStates, goTo, labelsIn, runAction } from "./visual/actions.js";
+import {
+  actionStates,
+  cursorOffset,
+  goTo,
+  labelsIn,
+  placeBlock,
+  runAction,
+} from "./visual/actions.js";
 import { refreshVisual } from "./visual/index.js";
 
 const DEFAULT_DOC = `= Hello, Typst!
@@ -277,7 +284,7 @@ function onCursorMoved() {
 
 // What the visual editor asks of the app; see visual/state.js.
 const visualHost = {
-  structure: (text) => invoke("structure", { text }),
+  structure: (text, since, touched) => invoke("structure", { text, since, touched }),
 
   async fragments(state, items) {
     const sync = syncByFile.get(syncKey());
@@ -955,7 +962,7 @@ async function syncPreviewToCursor() {
   try {
     positions = await invoke("jump_from_cursor", {
       path,
-      offsetUtf16: view.state.selection.main.head,
+      offsetUtf16: isVisual() ? cursorOffset(view) : view.state.selection.main.head,
     });
   } catch {
     return;
@@ -2024,7 +2031,8 @@ const FORMATS = {
 
 function format(id) {
   const [action, source] = FORMATS[id];
-  if (isVisual()) runAction(view, action);
+  if (isVisual() && action === "image") chooseAndInsertImages();
+  else if (isVisual()) runAction(view, action);
   else source();
 }
 
@@ -2864,14 +2872,24 @@ async function addImagePaths(paths) {
 const addImageFiles = (files) => addImagePaths(files.map((f) => pathForFile(f)));
 
 async function chooseImages() {
-  if (project.kind !== "folder") return;
+  if (project.kind !== "folder") return [];
   const picked = await open({
     title: "Add images",
     multiple: true,
     filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg", "pdf"] }],
   });
   const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
-  if (paths.length) await addImagePaths(paths);
+  return paths.length ? addImagePaths(paths) : [];
+}
+
+/** Picks images and puts them where the cursor is. */
+async function chooseAndInsertImages() {
+  if (project.kind !== "folder") {
+    flashStatus("Open a folder to put images in a document.");
+    return;
+  }
+  const paths = await chooseImages();
+  if (paths?.length) insertImagesInEditor(paths, "figure");
 }
 
 /** A pasted image, saved into the project; resolves to its path. */
@@ -2952,6 +2970,10 @@ function insertImagesInEditor(paths, style, pos = view.state.selection.main.head
   if (!paths.length) return;
   const ratio = paths.length === 1 ? resources.asset(paths[0])?.ratio : null;
   const block = blockFor(paths, style, { pct: style === "page" ? 100 : defaultWidth(ratio) });
+  if (isVisual()) {
+    placeBlock(view, block.text, pos);
+    return;
+  }
   const { doc } = view.state;
   const line = doc.lineAt(Math.min(pos, doc.length));
   const indent = /^\s*/.exec(line.text)[0];

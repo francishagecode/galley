@@ -8,6 +8,8 @@
 //!
 //! Positions are UTF-16 offsets, as the editor counts them.
 
+use std::collections::VecDeque;
+
 use serde::Serialize;
 use typst::syntax::ast;
 use typst::syntax::{LinkedNode, Source, SyntaxKind};
@@ -72,6 +74,135 @@ fn is_false(b: &bool) -> bool {
     !b
 }
 
+/// Whether two ranges are the same but for being `by` further on.
+fn moved(a: [u32; 2], b: [u32; 2], by: i64) -> bool {
+    a.iter()
+        .zip(b)
+        .all(|(a, b)| i64::from(*a) + by == i64::from(b))
+}
+
+fn moved_option(a: Option<[u32; 2]>, b: Option<[u32; 2]>, by: i64) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => moved(a, b, by),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+impl Node {
+    /// Whether `other` is this node, `by` further on in the text.
+    fn is_moved(&self, other: &Node, by: i64) -> bool {
+        self.k == other.k
+            && moved([self.f, self.t], [other.f, other.t], by)
+            && moved_option(self.b, other.b, by)
+            && moved_option(self.x, other.x, by)
+            && self.n == other.n
+            && self.s == other.s
+            && self.block == other.block
+            && self.a.len() == other.a.len()
+            && self.c.len() == other.c.len()
+            && self.a.iter().zip(&other.a).all(|(a, b)| a.is_moved(b, by))
+            && self.c.iter().zip(&other.c).all(|(a, b)| a.is_moved(b, by))
+    }
+}
+
+impl Arg {
+    fn is_moved(&self, other: &Arg, by: i64) -> bool {
+        self.n == other.n
+            && self.k == other.k
+            && self.s == other.s
+            && self.after == other.after
+            && moved([self.f, self.t], [other.f, other.t], by)
+            && moved(self.v, other.v, by)
+            && match (&self.c, &other.c) {
+                (Some(a), Some(b)) => a.is_moved(b, by),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+/// How many structures are kept to compare with: the editor may have asked a
+/// few times more since the one that it has.
+const KEPT: usize = 6;
+
+/// Describes a text as it's edited. The structure of a book is large, and each
+/// key only changes a little of it: that's all that is sent.
+#[derive(Default)]
+pub struct Structures {
+    last: u64,
+    kept: VecDeque<(u64, u32, Vec<Node>)>,
+}
+
+/// What became of the nodes of an earlier structure: those from `from` to `to`
+/// were replaced by `nodes`, and the ones after only moved.
+#[derive(Serialize)]
+struct Update<'a> {
+    id: u64,
+    /// The structure it is about, or none when `nodes` is all there is.
+    since: Option<u64>,
+    /// How many nodes that had.
+    count: usize,
+    from: usize,
+    to: usize,
+    nodes: &'a [Node],
+}
+
+impl Structures {
+    /// The structure of `text`, as what changed `since` an earlier one if that's
+    /// still known. What's at `touched`, where the text was edited, is always sent.
+    pub fn update(
+        &mut self,
+        text: &str,
+        since: Option<u64>,
+        touched: Option<[u32; 2]>,
+    ) -> serde_json::Result<String> {
+        let length = text.encode_utf16().count() as u32;
+        let nodes = structure(text);
+        self.last += 1;
+        let id = self.last;
+        let old = self.kept.iter().find(|(id, ..)| Some(*id) == since);
+        let json = match old {
+            Some((_, old_length, old)) => {
+                let by = i64::from(length) - i64::from(*old_length);
+                let most = old.len().min(nodes.len());
+                let same = |n: &usize| old[*n].is_moved(&nodes[*n], 0);
+                let before = (0..most).take_while(same).count();
+                let same = |n: &usize| old[old.len() - n].is_moved(&nodes[nodes.len() - n], by);
+                let after = (1..=most - before).take_while(same).count();
+                // The ones beside a change are sent too: what the editor has made
+                // of them while it was typed may not be the same.
+                let [start, end] = touched.unwrap_or([length, 0]);
+                let untouched = nodes.partition_point(|n| n.t < start);
+                let before = before.saturating_sub(1).min(untouched);
+                let untouched = nodes.len() - nodes.partition_point(|n| n.f <= end);
+                let after = after.saturating_sub(1).min(untouched);
+                serde_json::to_string(&Update {
+                    id,
+                    since,
+                    count: old.len(),
+                    from: before,
+                    to: old.len() - after,
+                    nodes: &nodes[before..nodes.len() - after],
+                })
+            }
+            None => serde_json::to_string(&Update {
+                id,
+                since: None,
+                count: 0,
+                from: 0,
+                to: 0,
+                nodes: &nodes,
+            }),
+        };
+        if self.kept.len() == KEPT {
+            self.kept.pop_front();
+        }
+        self.kept.push_back((id, length, nodes));
+        json
+    }
+}
+
 pub fn structure(text: &str) -> Vec<Node> {
     let source = Source::detached(text);
     let root = LinkedNode::new(source.root());
@@ -109,7 +240,7 @@ fn child<'a>(node: &LinkedNode<'a>, kind: SyntaxKind) -> Option<LinkedNode<'a>> 
 }
 
 fn last_child<'a>(node: &LinkedNode<'a>, kind: SyntaxKind) -> Option<LinkedNode<'a>> {
-    node.children().filter(|c| c.kind() == kind).last()
+    node.children().rfind(|c| c.kind() == kind)
 }
 
 /// The children of a markup node.
@@ -317,7 +448,23 @@ fn embedded(at: &At, expr: &LinkedNode) -> Node {
     }
 }
 
+/// Whether a call only changes a value, `#args.insert("size", 2em)` or
+/// `#counter(page).update(1)`, and shows nothing.
+fn changes_something(call: &LinkedNode) -> bool {
+    let Some(ast::Expr::FieldAccess(callee)) = call.cast::<ast::FuncCall>().map(|c| c.callee())
+    else {
+        return false;
+    };
+    matches!(
+        callee.field().as_str(),
+        "insert" | "push" | "step" | "update"
+    )
+}
+
 fn call(at: &At, expr: &LinkedNode) -> Node {
+    if changes_something(expr) {
+        return at.node("setup", expr);
+    }
     let mut node = at.node("call", expr);
     node.s = expr
         .children()
@@ -334,8 +481,8 @@ fn call(at: &At, expr: &LinkedNode) -> Node {
             SyntaxKind::LineComment | SyntaxKind::BlockComment => {}
             SyntaxKind::Named => {
                 let name = kid.children().next().map(|n| n.leaf_text().to_string());
-                let value = kid.children().filter(|c| c.cast::<ast::Expr>().is_some());
-                if let Some(value) = value.last() {
+                let mut value = kid.children().filter(|c| c.cast::<ast::Expr>().is_some());
+                if let Some(value) = value.next_back() {
                     let mut arg = argument(at, &value);
                     arg.n = name;
                     [arg.f, arg.t] = at.range(&kid);
@@ -421,6 +568,35 @@ mod tests {
     }
 
     #[test]
+    fn sends_what_changed() {
+        let mut all = Structures::default();
+        let mut update = |text: &str, since: Option<u64>| -> serde_json::Value {
+            serde_json::from_str(&all.update(text, since, None).unwrap()).unwrap()
+        };
+        let text = "= A\n\nOne *two*\n\n- three\n\n_four_ and _five_\n\n_six_";
+        let first = update(text, None);
+        let count = first["nodes"].as_array().unwrap().len();
+        assert!(first["since"].is_null());
+        let typed = text.replace("three", "three *b*");
+        let second = update(&typed, first["id"].as_u64());
+        assert_eq!(second["since"], first["id"]);
+        assert_eq!(second["count"], count);
+        // The list item, and the breaks beside it.
+        let nodes = second["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 3);
+        assert_eq!(nodes[1]["k"], "list");
+        // The first is still known, and one from before that isn't.
+        let third = update(text, first["id"].as_u64());
+        assert!(third["nodes"].as_array().unwrap().len() <= 2);
+        assert!(update(text, Some(99))["since"].is_null());
+        // Replaced by the same: the editor still wants to know.
+        let id = update(text, None)["id"].as_u64();
+        let same: serde_json::Value =
+            serde_json::from_str(&all.update(text, id, Some([14, 15])).unwrap()).unwrap();
+        assert_eq!(same["nodes"][1]["k"], "par");
+    }
+
+    #[test]
     fn describes_markup() {
         assert_eq!(
             show("== A *b*"),
@@ -430,6 +606,10 @@ mod tests {
         assert_eq!(show("- one\n- two"), "list`- one`=one\nlist`- two`=two\n");
         assert_eq!(show("/ T: d"), "term`/ T: d`=d\n");
         assert_eq!(show("$x$ and $ y $"), "math`$x$`=x\nmath`$ y $`= y \n");
+        assert_eq!(
+            show("#counter(page).update(1)"),
+            "setup`#counter(page).update(1)`\n"
+        );
         assert_eq!(
             show("a -- b \\* <l>"),
             "esc`--` –\nesc`\\*` *\nlabel`<l>` l\n"

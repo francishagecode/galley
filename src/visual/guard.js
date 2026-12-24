@@ -4,11 +4,14 @@
 import { EditorSelection, EditorState, Transaction } from "@codemirror/state";
 import { settle } from "./layout.js";
 import { insideTable, planned, visualField } from "./state.js";
-import { ITEMS, isMark, mapNodes, markBody, pathAt, trailing, walk } from "./tree.js";
+import { ITEMS, isMark, mapNodes, markBody, movement, pathAt, trailing, walk } from "./tree.js";
 
 export const guard = EditorState.transactionFilter.of((tr) => {
   const value = tr.startState.field(visualField, false);
   if (!value?.ready || tr.annotation(planned)) return tr;
+  // Find looks through the source: what it finds in a marker is shown as such,
+  // and what it replaces is replaced as it's written.
+  if (tr.isUserEvent("select.search") || tr.isUserEvent("input.replace")) return tr;
   if (!tr.docChanged) {
     return tr.selection && tr.isUserEvent("select") ? settled(tr, value) : tr;
   }
@@ -95,7 +98,7 @@ function sound(tr, value) {
 }
 
 /** The markers of everything that has an opening and a closing one. */
-function* pairs(nodes) {
+export function pairs(nodes) {
   const found = [];
   walk(nodes, (node) => {
     if (node.k === "strong" || node.k === "emph" || node.k === "raw" || node.k === "content") {
@@ -104,7 +107,7 @@ function* pairs(nodes) {
       found.push({ node, f: node.f, t: node.t, b: markBody(node), mark: isMark(node) });
     }
   });
-  yield* found;
+  return found;
 }
 
 /**
@@ -263,10 +266,13 @@ const isWord = (c) => /[\p{L}\p{N}]/u.test(c);
 export function repairs(nodes, changes, doc, typing = null) {
   const near = [];
   changes.iterChanges((_f, _t, f, t) => near.push([f - 1, t + 1]));
+  // Those far from it can't be, and there may be many.
+  const move = movement(changes);
+  const beside = nodes.filter((n) => n.t >= move.first - 1 && n.f <= move.last + 1);
   const touched = (pos) => near.some(([f, t]) => f <= pos && pos <= t);
   const at = (pos) => doc.sliceString(pos, pos + 1);
   const fixes = [];
-  walk(mapNodes(nodes, changes), (node) => {
+  walk(mapNodes(beside, changes, move), (node) => {
     const { f, t } = node;
     if (node.k === "strong" || node.k === "emph") {
       const [b0, b1] = node.b;

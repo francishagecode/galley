@@ -161,6 +161,7 @@ class Grid {
 
   show(widget) {
     this.table = widget.table;
+    this.dom.classList.toggle("is-selected", Boolean(widget.selected));
     let i = 0;
     for (const row of widget.table.rows) {
       for (const cell of row.cells) Object.assign(this.cells[i++], { f: cell.f, t: cell.t });
@@ -213,6 +214,7 @@ class Grid {
           Prec.highest(keymap.of(this.keys(r, c))),
           visualMode({
             ...host,
+            cellExtensions: null,
             fragments: (_state, items) => host.fragments(main.state, shifted(items)),
           }),
           host.cellExtensions ?? [],

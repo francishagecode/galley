@@ -1,9 +1,10 @@
 // What the toolbar and shortcuts do in the visual editor.
+import { startCompletion } from "@codemirror/autocomplete";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { selectedUnit } from "./edits.js";
 import * as format from "./format.js";
-import { visualField } from "./state.js";
+import { visualField, visualHost } from "./state.js";
 import { markName, plainText, walk } from "./tree.js";
 
 const { markOf, toggleMark, setHeading, toggleList, insertBlock, insertInline } = format;
@@ -68,7 +69,6 @@ const actions = {
   rule: (state) => insertBlock(state, "#line(length: 100%)", [0, 19]),
   pagebreak: (state) => insertBlock(state, "#pagebreak()", [0, 12]),
   outline: (state) => insertBlock(state, "#outline()", [0, 10]),
-  image: (state) => insertBlock(state, '#image("")', [8, 8]),
   footnote: (state) => insertInline(state, "#footnote[]", [10, 10]),
   comment: (state) => insertBlock(state, "// ", [3, 3]),
   reference: (state) => {
@@ -89,6 +89,15 @@ export function activeView(view) {
   return (cell && view.dom.contains(cell) && EditorView.findFromDOM(cell)) || view;
 }
 
+/** Where in the document the cursor is, in a table's cell too. */
+export function cursorOffset(view) {
+  const target = activeView(view);
+  const { head } = target.state.selection.main;
+  if (target === view) return head;
+  const { grid } = target.dom.closest(".cm-v-table");
+  return head + grid.active().f;
+}
+
 /** Runs one of the actions above on the selection. */
 export function runAction(view, name, value) {
   const target = activeView(view);
@@ -98,6 +107,7 @@ export function runAction(view, name, value) {
   if (spec) target.dispatch(spec);
   target.focus();
   if (name === "link" && spec) focusBar(view);
+  if (name === "reference") startCompletion(target);
 }
 
 function focusBar(view) {
@@ -106,6 +116,14 @@ function focusBar(view) {
     input?.focus();
     input?.setSelectionRange(input.value === "https://" ? 8 : 0, input.value.length);
   });
+}
+
+/** Puts a block, or several, after the paragraph at `pos`, and selects it. */
+export function placeBlock(view, text, pos) {
+  const at = Math.min(pos, view.state.doc.length);
+  view.dispatch({ selection: EditorSelection.cursor(at), userEvent: "select" });
+  view.dispatch(insertBlock(view.state, text, [0, text.split("\n\n")[0].length]));
+  view.focus();
 }
 
 /** Which of the toolbar's buttons are on. */
@@ -156,6 +174,24 @@ export function labelsIn(state) {
   });
   return found;
 }
+
+/** Completes the name after an `@`, in either editor. */
+export function referenceCompletions(context) {
+  const word = context.matchBefore(/@[\p{L}\p{N}_.:-]*/u);
+  if (!word) return null;
+  // Not in an address, `me@example.com`.
+  if (/[\p{L}\p{N}]/u.test(context.state.sliceDoc(word.from - 1, word.from))) return null;
+  const labels = context.state.facet(visualHost)?.labels() ?? labelsWritten(context.state.doc);
+  if (!labels.length) return null;
+  return {
+    from: word.from,
+    options: labels.map(({ name, detail }) => ({ label: `@${name}`, detail, type: "constant" })),
+    validFor: /^@[\p{L}\p{N}_.:-]*$/u,
+  };
+}
+
+const labelsWritten = (doc) =>
+  [...doc.toString().matchAll(/<([\p{L}_][\p{L}\p{N}_.:-]*)>/gu)].map(([, name]) => ({ name }));
 
 /** Selects what is at `pos` rather than opening its source, or goes there. */
 export function goTo(view, pos) {

@@ -5,7 +5,7 @@ import { EditorSelection } from "@codemirror/state";
 import { balanced, indentOf, isApart, repairs } from "./guard.js";
 import { settle } from "./layout.js";
 import { planned, visualField } from "./state.js";
-import { ITEMS, bodies, markBody, markName, pathAt, trailing, walk } from "./tree.js";
+import { ITEMS, blocks, bodies, markBody, markName, pathAt, trailing, walk } from "./tree.js";
 
 const valueOf = (state) => state.field(visualField);
 
@@ -401,6 +401,88 @@ function moved(state, changes) {
 
 // ---------------------------------------------------------------------------
 // A line break.
+
+/** The blocks that the selection is in, among those next to them. */
+function chosen(state) {
+  const { from, to } = state.selection.main;
+  const { nodes } = valueOf(state);
+  let list = blocks({ f: 0, t: state.doc.length, c: nodes }, state.doc);
+  let found = null;
+  while (list) {
+    const first = list.findIndex((b) => b.t >= from);
+    const last = list.findLastIndex((b) => b.f <= to);
+    if (first < 0 || last < first) break;
+    found = { list, first, last };
+    if (first < last) break;
+    // On into a list in the item, or what a call has several blocks of.
+    const { node } = list[first];
+    const inside = (node ? bodies(node) : [])
+      .filter((body) => body.f <= from && to <= body.t)
+      .map((body) => blocks(body, state.doc))[0];
+    const held = inside?.find((b) => b.f <= from && to <= b.t);
+    const isOwn = ITEMS.has(node?.k) ? ITEMS.has(held?.node?.k) : inside?.length > 1;
+    list = held && isOwn ? inside : null;
+  }
+  return found;
+}
+
+const numberOf = (doc, { node, f }) =>
+  node?.k === "enum" ? /^\d+(?=\.)/.exec(doc.sliceString(f, f + 20))?.[0] : null;
+
+/** Moves the blocks that are selected past the one before or after them. */
+export function moveBlocks(state, dir) {
+  const { doc } = state;
+  const found = chosen(state);
+  if (!found) return null;
+  const { list, first, last } = found;
+  const other = list[dir < 0 ? first - 1 : last + 1];
+  if (!other) return { effects: [] };
+  const own = list.slice(first, last + 1);
+  const order = dir < 0 ? [...own, other] : [other, ...own];
+  const start = Math.min(own[0].f, other.f);
+  const end = Math.max(own.at(-1).t, other.t);
+  const gap = dir < 0 ? [other.t, own[0].f] : [own.at(-1).t, other.f];
+  const between = doc.sliceString(...gap);
+  if (!between.includes("\n")) return { effects: [] };
+
+  // Two paragraphs need a blank line between them, wherever they come from.
+  const apart = (a, b, text) =>
+    a?.kind === "text" && b?.kind === "text" && !/\n[ \t]*\n/.test(text) ? "\n" : "";
+  const before = list[dir < 0 ? first - 2 : first - 1];
+  const next = list[dir < 0 ? last + 1 : last + 2];
+  const changes = [];
+  const lead = before && apart(before, order[0], doc.sliceString(before.t, start));
+  const tail = next && apart(order.at(-1), next, doc.sliceString(end, next.f));
+  const middle = apart(...(dir < 0 ? [own.at(-1), other] : [other, own[0]]), between);
+  const text = doc.sliceString(other.f, other.t).trimEnd();
+
+  // Numbers stay where they were.
+  const numbers = (dir < 0 ? [other, ...own] : [...own, other]).map((b) => numberOf(doc, b));
+  const isNumbered = numbers.every(Boolean);
+  const renumbered = (block) => numbers[order.indexOf(block)];
+  const moved = isNumbered ? text.replace(/^\d+/, renumbered(other)) : text;
+  if (isNumbered) {
+    for (const block of own) {
+      const old = numberOf(doc, block);
+      changes.push({ from: block.f, to: block.f + old.length, insert: renumbered(block) });
+    }
+  }
+  if (dir < 0) {
+    changes.push({ from: other.f, to: own[0].f, insert: lead || "" });
+    changes.push({ from: own.at(-1).t, insert: middle + between + moved + (tail || "") });
+  } else {
+    changes.push({ from: own[0].f, insert: (lead || "") + moved + between + middle });
+    changes.push({ from: own.at(-1).t, to: other.t, insert: tail || "" });
+  }
+  const set = state.changes(changes);
+  const { anchor, head } = state.selection.main;
+  // Kept in the text it's in, not in what is put beside it.
+  const at = (pos) => {
+    const side = pos <= own[0].f ? 1 : pos >= own.at(-1).t ? -1 : 1;
+    return set.mapPos(pos, side);
+  };
+  return plan(state, { changes: set, selection: [at(anchor), at(head)], event: "move.line" });
+}
 
 export function lineBreak(state) {
   const { doc } = state;

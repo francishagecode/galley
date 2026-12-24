@@ -3,12 +3,14 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import test from "node:test";
-import { EditorSelection, EditorState } from "@codemirror/state";
-import { setStructure, visualField } from "../src/visual/state.js";
+import test, { describe } from "node:test";
+import { EditorSelection, EditorState, Text } from "@codemirror/state";
+import { setStructure, touchedBy, visualField } from "../src/visual/state.js";
 import { guard } from "../src/visual/guard.js";
 import * as edits from "../src/visual/edits.js";
 import * as format from "../src/visual/format.js";
+import { copied, fromHtml, pasteMarkup, pasteText } from "../src/visual/paste.js";
+import { updated } from "../src/visual/tree.js";
 import * as model from "../src/visual/table-model.js";
 
 const built = existsSync(new URL("../native/galley.node", import.meta.url));
@@ -17,7 +19,11 @@ const engine =
   built && new (createRequire(import.meta.url)("../native/galley.node").Engine)("galley-test");
 
 const structure = async (text) =>
-  JSON.parse(await engine.invoke("structure", JSON.stringify({ text })));
+  updated(
+    [],
+    JSON.parse(await engine.invoke("structure", JSON.stringify({ text }))),
+    Text.of(text.split("\n")),
+  );
 
 /** A state with the cursor at `|`, or the text between two selected. */
 async function open(marked) {
@@ -102,7 +108,7 @@ cases("hides markers", look, [
   ["a \\\nb|", "a \nb"],
   ["#align(center)[\n  Hi\n]\n\nx|", "Hi\nx"],
   ["|a $x$ b", "a [math] b"],
-  ["#set text(red)\n#show: x\n\nHi|", "text\nHi"],
+  ["#set text(red)\n#show: x\n\nHi|", "text, x\nHi"],
   ["```rust\nlet x;\n```\nx|", "[LangWidget]let x;\nx"],
   ['a\n\n#figure(image("x.png"), caption: [Cap *b*]) <f>\n\nx|', "a\n[figure]Cap bf\nx"],
 ]);
@@ -203,6 +209,25 @@ const table = (change) => (state) => {
 };
 
 const T = "|#table(\n  columns: 2,\n  [a], [b],\n  [c], [d],\n)";
+const up = (state) => edits.moveBlocks(state, -1);
+const down = (state) => edits.moveBlocks(state, 1);
+
+cases("moving blocks", run, [
+  ["One\n\nTw|o\n\nThree", "Tw|o\n\nOne\n\nThree", up],
+  ["One\n\nTw|o\n\nThree", "One\n\nThree\n\nTw|o", down],
+  ["On|e\n\nTwo", "On|e\n\nTwo", up],
+  ["= A\n\nT|ext", "T|ext\n\n= A", up],
+  ["- a\n- b|\n- c", "- b|\n- a\n- c", up],
+  ["- a\n- |b\n- c", "- a\n- c\n- |b", down],
+  ["1. a\n2. b|", "1. b|\n2. a", up],
+  ["- a\n  - b\n  - c|\n- d", "- a\n  - c|\n  - b\n- d", up],
+  ["- a|\n  - b\n- d", "- d\n- a|\n  - b", down],
+  ["One\n- a|\nTwo", "One\n\nTwo\n- a|", down],
+  ["#align(center)[A\n\nB|]", "#align(center)[B|\n\nA]", up],
+  ["O|ne\n\nTw|o\n\nThree", "Three\n\nO|ne\n\nTw|o", down],
+  ["One|\n\n#figure([x])\n\nTwo", "#figure([x])\n\nOne|\n\nTwo", down],
+]);
+
 cases("tables", run, [
   [T, T.replace("[b],", "[b],\n  [], [],"), table((t, d) => model.addRow(t, d, 0))],
   [T, T.replace("[d]", "[d],\n  [], []"), table((t, d) => model.addRow(t, d, 1))],
@@ -265,3 +290,184 @@ cases("paragraphs", run, [
   ["a|b", "#quote(block: true)[a|b]", format.toggleQuote],
   ["a|b\n\nc", "ab\n\n#x|\n\nc", (s) => format.insertBlock(s, "#x")],
 ]);
+
+/** Just enough of a browser's parser for the HTML below. */
+function html(text) {
+  const node = (nodeName, attributes) => ({
+    nodeType: 1,
+    nodeName,
+    childNodes: [],
+    getAttribute: (name) => attributes[name] ?? null,
+    get textContent() {
+      return this.childNodes.map((n) => n.nodeValue ?? n.textContent).join("");
+    },
+  });
+  const open = [node("BODY", {})];
+  for (const [, end, name, rest, data] of text.matchAll(/<(\/?)(\w+)([^>]*)>|([^<]+)/g)) {
+    const { childNodes } = open.at(-1);
+    if (data) {
+      childNodes.push({ nodeType: 3, nodeName: "#text", nodeValue: data, childNodes: [] });
+    } else if (end) {
+      open.pop();
+    } else {
+      const attributes = [...rest.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]);
+      const made = node(name.toUpperCase(), Object.fromEntries(attributes));
+      childNodes.push(made);
+      if (!["br", "hr"].includes(name)) open.push(made);
+    }
+  }
+  return open[0];
+}
+
+describe("HTML to markup", () => {
+  const list = [
+    ["<p>One <b>two</b> and <i>three</i>.</p>", "One *two* and _three_."],
+    ["<p>in<b>side</b>r</p>", "in#strong[side]r"],
+    ["<p>Costs $5 or #1 * 2</p>", "Costs \\$5 or \\#1 \\* 2"],
+    ["<p>- not a list</p>", "\\- not a list"],
+    ["<h2><b>Title</b></h2><p>Text</p>", "== Title\n\nText"],
+    ["<ul><li>a</li><li>b<ol><li>c</li></ol></li></ul>", "- a\n- b\n  + c"],
+    ['<a href="https://a.b/c">here</a>', '#link("https://a.b/c")[here]'],
+    ['<a href="https://a.b">https://a.b</a>', "https://a.b"],
+    ["a<br>b", "a \\\nb"],
+    ["<b>bold </b>then", "*bold* then"],
+    [
+      '<b style="font-weight:normal"><p><span style="font-weight:700">x</span> <span style="font-style:italic">y</span></p></b>',
+      "*x* _y_",
+    ],
+    ["<p>Use <code>a*b</code></p>", "Use `a*b`"],
+    ['<p>x</p><pre><code class="language-js">let a;\n</code></pre>', "x\n\n```js\nlet a;\n```"],
+    ["<blockquote><p>a</p><p>b</p></blockquote>", "#quote(block: true)[\n  a\n\n  b\n]"],
+    [
+      '<table><tr><th>A</th><th>B</th></tr><tr><td colspan="2">c</td></tr></table>',
+      "#table(\n  columns: 2,\n  table.header([A], [B]),\n  table.cell(colspan: 2)[c],\n)",
+    ],
+    ["H<sub>2</sub>O", "H#sub[2]O"],
+    ["<pre>#let a = 1</pre>", null],
+    ["<p>a</p>\n<p>b</p>", "a\n\nb"],
+  ];
+  for (const [from, to] of list) {
+    test(from, () => assert.equal(fromHtml(html(from))?.text ?? null, to));
+  }
+});
+
+const paste =
+  (text, inline = false) =>
+  (state) =>
+    pasteMarkup(state, text, inline);
+const plain = (text) => (state) => pasteText(state, text);
+
+cases("pasting", run, [
+  ["a |b", "a x|b", paste("x", true)],
+  ["a |b", "a \n\n= T|\n\nb", paste("= T")],
+  ["|", "= T|", paste("= T")],
+  ["a|", "a\n\n- x|", paste("- x")],
+  ["a *b|c* d", "a *b*\n\n- x|\n\n*c* d", paste("- x")],
+  ["- a|\n- b", "- a\n- x\n- y|\n- b", paste("- x\n- y")],
+  ["- |", "- x|", paste("- x")],
+  ["= |", "== T|", paste("== T")],
+  ["a |b *c*| d", "a x| d", paste("x", true)],
+  ["- a|", "- ax\n  y|", plain("x\ny")],
+  ["#align(center)[a|]", "#align(center)[a\\]|]", plain("]")],
+  ["#align(center)[a|]", "#align(center)[a#text[b]|]", plain("#text[b]")],
+]);
+
+describe("copying", () => {
+  const list = [
+    ["a |*bold|* c", "*bold*"],
+    ["a *b|ol|d* c", "*ol*"],
+    ["a *bo|ld* c| d", "*ld* c"],
+    ["a *bold|* c| d", " c"],
+    ['See #link("x")[he|r|e]', "r"],
+    ['See |#link("x")[here|]', '#link("x")[here]'],
+    ["= |One\n\nTwo|", "= One\n\nTwo"],
+    ["#align(center)[One\n\nT|wo]\n\nThr|ee", "wo\n\nThr"],
+  ];
+  for (const [from, to] of list) {
+    test(from, options, async () => {
+      const state = await open(from);
+      const { main } = state.selection;
+      assert.equal(copied(state, main.from, main.to), to);
+    });
+  }
+});
+
+test("find and replace work on the source", options, async () => {
+  const text = 'a #link("https://alpha.org")[alpha]';
+  const state = await open(`${text}|`);
+  const at = text.indexOf("alpha");
+  const found = state.update({
+    selection: { anchor: at, head: at + 5 },
+    userEvent: "select.search",
+  });
+  assert.deepEqual([found.newSelection.main.from, found.newSelection.main.to], [at, at + 5]);
+  const replaced = state.update({
+    changes: [...text.matchAll(/alpha/g)].map((m) => ({
+      from: m.index,
+      to: m.index + 5,
+      insert: "beta",
+    })),
+    userEvent: "input.replace.all",
+  });
+  assert.equal(replaced.newDoc.toString(), 'a #link("https://beta.org")[beta]');
+});
+
+test("typing leaves what a new layout would be", options, async () => {
+  const text = `= One *two* three
+
+Some _words_ here, \\"quoted\\" and #strong[more] of *it* $x$ end.
+A second line #text(red)[red] of it
+
+- item one
+- item *two*
+  - inner item
+
+#align(center)[In the _middle_ of it]
+
+#figure(rect[x], caption: [A caption])
+
+/ Term: what it is
+
+Last of all.`;
+  const ask = async (state, since, touched) => {
+    const args = { text: state.doc.toString(), since, touched };
+    return JSON.parse(await engine.invoke("structure", JSON.stringify(args)));
+  };
+  const shown = (state) => {
+    const { layout } = state.field(visualField);
+    const marks = [];
+    layout.decorations.between(0, state.doc.length, (f, t, { spec }) => {
+      marks.push([f, t, spec.class ?? spec.attributes ?? spec.widget?.constructor.name ?? ""]);
+    });
+    const { runs, units, code } = layout;
+    return { marks, runs, code, units: units.map(({ f, t, kind }) => ({ f, t, kind })) };
+  };
+  let seed = 7;
+  const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  let state = await open(`${text}|`);
+  let { id } = await ask(state);
+  let skipped = 0;
+  for (let i = 0; i < 400; i++) {
+    const at = random(state.doc.length + 1);
+    const typed = ["a", "b ", " ", "é", "*", "\n", '"', "."][random(i % 2 ? 8 : 3)];
+    const to = i % 5 ? at : Math.min(state.doc.length, at + random(3));
+    const edit = state.update({ changes: { from: at, to, insert: typed } });
+    state = edit.state;
+    const reply = await ask(state, id, touchedBy(edit.changes));
+    const { nodes } = state.field(visualField);
+    const now = updated(nodes, reply, state.doc) ?? updated(nodes, await ask(state), state.doc);
+    ({ id } = reply);
+    const before = state.field(visualField).layout;
+    state = state.update({ effects: setStructure.of(now) }).state;
+    if (state.field(visualField).layout === before) skipped++;
+    const anew = await structure(state.doc.toString());
+    assert.deepEqual(state.field(visualField).nodes, anew.nodes, `after ${i + 1} edits`);
+    const other = EditorState.create({
+      doc: state.doc,
+      selection: state.selection,
+      extensions: [visualField],
+    }).update({ effects: setStructure.of(anew) }).state;
+    assert.deepEqual(shown(state), shown(other), `after ${i + 1} edits: ${JSON.stringify(typed)}`);
+  }
+  assert.ok(skipped > 50, `only ${skipped} edits left the layout alone`);
+});

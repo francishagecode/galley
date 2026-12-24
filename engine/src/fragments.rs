@@ -399,11 +399,66 @@ fn between(pieces: &[Piece], call: &LinkedNode, own: &mut Vec<usize>) -> bool {
     let Some(page) = pieces.get(first_own.unwrap_or(start)).map(|p| p.page) else {
         return false;
     };
+    let known = first_own.zip(own.last().copied());
     let all = start..after.unwrap_or(pieces.len());
-    *own = all
+    let mut all: Vec<_> = all
         .filter(|i| pieces[*i].page == page && side(&pieces[*i]).is_none())
         .collect();
+    // A bullet, a number or a title in line with what's before or after it on
+    // other lines is from that, and so is the box that's around it.
+    let line = |i: usize| pieces[i].pos.transform(pieces[i].ts).y.to_pt();
+    let in_line =
+        |i: usize, other: usize| pieces[other].page == page && (line(i) - line(other)).abs() < 0.5;
+    let is_around = |i: usize, other: usize| {
+        let (Some(rect), Some(of)) = (pieces[i].rect(), pieces[other].rect()) else {
+            return false;
+        };
+        pieces[other].page == page && rect.y0 <= of.y0 && of.y1 <= rect.y1 && rect.x0 <= of.x0
+    };
+    if let Some(after) = after.filter(|i| is_apart(container, call, &pieces[*i], known.is_some())) {
+        while let Some(&i) = all.last() {
+            let is_known = known.is_some_and(|(_, last)| i <= last);
+            if is_known || !(in_line(i, after) || is_around(i, after)) {
+                break;
+            }
+            all.pop();
+        }
+    }
+    if let Some(before) = before.filter(|i| is_apart(container, call, &pieces[*i], known.is_some()))
+    {
+        let is_known = |i: usize| known.is_some_and(|(first, _)| i >= first);
+        let theirs = all
+            .iter()
+            .take_while(|i| !is_known(**i) && in_line(**i, before))
+            .count();
+        all.drain(..theirs);
+    }
+    *own = all;
     after.is_some_and(|i| pieces[i].page == page)
+}
+
+/// Whether `piece`, from the markup next to `call`, is in another block. A line
+/// break in the source only tells when it's known where the call's own text is.
+fn is_apart(container: &LinkedNode, call: &LinkedNode, piece: &Piece, is_known: bool) -> bool {
+    let Some(from) = piece.from else { return false };
+    let is_after = from >= call.offset();
+    container.children().any(|kid| {
+        let range = kid.range();
+        let is_between = if is_after {
+            range.start >= call.range().end && range.end <= from
+        } else {
+            range.start > from && range.end <= call.offset()
+        };
+        match kid.kind() {
+            SyntaxKind::Parbreak => is_between,
+            SyntaxKind::Space => is_between && is_known && kid.leaf_text().contains('\n'),
+            SyntaxKind::Heading
+            | SyntaxKind::ListItem
+            | SyntaxKind::EnumItem
+            | SyntaxKind::TermItem => range.contains(&from),
+            _ => false,
+        }
+    })
 }
 
 // ---------------------------------------------------------------------------

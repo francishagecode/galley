@@ -12,35 +12,93 @@
 //   a      a call's arguments: { n, f, t, v: [from, to], k, s, after, c }
 //   c      the nodes in it
 
+/**
+ * How `changes` moves things: what's before them stays the same object, and
+ * what's after only moves, which matters in a book. The rest is for `mapPos`.
+ */
+export function movement(changes) {
+  let first = Infinity;
+  let last = -1;
+  changes.iterChangedRanges((from, to) => {
+    first = Math.min(first, from);
+    last = Math.max(last, to);
+  });
+  return { first, last, by: changes.newLength - changes.length };
+}
+
 /** The nodes after `changes`, until the engine has parsed the new text. */
-export function mapNodes(nodes, changes) {
+export function mapNodes(nodes, changes, move = movement(changes)) {
   const out = [];
   for (const n of nodes) {
-    const node = mapNode(n, changes);
-    if (node) out.push(node);
+    if (n.t < move.first) out.push(n);
+    else if (n.f > move.last) out.push(move.by ? shift(n, move.by) : n);
+    else {
+      const node = mapNode(n, changes, move);
+      if (node) out.push(node);
+    }
   }
   return out;
+}
+
+function shift(n, by) {
+  const node = { ...n, f: n.f + by, t: n.t + by };
+  if (n.b) node.b = [n.b[0] + by, n.b[1] + by];
+  if (n.x) node.x = [n.x[0] + by, n.x[1] + by];
+  if (n.c) node.c = n.c.map((kid) => shift(kid, by));
+  if (n.a) {
+    node.a = n.a.map((arg) => {
+      const out = { ...arg, f: arg.f + by, t: arg.t + by, v: [arg.v[0] + by, arg.v[1] + by] };
+      if (arg.c) out.c = shift(arg.c, by);
+      return out;
+    });
+  }
+  return node;
+}
+
+/** Whether two nodes are the same, wherever their objects are from. */
+export function isSame(a, b) {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => isSame(a[key], b[key]));
+}
+
+/**
+ * The structure after an update from the engine (`Structures` in structure.rs),
+ * from what the editor has: { nodes, same } with `same` for no difference. Null
+ * when the update is about something else.
+ */
+export function updated(nodes, { since, count, from, to, nodes: made }, doc) {
+  if (since == null) return { nodes: tidy(made, doc), same: false };
+  if (nodes.length !== count) return null;
+  const all = [...nodes.slice(0, from), ...made, ...nodes.slice(to)];
+  tidy(all, doc, from, from + made.length);
+  // The one before may have been given the spaces that this one starts with.
+  if (made[0] && from) made[0].f = Math.max(made[0].f, nodes[from - 1].t);
+  const same = to - from === made.length && made.every((node, i) => isSame(node, nodes[from + i]));
+  return same ? { nodes, same } : { nodes: all, same };
 }
 
 // Text typed at the edge of a node's content is in it, and text typed at the
 // edge of the node isn't.
 const inner = ([from, to], changes) => [changes.mapPos(from, -1), changes.mapPos(to, 1)];
 
-function mapNode(n, changes) {
+function mapNode(n, changes, move) {
   const f = changes.mapPos(n.f, 1);
   const t = changes.mapPos(n.t, n.b && n.b[1] === n.t ? 1 : -1);
   if (f >= t) return null;
   const node = { ...n, f, t };
   if (n.b) node.b = inner(n.b, changes);
   if (n.x) node.x = inner(n.x, changes);
-  if (n.c) node.c = mapNodes(n.c, changes);
+  if (n.c) node.c = mapNodes(n.c, changes, move);
   if (n.a) {
     node.a = n.a.map((arg) => ({
       ...arg,
       f: changes.mapPos(arg.f, 1),
       t: changes.mapPos(arg.t, -1),
       v: [changes.mapPos(arg.v[0], 1), changes.mapPos(arg.v[1], -1)],
-      ...(arg.c && { c: mapNode(arg.c, changes) ?? undefined }),
+      ...(arg.c && { c: mapNode(arg.c, changes, move) ?? undefined }),
     }));
   }
   return node;
@@ -48,10 +106,12 @@ function mapNode(n, changes) {
 
 /**
  * Gives headings and list items the spaces at their end, which the parser
- * leaves out: someone typing the next word is still in them.
+ * leaves out: someone typing the next word is still in them. Only looks at
+ * those from `from` to `to`.
  */
-export function tidy(nodes, doc) {
-  walk(nodes, (node, parents, siblings) => {
+export function tidy(nodes, doc, from = 0, to = nodes.length) {
+  const some = nodes.slice(from, to);
+  walk(some, (node, parents, siblings, i) => {
     if (node.k !== "heading" && !ITEMS.has(node.k)) return;
     const old = node.t;
     const spaces = /^[ \t]*/.exec(doc.sliceString(old, old + 80))[0].length;
@@ -67,7 +127,7 @@ export function tidy(nodes, doc) {
         parent.b = [parent.b[0], t];
       }
     }
-    const next = siblings[siblings.indexOf(node) + 1];
+    const next = siblings === some ? nodes[from + i + 1] : siblings[i + 1];
     if (next?.f === old) next.f = t;
   });
   return nodes;
@@ -94,10 +154,10 @@ export function bodies(node) {
 }
 
 export function walk(nodes, visit, parents = []) {
-  for (const node of nodes) {
-    if (visit(node, parents, nodes) === false) continue;
+  nodes.forEach((node, i) => {
+    if (visit(node, parents, nodes, i) === false) return;
     for (const body of bodies(node)) walk(body.c, visit, [...parents, node]);
-  }
+  });
 }
 
 /**

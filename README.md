@@ -19,6 +19,25 @@ accessibility elements, which the CLI keeps behind `--features`, are always
 on. Exports cover PDF (including PDF/A and PDF/UA), PNG, SVG, HTML and
 bundles.
 
+## Writing
+
+The editor shows a document the way it reads: headings, bold, lists, tables,
+equations and figures instead of their markup. The file stays plain Typst, and
+nothing in it changes but what you edit.
+
+- **Type as usual.** `= ` starts a heading, `- ` and `+ ` a list, `$` an
+  equation. Ctrl+B, Ctrl+I and the toolbar style what's selected.
+- **Tables** are edited in place: Tab goes to the next cell, and the bar above
+  adds, removes and aligns rows and columns.
+- **Equations, figures and your own functions** look as they do on the page.
+  Click one to edit its source.
+- **Paste** from a browser or word processor, and it becomes Typst.
+- **Alt+Up** and **Alt+Down** move a paragraph or list item.
+- **Ctrl+Shift+E** goes to the source and back. Settings has which comes first.
+
+What isn't text, such as `#set` and `#let`, folds into a small tag that opens
+when you click it.
+
 ## Git
 
 The sidebar's **Git** tab keeps a project's versions, without a terminal:
@@ -86,7 +105,7 @@ npm test           # test the Git integration (needs Git; Git LFS for some)
 | `engine/`   | Rust: Typst compiling, page rasterization, click-to-source, export |
 | `native/`   | Rust: the engine as a Node native module (`native/galley.node`)    |
 | `build/`    | App icons for packaging                                            |
-| `tests/`    | Tests of the Git integration, against real repositories            |
+| `tests/`    | Tests of the Git integration and the visual editor                 |
 | `brand/`    | Logo, colours and typefaces                                        |
 
 The preview shows each page as a PNG rendered by the engine at the exact

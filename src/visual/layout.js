@@ -79,6 +79,7 @@ class Layout {
     this.doc = doc;
     this.sel = sel;
     this.fragment = fragment;
+    this.shares = new Map();
     this.deco = [];
     this.lines = []; // { pos, cls, style }
     this.covers = []; // replaced ranges
@@ -618,7 +619,32 @@ class Layout {
   // ---- Lines of text.
 
   inline(nodes, ctx) {
+    this.shareCitations(nodes);
     for (let i = 0; i < nodes.length; i++) this.inlineNode(nodes[i], nodes[i + 1], ctx);
+  }
+
+  /**
+   * Typst sets citations in a row as one, `[1], [2]`, which it says is from the
+   * first. Here each gets its own part, or a mark that it's in the first's.
+   */
+  shareCitations(nodes) {
+    for (let i = 0; i < nodes.length; i++) {
+      if (!isCitation(nodes[i])) continue;
+      const row = [nodes[i]];
+      for (let j = i + 1; j < nodes.length; j++) {
+        if (nodes[j].k === "soft") continue;
+        if (!isCitation(nodes[j]) || this.text(row.at(-1).t, nodes[j].f).trim()) break;
+        row.push(nodes[j]);
+        i = j;
+      }
+      const [first, ...rest] = row;
+      const whole = rest.length && this.fragment(first.f, first.t)?.text;
+      if (!whole || rest.some((node) => this.fragment(node.f, node.t)?.text)) continue;
+      const parts = [/(?<=;)\s+/, /(?<=,)\s+/]
+        .map((between) => whole.split(between))
+        .find((list) => list.length === row.length);
+      row.forEach((node, n) => this.shares.set(node.f, parts ? parts[n] : n ? "+" : whole));
+    }
   }
 
   inlineNode(node, next, ctx) {
@@ -721,7 +747,8 @@ class Layout {
     const text = kind === "footnote" || kind === "ref" || node.s === "cite" || node.s === "ref";
     this.wants.push({ f, t, inline: true, text });
     if (enter ? this.isIn(f, t) : this.isOpen(f, t)) return this.source(f, t, null, false);
-    this.replace(f, t, this.render(kind, node, this.fragment(f, t), { asText: text }));
+    const share = this.shares.get(f);
+    this.replace(f, t, this.render(kind, node, this.fragment(f, t), { asText: text, share }));
   }
 
   styled(node, [b0, b1], children, ctx) {
@@ -899,14 +926,16 @@ function start(text, n) {
   return text.slice(0, at).trim();
 }
 
+const isCitation = (node) => node.k === "ref" || (node.k === "call" && node.s === "cite");
+
 function setupSummary(parts) {
   const names = [];
   const add = (name) => name && !names.includes(name) && names.push(name);
   for (const part of parts) {
-    const [, word, rest] = /^#?\s*(\w+)\s*([^]*)/.exec(part) ?? [];
-    if (word === "import") add(/^"([^"]+)"/.exec(rest)?.[1].split("/").pop());
-    else if (word === "show" && /^[:\s]*(\w+)\.with/.test(rest)) add(/(\w+)\.with/.exec(rest)[1]);
-    else add(/^[\w.-]+/.exec(rest)?.[0]);
+    const [, word, rest] = /^#?\s*([\w-]+)\s*([^]*)/.exec(part) ?? [];
+    if (!/^(import|let|set|show)$/.test(word)) add(word);
+    else if (word === "import") add(/^"([^"]+)"/.exec(rest)?.[1].split("/").pop());
+    else add(/^[:\s]*([\w-]+(?:\.(?!with\b)[\w-]+)*)/.exec(rest)?.[1]);
   }
   return names.join(", ");
 }

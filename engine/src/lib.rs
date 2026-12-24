@@ -116,9 +116,11 @@ impl Engine {
             .name("galley-structure".into())
             .stack_size(32 << 20)
             .spawn(move || {
+                let mut structures = structure::Structures::default();
                 for job in queue {
-                    let result = catch_unwind(AssertUnwindSafe(|| describe(&job.args)))
-                        .unwrap_or_else(|_| Err(crashed()));
+                    let result =
+                        catch_unwind(AssertUnwindSafe(|| describe(&mut structures, &job.args)))
+                            .unwrap_or_else(|_| Err(crashed()));
                     (job.reply)(result);
                 }
             })
@@ -251,14 +253,19 @@ fn crashed() -> String {
         .into()
 }
 
-/// The `structure` command: what the markup in `text` is made of.
-fn describe(args: &str) -> Result<String, String> {
+/// The `structure` command: what the markup in `text` is made of, or how that
+/// changed `since` an earlier time.
+fn describe(structures: &mut structure::Structures, args: &str) -> Result<String, String> {
     #[derive(Deserialize)]
     struct Args {
         text: String,
+        since: Option<u64>,
+        touched: Option<[u32; 2]>,
     }
     let args: Args = serde_json::from_str(args).map_err(|e| e.to_string())?;
-    serde_json::to_string(&structure::structure(&args.text)).map_err(|e| e.to_string())
+    structures
+        .update(&args.text, args.since, args.touched)
+        .map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]

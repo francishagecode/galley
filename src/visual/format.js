@@ -4,7 +4,7 @@
 // has, which are written out again with as few markers as it takes. Only what's
 // touched is rewritten, and what isn't a mark is copied as it is.
 import { EditorSelection } from "@codemirror/state";
-import { indentOf } from "./guard.js";
+import { balanced, indentOf } from "./guard.js";
 import { settle } from "./layout.js";
 import { plan } from "./edits.js";
 import { planned, visualField } from "./state.js";
@@ -59,7 +59,15 @@ export function textBlocks(state, from, to) {
       }
     }
   };
-  look({ f: 0, t: doc.length, c: valueOf(state).nodes });
+  // Only from the blank line before to the one after.
+  const { nodes } = valueOf(state);
+  const last = nodes.findLastIndex((n) => n.k === "par" && n.t < from);
+  const next = nodes.findIndex((n) => n.k === "par" && n.f > to);
+  look({
+    f: nodes[last]?.t ?? 0,
+    t: nodes[next]?.f ?? doc.length,
+    c: nodes.slice(last + 1, next < 0 ? undefined : next),
+  });
   return found;
 }
 
@@ -573,9 +581,11 @@ export function setAlign(state, side) {
 /** Puts something in the line of text; `select` is what of it to select. */
 export function insertInline(state, text, select = [text.length, text.length]) {
   const { from, to } = state.selection.main;
+  const gone = from < to ? balanced(valueOf(state), state.doc, from, to, text) : [];
+  const at = gone[0]?.[0] ?? from;
   return plan(state, {
-    changes: { from, to, insert: text },
-    selection: [from + select[0], from + select[1]],
+    changes: [...gone.map(([f, t]) => ({ from: f, to: t })), { from: at, insert: text }],
+    selection: [at + select[0], at + select[1]],
   });
 }
 

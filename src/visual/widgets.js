@@ -162,6 +162,7 @@ export class RenderedWidget extends WidgetType {
       other.block === this.block &&
       other.selected === this.selected &&
       other.label === this.label &&
+      other.share === this.share &&
       (Boolean(this.frag) || other.source === this.source)
     );
   }
@@ -175,8 +176,9 @@ export class RenderedWidget extends WidgetType {
       `cm-v-render cm-v-render-${kind} ${block ? "is-block" : "is-inline"}${selected ? " is-selected" : ""}`,
     );
     box.dataset.unit = kind;
-    if (this.asText && frag?.text) {
-      box.append(el("span", `cm-v-as-text is-${kind}`, frag.text));
+    const text = this.asText && (this.share ?? frag?.text);
+    if (text) {
+      box.append(el("span", `cm-v-as-text is-${kind}`, text));
     } else if (frag?.svg) {
       box.append(picture(frag, block));
     } else {
@@ -240,12 +242,11 @@ export class TableWidget extends WidgetType {
   constructor(props) {
     super();
     Object.assign(this, props);
-    const { table, selected, label } = props;
+    const { table, label } = props;
     this.key = JSON.stringify([
       table.columns,
       table.rows.map((r) => [r.kind, r.cells.length]),
       table.align,
-      selected,
       label,
       props.at,
     ]);
