@@ -20,7 +20,7 @@ use typst_layout::PagedDocument;
 
 use crate::typst_world::{untitled_id, EditorWorld, SharedAssets};
 use crate::visual::{self, ImageOp, Target};
-use crate::{export, fragments, Shared};
+use crate::{export, fragments, live, warm, Shared};
 
 /// Work the compile thread hands off to another thread, so a long export
 /// doesn't hold up the live preview.
@@ -172,7 +172,14 @@ pub struct Compiler {
     document: Option<Arc<PagedDocument>>,
     /// The document is of the files' text as it is now: the last compile worked.
     current: bool,
+    /// The file that was compiled with a ghost in it (see `live::GHOST`).
+    ghosted: Option<String>,
+    /// What was compiled last: the folder and the file.
+    target: (Option<String>, Option<String>),
 }
+
+/// Where to put a ghost: the file, and where in it in UTF-16 units.
+type Ghost = Option<(String, u32)>;
 
 const UNTITLED_KEY: &str = "";
 
@@ -187,6 +194,8 @@ impl Compiler {
             world_root: None,
             document: None,
             current: false,
+            ghosted: None,
+            target: (None, None),
         }
     }
 
@@ -232,6 +241,11 @@ impl Compiler {
             items: Vec<fragments::Request>,
         }
         #[derive(Deserialize)]
+        struct LetterArgs {
+            font: usize,
+            chars: String,
+        }
+        #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct AssetArgs {
             file: String,
@@ -265,7 +279,10 @@ impl Compiler {
         }
 
         let result = match command {
-            "compile_typst" => parse(args).and_then(|a| json(self.compile(a)?)),
+            "compile_typst" => parse(args).and_then(|a| json(self.compile(a, None)?)),
+            "letters" => parse(args).and_then(|a: LetterArgs| {
+                json(live::letters(&self.shared.fonts.lock(), a.font, &a.chars))
+            }),
             "jump_from_click" => parse(args)
                 .and_then(|a: ClickArgs| json(self.jump_from_click(a.page_index, a.x, a.y)?)),
             "jump_from_cursor" => parse(args).and_then(|a: CursorArgs| {
@@ -331,8 +348,9 @@ impl Compiler {
         Outcome::Done(result)
     }
 
-    pub fn compile(&mut self, args: CompileArgs) -> Result<CompileResult, String> {
+    pub fn compile(&mut self, args: CompileArgs, ghost: Ghost) -> Result<CompileResult, String> {
         let t_total = Instant::now();
+        self.target = (args.root.clone(), args.entry.clone());
 
         // A new session starts from what's on disk.
         if self.session != Some(args.session) {
@@ -396,6 +414,26 @@ impl Compiler {
                 }
             }
         }
+        // The ghost goes from where it was to where it is.
+        let world = self.world.as_mut().expect("world was just set");
+        if let Some(key) = self.ghosted.take() {
+            if let (Some(id), Some(sync)) = (file_id(world, &key), self.files.get(&key)) {
+                world.set_overlay(id, sync.text.clone());
+            }
+        }
+        if let Some((key, at)) = ghost {
+            let id = file_id(world, &key);
+            let sync = self
+                .files
+                .get(&key)
+                .filter(|s| at as usize <= s.utf16.len());
+            if let (Some(id), Some(sync)) = (id, sync) {
+                let mut text = sync.utf16.clone();
+                text.insert(at as usize, live::GHOST as u16);
+                world.set_overlay(id, String::from_utf16_lossy(&text).into());
+                self.ghosted = Some(key);
+            }
+        }
         let apply_ms = t_apply.elapsed().as_millis() as u64;
 
         if !resync.is_empty() {
@@ -419,8 +457,10 @@ impl Compiler {
 
         // ---- Compile.
         let t_compile = Instant::now();
-        let warned = typst::compile::<PagedDocument>(&*world);
+        let warned = warm::compile(&*world, self.document.as_deref());
         let compile_ms = t_compile.elapsed().as_millis() as u64;
+        // What hasn't been of use for a while goes. Undoing something soon after
+        // is still quick.
         comemo::evict(30);
 
         let sources = world
@@ -463,7 +503,7 @@ impl Compiler {
                 self.shared.pages.lock().replace(store);
                 pages_ms = t_pages.elapsed().as_millis() as u64;
                 self.document = Some(Arc::new(doc));
-                self.current = true;
+                self.current = self.ghosted.is_none();
                 result.success = true;
             }
             Err(errors) => {
@@ -482,6 +522,75 @@ impl Compiler {
             total_ms: t_total.elapsed().as_millis() as u64,
         };
         Ok(result)
+    }
+
+    /// The `live` command: a compile, with what the page editor needs of it.
+    pub fn live(&mut self, args: &str) -> Result<Vec<u8>, String> {
+        #[derive(Deserialize)]
+        struct Args {
+            #[serde(flatten)]
+            compile: CompileArgs,
+            /// The file that is edited, whose text the pages' text comes from.
+            path: Option<String>,
+            ghost: Option<u32>,
+            shown: Vec<live::Shown>,
+        }
+        let args: Args = serde_json::from_str(args).map_err(|e| e.to_string())?;
+        let key = args.path.unwrap_or_default();
+        let ghost = args.ghost.map(|at| (key.clone(), at));
+        let old = |shown: &live::Shown| {
+            let hash = shown.hash.as_ref()?;
+            self.shared.pages.lock().get(hash)
+        };
+        let old: Vec<_> = args.shown.iter().map(old).collect();
+
+        let result = self.compile(args.compile, ghost)?;
+
+        let mut answer = live::Answer::default();
+        let mut views = vec![];
+        let t_views = Instant::now();
+        let mut version = self.shared.text.lock().0;
+        if let (true, Some(world), Some(doc)) = (result.success, &self.world, &self.document) {
+            version += 1;
+            let text = file_id(world, &key).and_then(|id| {
+                Some(live::Text {
+                    id,
+                    source: world.source(id).ok()?,
+                    ghost: args.ghost.filter(|_| self.ghosted.is_some()),
+                })
+            });
+            *self.shared.text.lock() = (version, text.clone());
+            let mut fonts = self.shared.fonts.lock();
+            for (shown, old) in args.shown.iter().zip(&old) {
+                let Some(page) = doc.pages().get(shown.index) else {
+                    continue;
+                };
+                views.push(live::view(
+                    &mut answer,
+                    &mut fonts,
+                    shown,
+                    &result.pages[shown.index].hash,
+                    page,
+                    old.as_ref(),
+                    text.as_ref(),
+                ));
+            }
+        }
+        #[derive(Serialize)]
+        struct Header {
+            #[serde(flatten)]
+            result: CompileResult,
+            /// Which text the layers are of.
+            version: u64,
+            views: Vec<live::View>,
+            views_ms: f64,
+        }
+        answer.finish(&Header {
+            result,
+            version,
+            views,
+            views_ms: t_views.elapsed().as_secs_f64() * 1000.0,
+        })
     }
 
     /// The world and document of the last successful compile.
@@ -572,7 +681,18 @@ impl Compiler {
     /// Prepares an export to run on its own thread. PDF, SVG and PNG use the
     /// last compiled document; HTML and bundles compile again, in a fork of
     /// the world.
-    fn export(&self, request: export::Request) -> Result<Detached, String> {
+    fn export(&mut self, request: export::Request) -> Result<Detached, String> {
+        // Not with a ghost in it.
+        if let (Some(_), Some(session)) = (&self.ghosted, self.session) {
+            let (root, entry) = self.target.clone();
+            let args = CompileArgs {
+                session,
+                root,
+                entry,
+                files: vec![],
+            };
+            self.compile(args, None)?;
+        }
         if matches!(request.format.as_str(), "html" | "bundle") {
             let world = self.world.as_ref().ok_or("nothing compiled yet")?.fork();
             return Ok(Box::new(move || {
@@ -601,6 +721,40 @@ impl Compiler {
             serde_json::to_string(&result).map_err(|e| e.to_string())
         }))
     }
+}
+
+/// A page of a recent compile, all of it, for the page editor.
+pub fn page_view(shared: &Shared, args: &str) -> Result<Vec<u8>, String> {
+    #[derive(Deserialize)]
+    struct Args {
+        hash: String,
+        #[serde(flatten)]
+        shown: live::Shown,
+    }
+    #[derive(Serialize)]
+    struct Header {
+        version: u64,
+        views: Vec<live::View>,
+    }
+    let args: Args = serde_json::from_str(args).map_err(|e| e.to_string())?;
+    let (version, text) = shared.text.lock().clone();
+    let page = shared.pages.lock().get(&args.hash);
+    let page = page.ok_or("the page isn't from a recent compile")?;
+    let mut answer = live::Answer::default();
+    let mut fonts = shared.fonts.lock();
+    let view = live::view(
+        &mut answer,
+        &mut fonts,
+        &args.shown,
+        &args.hash,
+        &page,
+        None,
+        text.as_ref(),
+    );
+    answer.finish(&Header {
+        version,
+        views: vec![view],
+    })
 }
 
 /// Where the character at byte `cursor` of `source` was laid out, on each page

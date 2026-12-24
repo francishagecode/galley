@@ -43,6 +43,34 @@ impl JsEngine {
         Ok(promise)
     }
 
+    /// Compiles, and resolves to what the page editor needs of the result.
+    #[napi(ts_return_type = "Promise<Buffer>")]
+    pub fn live<'env>(&self, env: &'env Env, args: String) -> Result<Object<'env>> {
+        let (deferred, promise) = env.create_deferred()?;
+        self.engine.live(
+            args,
+            Box::new(move |result| match result {
+                Ok(bytes) => deferred.resolve(move |_| Ok(Buffer::from(bytes))),
+                Err(message) => deferred.reject(Error::from_reason(message)),
+            }),
+        );
+        Ok(promise)
+    }
+
+    /// A page of a recent compile, for the page editor.
+    #[napi(ts_return_type = "Promise<Buffer>")]
+    pub fn page_view<'env>(&self, env: &'env Env, args: String) -> Result<Object<'env>> {
+        let (deferred, promise) = env.create_deferred()?;
+        self.engine.page_view(
+            args,
+            Box::new(move |result| match result {
+                Ok(bytes) => deferred.resolve(move |_| Ok(Buffer::from(bytes))),
+                Err(message) => deferred.reject(Error::from_reason(message)),
+            }),
+        );
+        Ok(promise)
+    }
+
     /// Rasterizes a preview page named `<hash>-<width>.png`; resolves to null
     /// when the page isn't from a recent compile.
     #[napi(ts_return_type = "Promise<Buffer | null>")]

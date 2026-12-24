@@ -261,6 +261,21 @@ ipcMain.handle("galley:invoke", async (_event, command, args = {}) => {
   }
 });
 
+// The page editor's own line to the engine: { id, kind, args } in, { id, data }
+// or { id, error } out, with `data` as engine/src/live.rs describes.
+ipcMain.on("galley:live", (event) => {
+  const [port] = event.ports;
+  port.on("message", async ({ data: { id, kind, args } }) => {
+    try {
+      const work = kind === "page" ? engine.pageView(args) : engine.live(args);
+      port.postMessage({ id, data: await work });
+    } catch (e) {
+      port.postMessage({ id, error: e instanceof Error ? e.message : String(e) });
+    }
+  });
+  port.start();
+});
+
 // A path, an array of paths with `multiple`, or null when cancelled.
 ipcMain.handle("galley:open", async (event, options = {}) => {
   const properties = [options.directory ? "openDirectory" : "openFile"];
