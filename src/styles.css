@@ -1,7 +1,7 @@
 /* =====================================================================
    Galley — quiet, dense chrome in the spirit of T3 Code: hairline
    borders, neutral greys and one accent. The default theme is near
-   black, with the brand's orange.
+   black, with the brand's blue.
    ---------------------------------------------------------------------
    Each theme sets a small palette (surfaces, text, accent, syntax). The
    rest of the chrome (borders, hovers, fields, chips) is derived from it
@@ -36,8 +36,8 @@
 }
 
 /* =====================================================================
-   THEME 1 — MIDNIGHT  (default; near black, with the brand's orange and
-   blue as accents, and a fine grain on the surfaces around the work)
+   THEME 1 — MIDNIGHT  (default; near black, with the brand's blue as
+   its accent, and a fine grain on the surfaces around the work)
    Also applies before a theme class is set.
    --------------------------------------------------------------------- */
 :root,
@@ -55,8 +55,8 @@ body:not([class*="theme-"]),
   --fg-dim: #a3a4ab;
   --fg-faint: #888990;
 
-  --accent: #f0804f;
-  --accent-text: #ffae8c;
+  --accent: #4a66c4;
+  --accent-text: #a9baf2;
   --error: #f2787a;
   --ok: #6fbf9b;
   --warn: #e3bd6e;
@@ -64,7 +64,7 @@ body:not([class*="theme-"]),
   --page-shadow: 0 0 0 1px rgb(255 255 255 / 6%), 0 12px 32px -8px rgb(0 0 0 / 80%);
   --grain: url("./grain.png") 0 0 / 256px;
 
-  --syn-heading: #ffae8c;
+  --syn-heading: #a9baf2;
   --syn-list: #f0804f;
   --syn-strong: #ffffff;
   --syn-emph: #dfdfe4;
@@ -73,15 +73,15 @@ body:not([class*="theme-"]),
   --syn-string: #d8c6a4;
   --syn-raw: #afc2b4;
   --syn-raw-delim: #9a9bb0;
-  --syn-function: #a5b4de;
-  --syn-keyword: #a5b4de;
+  --syn-function: #9aa9d6;
+  --syn-keyword: #9aa9d6;
   --syn-label: #a3bcc6;
   --syn-atom: #a3bcc6;
   --syn-variable: #d3d6e0;
-  --syn-number: #e2b795;
+  --syn-number: #e2a583;
   --syn-operator: #a3a4ab;
   --syn-punct: #8b8c95;
-  --syn-link: #a5b4de;
+  --syn-link: #a9baf2;
 }
 
 /* =====================================================================
@@ -216,12 +216,7 @@ body:not([class*="theme-"]),
   --syn-link: #66d9ef;
 }
 
-/* Midnight's orange and Monokai's cyan are too light to carry white text. */
-.theme-midnight {
-  --accent-fg: #160d08;
-  --accent-2: color-mix(in srgb, var(--accent) 9%, transparent);
-}
-
+/* Monokai's cyan accent is too light to carry white text. */
 .theme-monokai {
   --accent-fg: #1a1b16;
 }

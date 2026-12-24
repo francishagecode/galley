@@ -21,14 +21,14 @@ without the hole. `src/icon.svg` is that small G as the app itself shows it.
 | ---------- | --------- | ------------------------------------------ |
 | Midnight   | `#0F1833` | Backgrounds, and text on light backgrounds |
 | Navy       | `#14224C` | The lighter blue in the gradient           |
-| Ember      | `#F0804F` | The heart of the glow, and accents         |
-| Last light | `#FFAE8C` | Links and headings on dark backgrounds     |
+| Blue hour  | `#4A66C4` | Buttons and accents in the app             |
+| Ember      | `#F0804F` | The heart of the glow, and small accents   |
+| Last light | `#FFAE8C` | The edge of the glow                       |
 | Paper      | `#EEF1FA` | Text on Midnight, and light backgrounds    |
 
-These are for the icon, the banner and anything around the app. The app itself is
-near black and neutral, with a fine grain on the surfaces around the work, and
-uses Ember and Last light only as accents: see the Midnight theme in
-`src/styles.css`.
+The app itself is near black and neutral, with a fine grain on the surfaces
+around the work. Blue hour is its accent, and Ember only marks small things in
+the code: see the Midnight theme in `src/styles.css`.
 
 ## Type
 
