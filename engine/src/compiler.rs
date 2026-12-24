@@ -560,14 +560,13 @@ impl Compiler {
                 })
             });
             *self.shared.text.lock() = (version, text.clone());
-            let mut fonts = self.shared.fonts.lock();
             for (shown, old) in args.shown.iter().zip(&old) {
                 let Some(page) = doc.pages().get(shown.index) else {
                     continue;
                 };
                 views.push(live::view(
                     &mut answer,
-                    &mut fonts,
+                    &self.shared.fonts,
                     shown,
                     &result.pages[shown.index].hash,
                     page,
@@ -741,10 +740,9 @@ pub fn page_view(shared: &Shared, args: &str) -> Result<Vec<u8>, String> {
     let page = shared.pages.lock().get(&args.hash);
     let page = page.ok_or("the page isn't from a recent compile")?;
     let mut answer = live::Answer::default();
-    let mut fonts = shared.fonts.lock();
     let view = live::view(
         &mut answer,
-        &mut fonts,
+        &shared.fonts,
         &args.shown,
         &args.hash,
         &page,

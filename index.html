@@ -430,6 +430,16 @@
                     <svg viewBox="0 0 24 24"><path d="M4 7V5h16v2M12 5v14M9 19h6" /></svg>
                   </button>
                   <button
+                    data-mode="page"
+                    data-tip="Type on the pages themselves  Ctrl+Shift+E"
+                    data-tip-pos="left"
+                    aria-label="Page"
+                  >
+                    <svg viewBox="0 0 24 24">
+                      <path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h4" />
+                    </svg>
+                  </button>
+                  <button
                     data-mode="source"
                     data-tip="Edit the Typst source  Ctrl+Shift+E"
                     data-tip-pos="left"
@@ -742,6 +752,7 @@
                   Fit
                 </button>
               </div>
+              <div id="page-panels" class="page-panels"></div>
               <div class="preview-scroll">
                 <div id="preview" class="preview"></div>
                 <pre id="error-box" class="error-box" hidden></pre>

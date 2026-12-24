@@ -1,5 +1,6 @@
 // The few native capabilities the frontend needs; it reaches them through
 // src/platform.js.
+/* global window */
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 // For channels that answer { value } or { error } (see `handle` in main.js).
@@ -18,6 +19,7 @@ contextBridge.exposeInMainWorld("galley", {
     ipcRenderer.postMessage("galley:live", null, [port1]);
     window.postMessage("galley:live", "*", [port2]);
   },
+  editMenu: (isSelected) => ipcRenderer.send("galley:edit-menu", isSelected),
   open: (options) => ipcRenderer.invoke("galley:open", options),
   save: (options) => ipcRenderer.invoke("galley:save", options),
   ask: (options) => ipcRenderer.invoke("galley:ask", options),

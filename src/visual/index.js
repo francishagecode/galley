@@ -27,22 +27,29 @@ import { ITEMS, markBody, markName, pathAt, walk } from "./tree.js";
 
 export { refreshVisual } from "./state.js";
 
-/** The extension for an editor that shows its text this way. */
-export function visualMode(host) {
+/** How it's edited, whatever shows it. */
+export function visualEditing(host) {
   return [
     visualHost.of(host),
     visualField,
     visualSync,
-    visualTables,
     guard,
     Prec.high(keymap.of(keys)),
+    brackets,
+    EditorView.updateListener.of(tidyUp),
+  ];
+}
+
+/** The extension for an editor that shows its text this way. */
+export function visualMode(host) {
+  return [
+    visualEditing(host),
+    visualTables,
     clipboard,
     mouse,
     sourceColors,
-    brackets,
     bars,
     host.cellExtensions ? placeholder("Start writing") : [],
-    EditorView.updateListener.of(tidyUp),
     EditorView.editorAttributes.of((view) => ({
       class: `cm-visual${view.state.field(visualField).ready ? "" : " is-loading"}`,
     })),
@@ -388,7 +395,8 @@ const brackets = EditorState.languageData.of((state, pos) => {
 
 /** Takes away what was made bold and then left empty. */
 function tidyUp(update) {
-  if (!update.selectionSet || update.docChanged || !update.view.hasFocus) return;
+  if (!update.selectionSet || update.docChanged) return;
+  if (!update.view.hasFocus && !update.view.state.facet(visualHost).hasFocus?.()) return;
   const { state, view } = update;
   const value = state.field(visualField);
   if (!value.fresh) return;

@@ -40,28 +40,44 @@ export function mapNodes(nodes, changes, move = movement(changes)) {
   return out;
 }
 
+const moved = (range, by) => range && [range[0] + by, range[1] + by];
+
+// Runs for every node of a book, for every letter typed before them. Writing
+// all the fields out is several times as fast as copying what a node has.
 function shift(n, by) {
-  const node = { ...n, f: n.f + by, t: n.t + by };
-  if (n.b) node.b = [n.b[0] + by, n.b[1] + by];
-  if (n.x) node.x = [n.x[0] + by, n.x[1] + by];
-  if (n.c) node.c = n.c.map((kid) => shift(kid, by));
-  if (n.a) {
-    node.a = n.a.map((arg) => {
-      const out = { ...arg, f: arg.f + by, t: arg.t + by, v: [arg.v[0] + by, arg.v[1] + by] };
-      if (arg.c) out.c = shift(arg.c, by);
-      return out;
-    });
-  }
-  return node;
+  return {
+    k: n.k,
+    f: n.f + by,
+    t: n.t + by,
+    b: moved(n.b, by),
+    x: moved(n.x, by),
+    n: n.n,
+    s: n.s,
+    block: n.block,
+    a: n.a && n.a.map((arg) => shiftArg(arg, by)),
+    c: n.c && n.c.map((kid) => shift(kid, by)),
+  };
 }
+
+const shiftArg = (arg, by) => ({
+  n: arg.n,
+  f: arg.f + by,
+  t: arg.t + by,
+  v: moved(arg.v, by),
+  k: arg.k,
+  s: arg.s,
+  after: arg.after,
+  c: arg.c && shift(arg.c, by),
+});
 
 /** Whether two nodes are the same, wherever their objects are from. */
 export function isSame(a, b) {
   if (a === b) return true;
   if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) => isSame(a[key], b[key]));
+  // What isn't there is the same as what's undefined.
+  for (const key in a) if (!isSame(a[key], b[key])) return false;
+  for (const key in b) if (a[key] === undefined && b[key] !== undefined) return false;
+  return true;
 }
 
 /**

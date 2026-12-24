@@ -117,7 +117,7 @@ export function pairs(nodes) {
 export function balanced({ nodes, layout }, doc, f, t, insert = "") {
   // From somewhere in a thing to somewhere outside it: all of that thing.
   for (const unit of layout.units) {
-    if (unit.open || unit.kind === "wrap" || unit.kind === "box") continue;
+    if (unit.open || unit.unseen || unit.kind === "wrap" || unit.kind === "box") continue;
     const inside = unit.f <= f && t <= unit.t;
     if (!inside && f < unit.t && t > unit.f) {
       f = Math.min(f, unit.f);
@@ -143,6 +143,11 @@ export function balanced({ nodes, layout }, doc, f, t, insert = "") {
       if (f < b && t > a) keep.push([a, b]);
       if (f < d && t > c) keep.push([c, d]);
     }
+  }
+  // Settings that can't be seen on the page stay, on lines of their own.
+  for (const { f: a, t: d, unseen } of layout.units) {
+    if (!unseen || a < f || d > t || (a === f && d === t)) continue;
+    keep.push([Math.max(doc.lineAt(a).from - 1, f), Math.min(doc.lineAt(d).to + 1, t)]);
   }
   // Up to the start of a heading or list item: its marker too.
   walk(nodes, (node) => {
@@ -184,6 +189,7 @@ function fitted({ nodes, layout, typing }, state, pos, insert) {
   }
   for (const unit of layout.units) {
     if (!unit.block || unit.kind === "box" || unit.kind === "wrap" || typing === unit.t) continue;
+    if (unit.kind === "table" && unit.open) continue;
     if (pos === unit.t) return { before: gapAfter(doc, pos, "\n\n"), after: "" };
     if (pos === unit.f && isApart(unit, layout)) return { before: "", after: "\n\n" };
   }

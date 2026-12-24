@@ -117,9 +117,9 @@ const PAGES = [
           {
             key: "editorMode",
             title: "Editor",
-            description: "Edit the text the way it reads, or its Typst source.",
+            description: "Edit the text the way it reads, on its pages, or its Typst source.",
             control: "select",
-            options: { visual: "Visual", source: "Source" },
+            options: { visual: "Visual", page: "Page", source: "Source" },
           },
           {
             key: "tabSize",

@@ -26,6 +26,7 @@ import { search, searchKeymap, searchPanelOpen, openSearchPanel } from "@codemir
 import { setDiagnostics } from "@codemirror/lint";
 import { typstCompletions } from "./typst-complete.js";
 import { typstLanguage, typstHighlightStyle, typstWysiwygPlugin } from "./typst-language.js";
+import { pageMode } from "./page/mode.js";
 import { referenceCompletions } from "./visual/actions.js";
 import { visualMode } from "./visual/index.js";
 
@@ -264,7 +265,7 @@ const commandKeys = [...defaultKeymap, ...historyKeymap].filter(
   ({ key }) => key !== "Mod-i" && key !== "Mod-u",
 );
 
-/** What the editor of a table's cell has in common with the main one. */
+/** What a small editor for part of the text has in common with the main one. */
 const shared = [
   drawSelection(),
   closeBrackets(),
@@ -279,28 +280,31 @@ const shared = [
   themedEditor,
 ];
 
-const cellExtensions = [shared, keymap.of([...closeBracketsKeymap, ...commandKeys])];
+export const cellExtensions = [shared, keymap.of([...closeBracketsKeymap, ...commandKeys])];
 
 /**
  * What the settings decide. `opts.visual` is the visual editor's host (see
- * visual/state.js) to show the text the way it reads, or null for its source.
+ * visual/state.js) to show the text the way it reads, or null for its source;
+ * `opts.page` is the page editor's (see page/mode.js), when that shows it.
  */
 function settingsExtensions(opts) {
   const tabSize = opts.tabSize || 2;
   return [
     EditorState.tabSize.of(tabSize),
     indentUnit.of(" ".repeat(tabSize)),
-    opts.visual
-      ? visualMode({ ...opts.visual, cellExtensions })
-      : [
-          opts.lineNumbers !== false ? lineNumbers() : [],
-          highlightActiveLine(),
-          highlightActiveLineGutter(),
-          bracketMatching(),
-          indentOnInput(),
-          typstWysiwygPlugin,
-          syntaxHighlighting(typstHighlightStyle),
-        ],
+    opts.page
+      ? pageMode(opts.page)
+      : opts.visual
+        ? visualMode({ ...opts.visual, cellExtensions })
+        : [
+            opts.lineNumbers !== false ? lineNumbers() : [],
+            highlightActiveLine(),
+            highlightActiveLineGutter(),
+            bracketMatching(),
+            indentOnInput(),
+            typstWysiwygPlugin,
+            syntaxHighlighting(typstHighlightStyle),
+          ],
   ];
 }
 

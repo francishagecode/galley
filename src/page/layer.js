@@ -49,10 +49,40 @@ export function readLayer({ at, runs, clusters, boxes, fonts, colors }, bytes) {
     const [x0, y0, x1, y1] = boxF.subarray(b * B, b * B + 4);
     areas.push({ x0, y0, x1, y1, f: boxN[b * B + 4], t: boxN[b * B + 5] });
   }
-  return new Layer(spans, areas);
+  return new Layer(withoutMade(spans), areas);
 }
 
 const known = (c) => c.f !== NOWHERE;
+
+/**
+ * Text that Typst adds to something, like a heading's number, says it's from all
+ * of that. There's no place for a cursor in it, unlike in the heading's own words.
+ */
+function withoutMade(clusters) {
+  const wide = clusters.filter((c) => known(c) && c.whole && c.t - c.f > 1);
+  if (!wide.length) return clusters;
+  const starts = clusters.filter((c) => known(c) && !c.ghost).sort((a, b) => a.f - b.f);
+  const made = new Map();
+  for (const { f, t } of wide) {
+    const key = `${f},${t}`;
+    if (made.has(key)) continue;
+    let lo = 0;
+    let hi = starts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (starts[mid].f < f) lo = mid + 1;
+      else hi = mid;
+    }
+    let holds = false;
+    for (let i = lo; i < starts.length && starts[i].f < t && !holds; i++) {
+      const c = starts[i];
+      holds = c.t <= t && !(c.f === f && c.t === t);
+    }
+    made.set(key, holds);
+  }
+  for (const c of wide) if (made.get(`${c.f},${c.t}`)) c.f = c.t = NOWHERE;
+  return clusters;
+}
 
 export class Layer {
   /** `clusters` are `{ run, x, w, f, t, whole, ghost, turned }`, in reading order. */
@@ -110,7 +140,15 @@ export class Layer {
         const key = `${this.lines.indexOf(c.line)}in`;
         const x = c.x + c.w * (c.whole ? Math.round(part) : part);
         if (!found.has(key)) {
-          found.set(key, { x, line: c.line, run: c.run, gap: 0, right: true, cluster: c, in: true });
+          found.set(key, {
+            x,
+            line: c.line,
+            run: c.run,
+            gap: 0,
+            right: true,
+            cluster: c,
+            in: true,
+          });
         }
         gapBefore = 0;
         continue;
@@ -133,6 +171,34 @@ export class Layer {
   }
 
   /** The letters from `f` to `t`, as bars on each line: `{ x0, x1, line }`. */
+  /** The same for many ranges at once, in order, for what a search finds. */
+  barsOf(ranges) {
+    const bars = [];
+    for (const line of this.lines) {
+      let bar = null;
+      let own = -1;
+      for (const c of line.clusters) {
+        if (!known(c)) continue;
+        // The last that starts before the letter's end.
+        let lo = 0;
+        let hi = ranges.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (ranges[mid].from < c.t) lo = mid + 1;
+          else hi = mid;
+        }
+        const at = lo - 1;
+        if (at < 0 || ranges[at].to <= c.f || c.ghost) bar = null;
+        else if (bar && own === at) bar.x1 = Math.max(bar.x1, c.x + c.w);
+        else {
+          own = at;
+          bars.push((bar = { x0: c.x, x1: c.x + c.w, line }));
+        }
+      }
+    }
+    return bars;
+  }
+
   bars(f, t) {
     const bars = [];
     if (f >= t) return bars;
@@ -208,7 +274,8 @@ export class Layer {
     let near = null;
     let least = Infinity;
     for (const c of line.clusters) {
-      if (!known(c)) continue;
+      // The space that a line was broken at is still there, with no width.
+      if (!known(c) || (c.w < 0.01 && near)) continue;
       const away = Math.max(c.x - x, x - c.x - c.w, 0);
       if (away < least) {
         least = away;
@@ -221,7 +288,7 @@ export class Layer {
     const letters = near.whole ? 1 : near.t - near.f;
     const part = Math.min(Math.max((x - near.x) / (near.w || 1), 0), 1);
     const pos = letters > 1 ? near.f + Math.round(part * letters) : right ? near.t : near.f;
-    const isLast = right && near === line.clusters.findLast(known);
+    const isLast = right && near === line.clusters.findLast((c) => known(c) && c.w >= 0.01);
     const inside = least === 0 && (y === null || (y >= line.top && y <= line.bottom));
     return { pos, side: isLast ? -1 : 1, cluster: near, line, inside };
   }
@@ -250,11 +317,23 @@ export class Layer {
     let best = null;
     for (const line of this.lines) {
       if (!line.clusters.some((c) => known(c) && !c.turned)) continue;
-      const nearer = !best || (last ? line.baseline > best.baseline : line.baseline < best.baseline);
+      const nearer =
+        !best || (last ? line.baseline > best.baseline : line.baseline < best.baseline);
       if (nearer && (!best || line.x1 >= x || best.x1 < x)) best = line;
     }
     return best;
   }
+}
+
+/**
+ * Whether two letters on the same height aren't on the same line: they're in
+ * different columns or cells of a table, or something is between them.
+ */
+function isApart(a, b, size) {
+  const gap = b.x - a.x - a.w;
+  if (gap > size * 2.5) return true;
+  const between = known(a) && known(b) ? b.f - a.t : 0;
+  return gap > size * 0.3 && (between > 2 || between < 0);
 }
 
 /**
@@ -271,8 +350,7 @@ function linesOf(clusters) {
       line &&
       Math.abs(run.baseline - line.baseline) < Math.max(run.size, line.size) * 0.6 &&
       c.x >= end.x - 0.5 &&
-      // A bullet is an indent away, and the next column more than that.
-      c.x - (end.x + end.w) < Math.max(run.size, line.size) * 2.5;
+      !isApart(end, c, Math.max(run.size, line.size));
     if (!goesOn) {
       line = { clusters: [], baseline: run.baseline, size: 0, x0: Infinity, x1: -Infinity };
       line.top = Infinity;

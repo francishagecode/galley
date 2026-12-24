@@ -23,24 +23,41 @@ export function pixels(bytes, [, , width, height, at]) {
 export function openWire(connect) {
   const waiting = new Map();
   let next = 1;
-  const port = new Promise((resolve) => {
-    const take = (event) => {
-      if (event.source !== window || event.data !== "galley:live") return;
-      window.removeEventListener("message", take);
-      const [end] = event.ports;
-      end.onmessage = ({ data: { id, data, error } }) => {
-        const { resolve: done, reject } = waiting.get(id);
-        waiting.delete(id);
-        if (error === undefined) done(decode(data));
-        else reject(new Error(error));
-      };
-      resolve(end);
-    };
-    window.addEventListener("message", take);
-    connect();
-  });
   let open = null;
-  port.then((end) => (open = end));
+  let opening = null;
+
+  function answered({ data: { id, data, error } }) {
+    const { resolve, reject } = waiting.get(id) ?? {};
+    if (!waiting.delete(id)) return;
+    try {
+      if (error !== undefined) throw new Error(error);
+      resolve(decode(data));
+    } catch (e) {
+      reject(e);
+    }
+  }
+
+  // Nobody waits for an answer that can't come, and the next question opens
+  // another line.
+  function closed() {
+    open = opening = null;
+    for (const { reject } of waiting.values()) reject(new Error("The engine has gone."));
+    waiting.clear();
+  }
+
+  const connected = () =>
+    (opening ??= new Promise((resolve) => {
+      const take = (event) => {
+        if (event.source !== window || event.data !== "galley:live") return;
+        window.removeEventListener("message", take);
+        [open] = event.ports;
+        open.onmessage = answered;
+        open.addEventListener("close", closed);
+        resolve(open);
+      };
+      window.addEventListener("message", take);
+      connect();
+    }));
 
   return (kind, args) =>
     new Promise((resolve, reject) => {
@@ -49,6 +66,6 @@ export function openWire(connect) {
       const message = { id, kind, args: JSON.stringify(args) };
       // Right away when it's open: not even a microtask later.
       if (open) open.postMessage(message);
-      else port.then((end) => end.postMessage(message));
+      else connected().then((end) => end.postMessage(message));
     });
 }

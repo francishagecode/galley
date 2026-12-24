@@ -428,3 +428,31 @@ fn a_ghost_makes_a_line_to_type_on() {
     client.show(doc, Some(at));
     assert_eq!(export(&client, "with.svg"), without);
 }
+
+/// The threads that draw pages take on other work while they wait for their
+/// own. None of that may need something that the thread already holds.
+#[test]
+fn many_pages_can_be_asked_for_at_once() {
+    let text =
+        "#set page(width: 300pt, height: 420pt)\n".to_owned() + &"= Page\n#lorem(150)\n".repeat(24);
+    let mut client = Client::new(&text);
+    let (answer, _) = client.show(&(text + "More.\n"), None);
+    let pages = answer.header["pages"].as_array().unwrap();
+    assert!(pages.len() > 12, "{} pages", pages.len());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let asked = 5 * pages.len();
+    for i in 0..asked {
+        let index = i % pages.len();
+        let args = json!({
+            "hash": pages[index]["hash"], "index": index, "width": 500 + i, "layer": true,
+        });
+        let tx = tx.clone();
+        let reply = move |result: Result<Vec<u8>, String>| drop(tx.send(result.map(|b| b.len())));
+        client.engine.page_view(args.to_string(), Box::new(reply));
+    }
+    for i in 0..asked {
+        let got = rx.recv_timeout(std::time::Duration::from_secs(20));
+        let got = got.unwrap_or_else(|_| panic!("{i} of {asked} pages came"));
+        assert!(got.unwrap() > 500 * 500 * 4);
+    }
+}

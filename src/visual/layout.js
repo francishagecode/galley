@@ -64,17 +64,47 @@ export const SELECTION = {
 
 const atom = new (class extends RangeValue {})();
 
-/** The atomic ranges as CodeMirror wants them. */
-function atomicSet() {
+/** The ranges in `pairs`, in order, as CodeMirror wants them. */
+export function atomicSet(pairs) {
   const builder = new RangeSetBuilder();
   let end = 0;
-  for (const [f, t] of this.atomic) {
+  for (const [f, t] of pairs) {
     if (f >= end && t > f) builder.add(f, (end = t), atom);
   }
   return builder.finish();
 }
 
-class Layout {
+/**
+ * Hidden text from `f` to `t`, with the places in it where a cursor can be and
+ * the line break after each but the last. Those are kept from its start on, so
+ * that moving a run, as every letter typed before it does, is only that.
+ */
+export class Run {
+  constructor(f, t, own) {
+    this.f = f;
+    this.t = t;
+    this.own = own;
+  }
+
+  static at(f, t, stops, breaks) {
+    const from = (pos) => pos - f;
+    return new Run(f, t, { stops: stops.map(from), breaks: breaks.map(from) });
+  }
+
+  get stops() {
+    return this.own.stops.map((at) => at + this.f);
+  }
+
+  get breaks() {
+    return this.own.breaks.map((at) => at + this.f);
+  }
+
+  moved(by) {
+    return new Run(this.f + by, this.t + by, this.own);
+  }
+}
+
+export class Layout {
   constructor(doc, sel, fragment) {
     this.doc = doc;
     this.sel = sel;
@@ -101,7 +131,6 @@ class Layout {
     return {
       decorations: Decoration.set(this.deco, true),
       atomic,
-      atomicSet,
       runs,
       units: this.units,
       wants: this.wants,
@@ -119,7 +148,7 @@ class Layout {
   /**
    * Hides a range. `k` says where a cursor next to it goes: "m" is a marker in
    * a line of text, "p" what comes before a block's text, "q" what comes after
-   * it, and "s" what separates two blocks.
+   * it, "s" what separates two blocks, and "x" a block that can't be seen.
    */
   hide(f, t, k) {
     if (f >= t) return;
@@ -852,10 +881,17 @@ export function joinRuns(hidden) {
     run.breaks = [];
     let start = run.f;
     let stop = start;
+    let unseen = false;
     for (const part of run.parts) {
-      if (part.k === "s") {
-        run.stops.push(stop);
-        run.breaks.push(part.at ?? part.f);
+      if (part.k === "x") {
+        unseen = true;
+      } else if (part.k === "s") {
+        // Nobody can be at a block that can't be seen.
+        if (!unseen) {
+          run.stops.push(stop);
+          run.breaks.push(part.at ?? part.f);
+        }
+        unseen = false;
         start = part.t;
         stop = start;
       } else if (part.k === "p") {
@@ -872,7 +908,7 @@ export function joinRuns(hidden) {
       pos = at;
     }
   }
-  return { runs, atomic };
+  return { runs: runs.map((r) => Run.at(r.f, r.t, r.stops, r.breaks)), atomic };
 }
 
 /** Where the cursor goes when it's put at `pos`; `dir` is where it came from. */

@@ -5,7 +5,8 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import test, { describe } from "node:test";
 import { EditorSelection, EditorState, Text } from "@codemirror/state";
-import { setStructure, touchedBy, visualField } from "../src/visual/state.js";
+import { pageLayout } from "../src/page/plan.js";
+import { layoutMaker, setStructure, touchedBy, visualField } from "../src/visual/state.js";
 import { guard } from "../src/visual/guard.js";
 import * as edits from "../src/visual/edits.js";
 import * as format from "../src/visual/format.js";
@@ -412,8 +413,12 @@ test("find and replace work on the source", options, async () => {
   assert.equal(replaced.newDoc.toString(), 'a #link("https://beta.org")[beta]');
 });
 
-test("typing leaves what a new layout would be", options, async () => {
-  const text = `= One *two* three
+for (const [name, extensions] of [
+  ["visual", [visualField]],
+  ["page", [visualField, layoutMaker.of(pageLayout)]],
+])
+  test(`typing leaves what a new ${name} layout would be`, options, async () => {
+    const text = `= One *two* three
 
 Some _words_ here, \\"quoted\\" and #strong[more] of *it* $x$ end.
 A second line #text(red)[red] of it
@@ -429,45 +434,53 @@ A second line #text(red)[red] of it
 / Term: what it is
 
 Last of all.`;
-  const ask = async (state, since, touched) => {
-    const args = { text: state.doc.toString(), since, touched };
-    return JSON.parse(await engine.invoke("structure", JSON.stringify(args)));
-  };
-  const shown = (state) => {
-    const { layout } = state.field(visualField);
-    const marks = [];
-    layout.decorations.between(0, state.doc.length, (f, t, { spec }) => {
-      marks.push([f, t, spec.class ?? spec.attributes ?? spec.widget?.constructor.name ?? ""]);
-    });
-    const { runs, units, code } = layout;
-    return { marks, runs, code, units: units.map(({ f, t, kind }) => ({ f, t, kind })) };
-  };
-  let seed = 7;
-  const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
-  let state = await open(`${text}|`);
-  let { id } = await ask(state);
-  let skipped = 0;
-  for (let i = 0; i < 400; i++) {
-    const at = random(state.doc.length + 1);
-    const typed = ["a", "b ", " ", "é", "*", "\n", '"', "."][random(i % 2 ? 8 : 3)];
-    const to = i % 5 ? at : Math.min(state.doc.length, at + random(3));
-    const edit = state.update({ changes: { from: at, to, insert: typed } });
-    state = edit.state;
-    const reply = await ask(state, id, touchedBy(edit.changes));
-    const { nodes } = state.field(visualField);
-    const now = updated(nodes, reply, state.doc) ?? updated(nodes, await ask(state), state.doc);
-    ({ id } = reply);
-    const before = state.field(visualField).layout;
-    state = state.update({ effects: setStructure.of(now) }).state;
-    if (state.field(visualField).layout === before) skipped++;
-    const anew = await structure(state.doc.toString());
-    assert.deepEqual(state.field(visualField).nodes, anew.nodes, `after ${i + 1} edits`);
-    const other = EditorState.create({
-      doc: state.doc,
-      selection: state.selection,
-      extensions: [visualField],
-    }).update({ effects: setStructure.of(anew) }).state;
-    assert.deepEqual(shown(state), shown(other), `after ${i + 1} edits: ${JSON.stringify(typed)}`);
-  }
-  assert.ok(skipped > 50, `only ${skipped} edits left the layout alone`);
-});
+    const ask = async (state, since, touched) => {
+      const args = { text: state.doc.toString(), since, touched };
+      return JSON.parse(await engine.invoke("structure", JSON.stringify(args)));
+    };
+    const shown = (state) => {
+      const { layout } = state.field(visualField);
+      const marks = [];
+      layout.decorations.between(0, state.doc.length, (f, t, { spec }) => {
+        marks.push([f, t, spec.class ?? spec.attributes ?? spec.widget?.constructor.name ?? ""]);
+      });
+      const { runs, units, code, atomic } = layout;
+      return { marks, runs, code, atomic, units: units.map(({ f, t, kind }) => ({ f, t, kind })) };
+    };
+    let seed = 7;
+    const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+    // A node that has been moved has fields that aren't set, which is the same.
+    const plain = (nodes) => JSON.parse(JSON.stringify(nodes));
+    let state = EditorState.create({ doc: text, selection: { anchor: text.length }, extensions });
+    state = state.update({ effects: setStructure.of(await structure(text)) }).state;
+    let { id } = await ask(state);
+    let skipped = 0;
+    for (let i = 0; i < 400; i++) {
+      const at = random(state.doc.length + 1);
+      const typed = ["a", "b ", " ", "é", "*", "\n", '"', "."][random(i % 2 ? 8 : 3)];
+      const to = i % 5 ? at : Math.min(state.doc.length, at + random(3));
+      const edit = state.update({ changes: { from: at, to, insert: typed } });
+      state = edit.state;
+      const reply = await ask(state, id, touchedBy(edit.changes));
+      const { nodes } = state.field(visualField);
+      const now = updated(nodes, reply, state.doc) ?? updated(nodes, await ask(state), state.doc);
+      ({ id } = reply);
+      const before = state.field(visualField).layout;
+      state = state.update({ effects: setStructure.of(now) }).state;
+      if (state.field(visualField).layout === before) skipped++;
+      const anew = await structure(state.doc.toString());
+      const mine = plain(state.field(visualField).nodes);
+      assert.deepEqual(mine, plain(anew.nodes), `after ${i + 1} edits`);
+      const other = EditorState.create({
+        doc: state.doc,
+        selection: state.selection,
+        extensions,
+      }).update({ effects: setStructure.of(anew) }).state;
+      assert.deepEqual(
+        shown(state),
+        shown(other),
+        `after ${i + 1} edits: ${JSON.stringify(typed)}`,
+      );
+    }
+    assert.ok(skipped > 50, `only ${skipped} edits left the layout alone`);
+  });

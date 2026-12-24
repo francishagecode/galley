@@ -12,10 +12,13 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use parking_lot::Mutex;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use typst::foundations::{Content, Smart};
+use typst::introspection::{Location, Tag};
 use typst::layout::{Abs, Frame, FrameItem, GroupItem, Point, Sides, Size, Transform};
+use typst::model::ParElem;
 use typst::syntax::{FileId, LinkedNode, Source, Span, SyntaxKind};
 use typst::text::{FontInstance, TextItem};
 use typst::utils::{hash128, Scalar};
@@ -136,7 +139,7 @@ impl Fonts {
 /// What `page` looks like now, on a canvas that has `old` on it.
 pub fn view(
     answer: &mut Answer,
-    fonts: &mut Fonts,
+    fonts: &Mutex<Fonts>,
     shown: &Shown,
     hash: &str,
     page: &Page,
@@ -533,9 +536,12 @@ struct Reader<'a> {
     boxes: Vec<[u32; 6]>,
     fonts: Vec<FontInstance>,
     colors: Vec<Option<String>>,
+    /// What the text is part of, which says where it's from when its letters
+    /// don't: "Figure 2" is from `@fig`.
+    open: Vec<(Location, Span)>,
 }
 
-fn layer(answer: &mut Answer, fonts: &mut Fonts, page: &Page, text: Option<&Text>) -> Layer {
+fn layer(answer: &mut Answer, fonts: &Mutex<Fonts>, page: &Page, text: Option<&Text>) -> Layer {
     let mut reader = Reader {
         text,
         origins: HashMap::new(),
@@ -544,6 +550,7 @@ fn layer(answer: &mut Answer, fonts: &mut Fonts, page: &Page, text: Option<&Text
         boxes: vec![],
         fonts: vec![],
         colors: vec![],
+        open: vec![],
     };
     reader.frame(&page.frame, Transform::identity());
     let words = |rows: Vec<u32>| -> Vec<u8> { rows.iter().flat_map(|n| n.to_le_bytes()).collect() };
@@ -555,7 +562,12 @@ fn layer(answer: &mut Answer, fonts: &mut Fonts, page: &Page, text: Option<&Text
         runs: reader.runs.len(),
         clusters: reader.clusters.len(),
         boxes: reader.boxes.len(),
-        fonts: reader.fonts.iter().map(|f| fonts.number(f)).collect(),
+        // Never held while a page is drawn: a thread of the pool that waits for
+        // its strips takes on another page meanwhile, and would wait for itself.
+        fonts: {
+            let mut fonts = fonts.lock();
+            reader.fonts.iter().map(|f| fonts.number(f)).collect()
+        },
         colors: reader.colors,
     }
 }
@@ -643,7 +655,16 @@ impl Reader<'_> {
                 FrameItem::Image(_, size, span) => {
                     self.area(Rect::new(ts, *pos, *size), *span);
                 }
-                FrameItem::Link(..) | FrameItem::Tag(_) => {}
+                FrameItem::Tag(Tag::Start(elem, _)) => {
+                    // A paragraph has the span of what's first in it.
+                    if let (Some(location), false) = (elem.location(), elem.is::<ParElem>()) {
+                        self.open.push((location, elem.span()));
+                    }
+                }
+                FrameItem::Tag(Tag::End(location, ..)) => {
+                    self.open.retain(|(open, _)| open != location);
+                }
+                FrameItem::Link(..) => {}
             }
         }
     }
@@ -685,8 +706,14 @@ impl Reader<'_> {
             }
             i = end;
             let left = Point::new(start, pos.y).transform(ts);
-            let (from, to, flags) =
+            let (mut from, mut to, mut flags) =
                 self.place(glyph.span.0, glyph.span.1.into(), glyph.range().len());
+            if from == NOWHERE && glyph.span.0.is_detached() {
+                if let Some((_, span)) = self.open.last().copied() {
+                    (from, to, flags) = self.place(span, 0, 0);
+                    flags |= WHOLE;
+                }
+            }
             self.clusters.push([
                 bits(left.x.to_pt()),
                 bits((x - start).to_pt() * sx),

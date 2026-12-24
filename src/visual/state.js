@@ -2,7 +2,7 @@
 // of its parts, kept in place while the text changes, and the layout from them.
 import { Annotation, Facet, StateEffect, StateField } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
-import { SELECTION, layout } from "./layout.js";
+import { Run, SELECTION, atomicSet, layout } from "./layout.js";
 import { mapNodes, movement, updated } from "./tree.js";
 import { prepare } from "./widgets.js";
 
@@ -18,6 +18,9 @@ import { prepare } from "./widgets.js";
  *   labels()                 names that can be referred to: [{ name, detail }]
  */
 export const visualHost = Facet.define({ combine: (values) => values[0] ?? null });
+
+/** What lays the document out: `layout`, or the page editor's. */
+export const layoutMaker = Facet.define({ combine: (values) => values[0] ?? layout });
 
 /** The document's structure, as `updated` in tree.js returns it. */
 export const setStructure = StateEffect.define();
@@ -36,7 +39,8 @@ function lay(value, state) {
   const { from, to } = state.selection.main;
   const fragment = (f, t) => value.fragments.get(keyOf(f, t))?.frag ?? null;
   value.plain = true;
-  value.layout = layout(state.doc, value.nodes, { from, to, typing: value.typing }, fragment);
+  const make = state.facet(layoutMaker);
+  value.layout = make(state.doc, value.nodes, { from, to, typing: value.typing }, fragment);
   return value;
 }
 
@@ -47,7 +51,8 @@ export const visualField = StateField.define({
   },
   update(value, tr) {
     let { nodes, fragments, fresh, ready } = value;
-    let redo = false;
+    // From the visual editor to the page editor, say.
+    let redo = tr.startState.facet(layoutMaker) !== tr.state.facet(layoutMaker);
     let plain = value.plain;
     if (tr.docChanged) {
       plain &&= isPlain(value.layout, tr.changes, tr.startState.doc);
@@ -78,7 +83,7 @@ export const visualField = StateField.define({
   },
   provide: (field) => [
     EditorView.decorations.from(field, (v) => v.layout.decorations),
-    EditorView.atomicRanges.of((view) => atomicSet(view.state.field(field).layout)),
+    EditorView.atomicRanges.of((view) => setOf(view.state.field(field).layout)),
   ],
 });
 
@@ -128,25 +133,55 @@ function mapLayout(old, changes) {
   const start = (pos) => (pos < first ? pos : pos > last ? pos + by : changes.mapPos(pos, 1));
   const end = (pos) => (pos < first ? pos : pos > last ? pos + by : changes.mapPos(pos, -1));
   const span = (o) => (o.t < first ? o : { ...o, f: start(o.f), t: end(o.t) });
-  const pair = (o) => (o[1] < first ? o : [start(o[0]), end(o[1])]);
-  const wide = ([f, t]) => f < t;
-  return {
-    ...old,
-    decorations: old.decorations.map(changes),
-    atomic: old.atomic.map(pair).filter(wide),
-    runs: old.runs
-      .map((run) => {
-        if (run.t < first) return run;
-        const { f, t } = span(run);
-        const place = (pos) => Math.min(Math.max(end(pos), f), t);
-        return { f, t, stops: run.stops.map(place), breaks: run.breaks.map(place) };
-      })
-      .filter((run) => run.f < run.t),
-    units: old.units.map(span).filter((u) => u.f < u.t),
-    wants: old.wants.map(span).filter((w) => w.f < w.t),
-    code: old.code.map(pair).filter(wide),
-    asked: old.asked.map(span),
+  const run = (r) => {
+    if (r.t < first) return r;
+    if (r.f > last) return r.moved(by);
+    const { f, t } = span({ f: r.f, t: r.t });
+    const place = (pos) => Math.min(Math.max(end(pos), f), t);
+    return Run.at(f, t, r.stops.map(place), r.breaks.map(place));
   };
+  const some = (o) => o.f < o.t;
+  return new Moved(old, changes, {
+    decorations: old.decorations.map(changes),
+    runs: old.runs.map(run).filter(some),
+    units: old.units.map(span).filter(some),
+    wants: old.wants.map(span).filter(some),
+    code: old.code.map(([f, t]) => [start(f), end(t)]).filter(([f, t]) => f < t),
+    asked: old.asked.map(span),
+  });
+}
+
+/**
+ * A layout that has moved along with changes. Its atomic ranges, which are many
+ * and only for the arrow keys, are first moved when those ask for them.
+ */
+class Moved {
+  #atomic;
+  #changes;
+
+  constructor(old, changes, parts) {
+    Object.assign(this, parts);
+    if (old instanceof Moved && old.#changes) {
+      this.#atomic = old.#atomic;
+      this.#changes = old.#changes.composeDesc(changes.desc);
+    } else {
+      this.#atomic = old.atomic;
+      this.#changes = changes.desc;
+    }
+  }
+
+  get atomic() {
+    if (this.#changes) {
+      const { first, last, by } = movement(this.#changes);
+      const move = (pos, assoc) =>
+        pos < first ? pos : pos > last ? pos + by : this.#changes.mapPos(pos, assoc);
+      this.#atomic = this.#atomic
+        .map((o) => (o[1] < first ? o : [move(o[0], 1), move(o[1], -1)]))
+        .filter(([f, t]) => f < t);
+      this.#changes = null;
+    }
+    return this.#atomic;
+  }
 }
 
 /**
@@ -168,12 +203,9 @@ function layoutChanges(old, { from, to }, typing) {
 }
 
 const sets = new WeakMap();
-function atomicSet(value) {
-  let set = sets.get(value);
-  if (!set) {
-    set = value.atomicSet();
-    sets.set(value, set);
-  }
+function setOf(laid) {
+  let set = sets.get(laid);
+  if (!set) sets.set(laid, (set = atomicSet(laid.atomic)));
   return set;
 }
 

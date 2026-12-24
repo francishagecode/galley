@@ -480,6 +480,22 @@ function inSource(state) {
   );
 }
 
+/** Pastes what's on the clipboard, as markup when it has styles. */
+export function pasteInto(event, view) {
+  const { state } = view;
+  const data = event.clipboardData;
+  const { ready } = state.field(visualField);
+  if (!data || !ready || inSource(state)) return false;
+  const html = data.getData("text/html");
+  const rich = html && fromHtml(new DOMParser().parseFromString(html, "text/html").body);
+  const text = data.getData("text/plain").replace(/\r\n?/g, "\n");
+  const spec = rich ? pasteMarkup(state, rich.text, rich.inline) : pasteText(state, text);
+  if (!spec) return false;
+  event.preventDefault();
+  view.dispatch({ ...spec, userEvent: "input.paste" });
+  return true;
+}
+
 export const clipboard = [
   EditorView.clipboardOutputFilter.of((text, state) => {
     const { main } = state.selection;
@@ -487,20 +503,5 @@ export const clipboard = [
       ? copied(state, main.from, main.to)
       : text;
   }),
-  EditorView.domEventHandlers({
-    paste(event, view) {
-      const { state } = view;
-      const data = event.clipboardData;
-      const { ready } = state.field(visualField);
-      if (!data || !ready || inSource(state)) return false;
-      const html = data.getData("text/html");
-      const rich = html && fromHtml(new DOMParser().parseFromString(html, "text/html").body);
-      const text = data.getData("text/plain").replace(/\r\n?/g, "\n");
-      const spec = rich ? pasteMarkup(state, rich.text, rich.inline) : pasteText(state, text);
-      if (!spec) return false;
-      event.preventDefault();
-      view.dispatch({ ...spec, userEvent: "input.paste" });
-      return true;
-    },
-  }),
+  EditorView.domEventHandlers({ paste: pasteInto }),
 ];
