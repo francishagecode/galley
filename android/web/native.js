@@ -13,7 +13,8 @@ if (import.meta.env.DEV && !app) app = (await import("./dev-app.js")).createDevA
 
 const waiting = new Map(); // call id → { resolve, reject, onEvent }
 const listeners = new Map(); // event type → its listeners
-let lastId = 0;
+// Not from 0: when the page starts over, replies to the one before may still come.
+let lastId = Math.floor(Math.random() * 2 ** 30);
 
 /** An Error as Node's file functions give them: with a `code`. */
 function failure({ error, code }) {

@@ -287,6 +287,7 @@ window.galley = {
       openListener = callback;
       if (launch) callback(launch);
       launch = null;
+      call("app.ready"); // the app keeps what happens until then
     },
     renameProject,
     adopt,

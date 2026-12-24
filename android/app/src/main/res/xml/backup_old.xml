@@ -1,0 +1,6 @@
+<!-- The same as backup.xml, for Android 11. -->
+<full-backup-content>
+    <exclude domain="file" path="git-accounts.json" />
+    <exclude domain="file" path="Trash" />
+    <exclude domain="file" path="home/.cache" />
+</full-backup-content>

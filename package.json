@@ -19,6 +19,7 @@
     "build": "vite build && npm run native",
     "native": "node scripts/build-native.js",
     "native:debug": "node scripts/build-native.js --debug",
+    "android": "node scripts/build-android.js",
     "start": "electron .",
     "dist": "npm run build && electron-builder",
     "fmt": "prettier --write .",

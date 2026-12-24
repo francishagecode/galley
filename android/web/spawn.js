@@ -4,7 +4,7 @@ import { Buffer } from "buffer/";
 import { GitError } from "../../host/git-error.js";
 import { call, fromBase64, toBase64 } from "./native.js";
 
-let lastRun = 0;
+let lastRun = Math.floor(Math.random() * 2 ** 30); // see `lastId` in native.js
 
 /** See `run` in host/git-run.js. */
 export async function spawnProgram(bin, args, { cwd, env, input, onStderr, signal } = {}) {

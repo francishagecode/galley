@@ -1,0 +1,325 @@
+package com.francishage.galley
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewTreeObserver
+import android.view.WindowInsets
+import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.window.OnBackInvokedDispatcher
+import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * The app's one window: a web view with the interface (android/web, src), kept
+ * clear of the system's bars and the keyboard. What the page asks of the phone is
+ * in Bridge.kt; what it's told of are events, all sent from here.
+ */
+class MainActivity : Activity() {
+    private lateinit var root: FrameLayout
+    private lateinit var web: WebView
+    private lateinit var bridge: Bridge
+    private val power by lazy { getSystemService(PowerManager::class.java) }
+
+    // Events from before the page could hear them.
+    private var waiting: MutableList<JSONObject>? = mutableListOf()
+    private var keyboardOpen = false
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        if (tooOldWebView()) return
+        @Suppress("DEPRECATION") // the way it always is from Android 15 on
+        window.setDecorFitsSystemWindows(false)
+        window.isNavigationBarContrastEnforced = false
+
+        root = FrameLayout(this)
+        web = WebView(this)
+        bridge = Bridge(this, web)
+        bridge.restore(state)
+        setUp(web)
+        root.addView(web)
+        root.setOnApplyWindowInsetsListener { _, insets -> fit(insets) }
+        setContentView(root)
+        paint(getColor(R.color.background))
+        holdUntilReady()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            ) { emit("back") }
+        }
+        registerReceiver(powerChanges, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        emitPower()
+
+        galley.page = { messages ->
+            web.evaluateJavascript("galleyMessages($messages)", null)
+        }
+        web.loadUrl("https://$HOST/")
+        // Not again when the system brings the window back.
+        if (state == null) launch(intent)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setUp(web: WebView) {
+        val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        WebView.setWebContentsDebuggingEnabled(debuggable)
+        web.settings.apply {
+            javaScriptEnabled = true // the page is the app's own, and can't go anywhere else
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            setSupportZoom(false)
+            textZoom = textZoom.coerceAtMost(LARGEST_TEXT)
+        }
+        web.setBackgroundColor(Color.TRANSPARENT)
+        web.overScrollMode = View.OVER_SCROLL_NEVER
+        web.isVerticalScrollBarEnabled = false
+        web.isHorizontalScrollBarEnabled = false
+        web.addJavascriptInterface(bridge, "GalleyNative")
+        web.webViewClient = Client()
+    }
+
+    private inner class Client : WebViewClient() {
+        private val pages = Pages(assets)
+
+        override fun shouldInterceptRequest(
+            view: WebView,
+            request: WebResourceRequest,
+        ): WebResourceResponse = pages.answer(request.url)
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            if (request.url.host == HOST) return false
+            openUrl(request.url)
+            return true
+        }
+
+        // The system may end the page's process when memory is short. What's written
+        // is saved, so starting over is fine.
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            recreate()
+            return true
+        }
+    }
+
+    // --- The window ------------------------------------------------------------
+
+    private fun fit(insets: WindowInsets): WindowInsets {
+        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        val keyboard = insets.getInsets(WindowInsets.Type.ime())
+        root.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom))
+        val open = insets.isVisible(WindowInsets.Type.ime())
+        if (open != keyboardOpen) {
+            keyboardOpen = open
+            emit("keyboard") { put("open", open) }
+        }
+        return WindowInsets.CONSUMED
+    }
+
+    /** The colour around the page: that of its theme. */
+    fun paint(color: Int) {
+        window.setBackgroundDrawable(ColorDrawable(color))
+        val lightBars = APPEARANCE_LIGHT_STATUS_BARS or APPEARANCE_LIGHT_NAVIGATION_BARS
+        val isLight = Color.luminance(color) > 0.4
+        window.insetsController?.setSystemBarsAppearance(if (isLight) lightBars else 0, lightBars)
+    }
+
+    /** Keeps the splash screen up until there's something to see, though not for long. */
+    private fun holdUntilReady() {
+        val latest = SystemClock.uptimeMillis() + LONGEST_SPLASH
+        root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (waiting != null && SystemClock.uptimeMillis() < latest) {
+                    root.postInvalidateDelayed(16)
+                    return false
+                }
+                root.viewTreeObserver.removeOnPreDrawListener(this)
+                return true
+            }
+        })
+    }
+
+    override fun onConfigurationChanged(config: Configuration) {
+        super.onConfigurationChanged(config)
+        theme.rebase() // light or dark, which is where the page gets it from
+    }
+
+    // --- Events ----------------------------------------------------------------
+
+    fun emit(type: String, fill: JSONObject.() -> Unit = {}) {
+        val event = JSONObject().put("type", type).apply(fill)
+        waiting?.add(event) ?: send(listOf(event)) {}
+    }
+
+    private fun send(events: List<JSONObject>, then: () -> Unit) {
+        val messages = events.map { JSONObject().put("id", 0).put("event", it) }
+        web.evaluateJavascript("galleyMessages(${JSONArray(messages)})") { then() }
+    }
+
+    /** The page is up and listening. */
+    fun pageIsReady() {
+        val events = waiting ?: return
+        waiting = null
+        if (events.isNotEmpty()) send(events) {}
+    }
+
+    private fun emitPower() = emit("power") { put("saver", power.isPowerSaveMode) }
+
+    private val powerChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = emitPower()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!::web.isInitialized) return
+        web.onResume()
+        emit("resume")
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (!::web.isInitialized || waiting != null) return
+        // The page saves what isn't yet; only then may it rest.
+        send(listOf(JSONObject().put("type", "pause"))) { if (!hasWindowFocus()) web.onPause() }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (!::web.isInitialized) return
+        unregisterReceiver(powerChanges)
+        galley.page = null
+        root.removeAllViews()
+        web.destroy()
+    }
+
+    override fun onSaveInstanceState(state: Bundle) {
+        super.onSaveInstanceState(state)
+        if (::bridge.isInitialized) bridge.save(state)
+    }
+
+    @Deprecated("Up to Android 12", ReplaceWith("onBackInvokedDispatcher"))
+    @SuppressLint("GestureBackNavigation", "MissingSuperCall")
+    override fun onBackPressed() = emit("back")
+
+    @Deprecated("The one without AndroidX")
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) =
+        bridge.onResult(request, result, data)
+
+    // --- What the app is asked to open ------------------------------------------
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        launch(intent)
+    }
+
+    private fun launch(intent: Intent) {
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val request = JSONObject()
+        when (intent.action) {
+            ACTION_NOTE -> launched(request.put("kind", "note"))
+            ACTION_PROJECT -> {
+                val path = intent.getStringExtra(EXTRA_PROJECT) ?: return
+                launched(request.put("kind", "project").put("path", path))
+            }
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> {
+                val uri = intent.data ?: return
+                copied(listOf(uri)) { launched(request.put("kind", "open").put("path", it[0].path)) }
+            }
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
+                val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+                val title = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
+                copied(streams(intent)) { files ->
+                    share(files, if (title.isBlank() || title in text) text else "$title\n$text")
+                }
+            }
+        }
+    }
+
+    /** Offers files, and text, to the page for a note. */
+    fun share(files: List<File>, text: String = "") = launched(
+        JSONObject().put("kind", "share").put("text", text)
+            .put("files", JSONArray(files.map(File::getPath))),
+    )
+
+    private fun launched(request: JSONObject) = emit("launch") { put("request", request) }
+
+    private fun streams(intent: Intent): List<Uri> {
+        val clip = intent.clipData ?: return emptyList()
+        return (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+    }
+
+    private fun copied(uris: List<Uri>, then: (List<File>) -> Unit) {
+        galley.worker.execute {
+            // Only what other apps offer: their files, not a path of ours they name.
+            val offered = uris.filter { it.scheme == "content" && it.authority?.startsWith(packageName) != true }
+            val files = offered.mapNotNull { runCatching { Imports(this).copy(it) }.getOrNull() }
+            if (files.isNotEmpty() || uris.isEmpty()) runOnUiThread { then(files) }
+        }
+    }
+
+    fun openUrl(uri: Uri) {
+        if (uri.scheme !in setOf("https", "http", "mailto")) return
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+    }
+
+    /** The web view is an app of its own, which updates by itself; if it's let. */
+    private fun tooOldWebView(): Boolean {
+        val installed = WebView.getCurrentWebViewPackage()
+        val version = installed?.versionName?.substringBefore('.')?.toIntOrNull() ?: return false
+        if (version >= OLDEST_WEBVIEW) return false
+        AlertDialog.Builder(this)
+            .setTitle(R.string.webview_title)
+            .setMessage(getString(R.string.webview_message, version))
+            .setPositiveButton(R.string.webview_update) { _, _ ->
+                val store = Uri.parse("market://details?id=${installed.packageName}")
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, store)) }
+                finish()
+            }
+            .setOnCancelListener { finish() }
+            .show()
+        return true
+    }
+
+    companion object {
+        const val HOST = "galley.localhost"
+        const val ACTION_NOTE = "com.francishage.galley.NOTE"
+        const val ACTION_PROJECT = "com.francishage.galley.PROJECT"
+        const val EXTRA_PROJECT = "project"
+
+        /** What `build.target` in android/vite.config.js says. */
+        private const val OLDEST_WEBVIEW = 111
+        private const val LARGEST_TEXT = 130
+        private const val LONGEST_SPLASH = 4000
+
+        fun noteIntent(context: Context): Intent = Intent(context, MainActivity::class.java)
+            .setAction(ACTION_NOTE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        fun projectIntent(context: Context, path: String): Intent =
+            Intent(context, MainActivity::class.java)
+                .setAction(ACTION_PROJECT)
+                .putExtra(EXTRA_PROJECT, path)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+}

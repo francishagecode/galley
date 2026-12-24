@@ -1,0 +1,29 @@
+<!-- The gradient of src/icon.svg. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape><solid android:color="#0F1833" /></shape>
+    </item>
+    <item>
+        <shape>
+            <gradient
+                android:centerX="0.85"
+                android:centerY="0.18"
+                android:endColor="#001B2F6B"
+                android:gradientRadius="62%p"
+                android:startColor="#1B2F6B"
+                android:type="radial" />
+        </shape>
+    </item>
+    <item>
+        <shape>
+            <gradient
+                android:centerColor="#B0B0624F"
+                android:centerX="0.88"
+                android:centerY="0.92"
+                android:endColor="#008A4F4C"
+                android:gradientRadius="60%p"
+                android:startColor="#F0885C"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>

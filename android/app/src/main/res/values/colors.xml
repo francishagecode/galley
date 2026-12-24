@@ -1,0 +1,5 @@
+<resources>
+    <!-- Those of the themes the app starts with (src/styles.css), until the page says otherwise. -->
+    <color name="background">#FFFFFF</color>
+    <color name="shortcut">#14224C</color>
+</resources>

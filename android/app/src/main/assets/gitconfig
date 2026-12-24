@@ -1,0 +1,16 @@
+# Git's settings for all of the app. There's no SSH on a phone, so addresses for
+# it are read as the same place's web address, where signing in works.
+[init]
+	defaultBranch = main
+[url "https://github.com/"]
+	insteadOf = git@github.com:
+	insteadOf = ssh://git@github.com/
+[url "https://gitlab.com/"]
+	insteadOf = git@gitlab.com:
+	insteadOf = ssh://git@gitlab.com/
+[url "https://codeberg.org/"]
+	insteadOf = git@codeberg.org:
+	insteadOf = ssh://git@codeberg.org/
+[url "https://bitbucket.org/"]
+	insteadOf = git@bitbucket.org:
+	insteadOf = ssh://git@bitbucket.org/
