@@ -18,7 +18,7 @@ body.phone {
 }
 
 .phone :is(.topbar, .format-bar, .preview-toolbar, .popover-export, .sidebar-brand),
-.phone :is(.sidebar-actions, .sidebar-footer, .home-titlebar, .home-actions, .home-logo),
+.phone :is(.sidebar-actions, .sidebar-footer, .home-titlebar, .home-actions, .home-back),
 .phone :is(#empty-open-folder, .error-box, .sidebar-label) {
   display: none;
 }
@@ -877,22 +877,33 @@ body.phone {
   overscroll-behavior: contain;
 }
 
-.sheet:not([open]) {
+.sheet:not([open], .is-closing) {
   display: none;
+}
+
+.sheet.is-closing {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgb(0 0 0 / 50%);
+  animation: fade-out 0.16s ease forwards;
+  pointer-events: none;
+}
+
+@keyframes fade-out {
+  to {
+    background: transparent;
+  }
 }
 
 .sheet::backdrop {
   background: rgb(0 0 0 / 50%);
   animation: fade-in 0.18s ease;
-  transition: opacity 0.16s ease;
-}
-
-.sheet.is-closing::backdrop {
-  opacity: 0;
 }
 
 /* Changes show behind it as they're made. */
-.sheet.is-low::backdrop {
+.sheet.is-low::backdrop,
+.sheet.is-low.is-closing {
   background: rgb(0 0 0 / 12%);
 }
 
@@ -1650,7 +1661,8 @@ button.sheet-row:active {
   color: var(--fg);
 }
 
-.phone .sidebar-panel {
+.phone .sidebar .sidebar-panel {
+  display: block;
   flex: 1;
   min-height: 0;
   padding: 0 12px 20px;
@@ -1658,7 +1670,8 @@ button.sheet-row:active {
   overscroll-behavior: contain;
 }
 
-.phone .sidebar-panel[hidden] {
+.phone .sidebar .sidebar-panel[hidden],
+.phone #file-tree-empty {
   display: none;
 }
 
@@ -1696,12 +1709,22 @@ button.sheet-row:active {
   color: var(--accent-text);
 }
 
-.phone .tree-row::before {
-  display: none;
+.phone .tree-row {
+  gap: 12px;
+  padding: 0 0 0 calc(12px + var(--indent, 0) * 18px);
+  min-height: 50px;
+  color: var(--fg);
+}
+
+.phone .tree-file::before,
+.phone .tree-chev {
+  width: 19px;
+  height: 19px;
 }
 
 .phone .tree-name {
-  flex: 1;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
 }
 
 .phone .sidebar-empty {
@@ -1715,12 +1738,17 @@ button.sheet-row:active {
   display: grid;
   place-items: center;
   width: 44px;
-  height: 44px;
-  margin: -6px -10px -6px 0;
+  height: 50px;
+  margin-left: -8px;
   padding: 0;
   border: 0;
   background: none;
   color: var(--fg-faint);
+}
+
+.phone .row-more svg {
+  width: 19px;
+  height: 19px;
 }
 
 .phone .panel-action {
@@ -1751,8 +1779,14 @@ button.sheet-row:active {
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  height: 54px;
-  padding: 0 4px 0 16px;
+  height: 60px;
+  padding: 0 4px 0 20px;
+}
+
+.home-top .home-logo {
+  display: block;
+  width: 92px;
+  height: 33px;
 }
 
 .home-today {
@@ -1780,27 +1814,6 @@ button.sheet-row:active {
   color: var(--warn);
 }
 
-.phone .home-back {
-  position: static;
-  order: -1;
-  display: flex;
-  max-width: none;
-  height: 48px;
-  margin: 8px 16px 0;
-  border-radius: 16px;
-  background: var(--accent-2);
-  color: var(--accent-text);
-  font-size: 15px;
-}
-
-.phone .home-back[hidden] {
-  display: none;
-}
-
-.phone .home-back kbd {
-  display: none;
-}
-
 .phone .home-inner {
   flex: 1;
   width: 100%;
@@ -1814,7 +1827,12 @@ button.sheet-row:active {
 }
 
 .phone .home-header {
-  margin: 4px 0 18px;
+  display: none;
+}
+
+/* The one that's open underneath: a tap, or the back gesture, returns to it. */
+.phone .project-card.is-open {
+  border-color: var(--accent);
 }
 
 .phone .home-search {
@@ -2137,12 +2155,12 @@ button.sheet-row:active {
 }
 
 /* The panel. */
-.phone .git-panel {
+.phone .sidebar .git-panel {
   padding: 0;
   font-size: 15px;
 }
 
-.phone .git-panel:not([hidden]) {
+.phone .sidebar .git-panel:not([hidden]) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2246,10 +2264,6 @@ button.sheet-row:active {
 }
 
 /* The images. */
-.phone .resources:not([hidden]) {
-  display: block;
-}
-
 .phone .resources-list {
   overflow: visible;
 }
@@ -2437,13 +2451,29 @@ button.sheet-row:active {
   min-height: 42px;
 }
 
-.phone .settings-row:has(.settings-git) {
+.phone .settings-row:has(.is-identity, .is-accounts, .is-fonts, select) {
   grid-template-columns: 1fr;
 }
 
-.phone .settings-git {
-  justify-content: flex-start;
+.phone .settings-row select {
+  width: 100%;
   max-width: none;
+}
+
+.phone .settings-git {
+  max-width: none;
+}
+
+.phone .settings-git:is(.is-identity, .is-accounts, .is-fonts) {
+  align-items: stretch;
+}
+
+.phone .settings-git .settings-value {
+  flex: 1;
+}
+
+.phone .settings-git:is(.is-identity, .is-accounts) .settings-value {
+  text-align: left;
 }
 
 .phone .settings-value {

@@ -240,7 +240,7 @@ export function createInsert({ workspace, refs, haptic, symbols }) {
     { icon: "outline", label: "Contents", run: () => block("#outline()") },
     { icon: "type", label: "Symbol", run: () => symbols() },
     { icon: "comment", label: "Note to self", run: () => block("// |") },
-    { icon: "history", label: "Bibliography", run: addBibliography },
+    { icon: "book", label: "Bibliography", run: addBibliography },
   ];
 
   /** Uses the bibliography the project has, or starts one. */

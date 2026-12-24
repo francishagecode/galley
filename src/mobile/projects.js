@@ -16,7 +16,8 @@ export function createProjects({ workspace, notes, stats }) {
 
   const today = h("button", { type: "button", class: "home-today", on: { click: () => stats.show() } }); // prettier-ignore
   const more = h("button", { type: "button", class: "icon-btn", "aria-label": "More", on: { click: menu } }, icon("more")); // prettier-ignore
-  const top = h("div", { class: "home-top" }, today, h("span", { class: "spacer" }), more);
+  const logo = h("h1", { class: "home-logo", "aria-label": "Galley" });
+  const top = h("div", { class: "home-top" }, logo, h("span", { class: "spacer" }), today, more);
   const capture = h(
     "button",
     { type: "button", class: "capture", on: { click: () => notes.write() } },

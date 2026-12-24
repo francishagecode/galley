@@ -4,7 +4,7 @@
 import { h } from "../dom.js";
 import { icon } from "./icons.js";
 
-const FAST = matchMedia("(prefers-reduced-motion: reduce)");
+const isCalm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** The editor or field with the keyboard, to give it back after a sheet. */
 let focusedBefore = null;
@@ -40,20 +40,21 @@ export function openSheet({ title, body = [], className = "", label = title, act
   function close(value) {
     if (!open) return;
     open = false;
-    dialog.classList.add("is-closing");
     panel.style.transform = "";
-    const gone = () => {
-      dialog.close();
-      dialog.remove();
-    };
-    if (FAST.matches) gone();
-    else setTimeout(gone, 160);
+    // Closed at once, so that what's next can have the focus; what's still seen of
+    // it sliding away is only for show.
+    dialog.classList.add("is-closing");
+    dialog.close();
+    if (isCalm()) dialog.remove();
+    else setTimeout(() => dialog.remove(), 160);
     const again = focusedBefore;
+    const focused = document.activeElement;
     resolve(value);
-    // Unless what was chosen opened something else.
+    // Unless what was chosen opened something else, or has the focus now.
     queueMicrotask(() => {
-      if (document.querySelector("dialog.sheet[open]:not(.is-closing)")) return;
-      if (again?.isConnected && value !== KEEP_CLOSED) focusAgain(again);
+      if (document.querySelector("dialog.sheet[open]")) return;
+      const moved = document.activeElement !== focused;
+      if (again?.isConnected && !moved && value !== KEEP_CLOSED) focusAgain(again);
       focusedBefore = null;
     });
   }

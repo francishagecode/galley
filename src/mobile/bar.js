@@ -16,6 +16,7 @@ import { h } from "../dom.js";
 import { contextAt } from "./context.js";
 import * as edits from "./edits.js";
 import { icon } from "./icons.js";
+import { isInTable } from "./table.js";
 
 const HOLD = 380; // ms until a key gives its variants
 
@@ -263,7 +264,7 @@ function insertText(view, text) {
 
 /**
  * Builds the bar for `view`. `actions` are the keys that need more than the
- * editor: `insert`, `link`, `block`, `symbols`, `togglePreview` and `peek(on)`.
+ * editor: `insert`, `link`, `table`, `block`, `symbols`, `togglePreview` and `peek(on)`.
  */
 export function createBar({ view, actions, haptic }) {
   const keysEl = h("div", { class: "bar-keys", role: "toolbar", "aria-label": "Formatting" });
@@ -518,6 +519,9 @@ export function createBar({ view, actions, haptic }) {
     icon("indent"),
   );
 
+  const tableKey = plainKey("table", "Edit the table", () => actions.table());
+  tableKey.classList.add("is-context");
+
   function showChips(state) {
     const options = completionStatus(state) === "active" ? currentCompletions(state) : [];
     const on = options.length > 0;
@@ -574,6 +578,11 @@ export function createBar({ view, actions, haptic }) {
       if (!leave) nextKey.remove();
       else if (nextKey.parentElement !== keysEl || keysEl.firstChild !== nextKey) {
         keysEl.prepend(nextKey);
+      }
+      if (!isInTable(state)) tableKey.remove();
+      else if (tableKey.parentElement !== keysEl) {
+        if (leave) nextKey.after(tableKey);
+        else keysEl.prepend(tableKey);
       }
     });
   }

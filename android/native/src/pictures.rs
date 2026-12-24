@@ -35,7 +35,7 @@ impl App {
             return self.engine.page_png_blocking(name);
         }
         if let Some(name) = route.strip_prefix("thumb/") {
-            let plain = |c: char| c.is_ascii_hexdigit() || ".pn".contains(c);
+            let plain = |c: char| c.is_ascii_hexdigit() || ".png".contains(c);
             if name.starts_with('.') || !name.chars().all(plain) {
                 return None;
             }

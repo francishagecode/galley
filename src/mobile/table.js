@@ -32,7 +32,8 @@ export function parseTable(source) {
       const parts = splitArguments(value.slice(1, -1));
       if (parts?.every((part) => ALIGN.includes(part))) align = parts;
       else named.push(arg);
-    } else if (key) named.push(arg);
+    } else if (key === "align" && ALIGN.includes(value)) align = value;
+    else if (key) named.push(arg);
     else if (/^table\.header\(/.test(arg) && !cells.length && arg.endsWith(")")) {
       const inside = splitArguments(arg.slice(arg.indexOf("(") + 1, -1));
       if (!inside?.length || !inside.every(isContent)) return null;
@@ -49,6 +50,7 @@ export function parseTable(source) {
     rows.push(row);
   }
   if (!rows.length) rows.push(Array(columns).fill(""));
+  if (typeof align === "string") align = Array(columns).fill(align);
   return { cells: rows, header, align, named };
 }
 
@@ -60,7 +62,9 @@ export function printTable({ cells, header, align, named = [] }) {
   const lines = [];
   if (!named.some((arg) => arg.startsWith("columns"))) lines.push(`columns: ${columns}`);
   lines.push(...named);
-  if (align?.some((side) => side !== "left")) lines.push(`align: (${align.join(", ")},)`);
+  if (align?.every((side) => side === align[0])) {
+    if (align[0] !== "left") lines.push(`align: ${align[0]}`);
+  } else if (align) lines.push(`align: (${align.join(", ")},)`);
   const rows = cells.map((row) => row.map((cell) => `[${cell}]`).join(", "));
   if (header) rows[0] = `table.header(${rows[0]})`;
   return `\n${[...lines, ...rows].map((line) => `  ${line},\n`).join("")}`;
@@ -72,6 +76,16 @@ function tableAt(state) {
   const call = callAround(text, "table", state.selection.main.head);
   if (!call) return null;
   return { ...call, table: parseTable(text.slice(call.open + 1, call.close)) };
+}
+
+/** Whether the cursor is in a table, which is never far from where it begins. */
+export function isInTable(state) {
+  const { head } = state.selection.main;
+  const from = Math.max(0, head - 5000);
+  const before = state.sliceDoc(from, head);
+  if (!before.includes("table(")) return false;
+  const text = before + state.sliceDoc(head, head + 5000);
+  return callAround(text, "table", head - from) !== null;
 }
 
 /** Edits the table the cursor is in, or makes a new one. */
@@ -137,6 +151,25 @@ export function openTable(view, { haptic }) {
 
   const fieldAt = (r, c) => grid.children[r * cells[0].length + c];
 
+  // Cells copied from a spreadsheet, or a table on a web page, spread out from here.
+  grid.addEventListener("paste", (e) => {
+    const pasted = e.clipboardData?.getData("text/plain").replace(/\r/g, "").replace(/\n$/, "");
+    if (!pasted?.includes("\t")) return;
+    e.preventDefault();
+    const { row, column } = current;
+    pasted.split("\n").forEach((line, r) => {
+      if (row + r === cells.length) cells.push(Array(cells[0].length).fill(""));
+      line.split("\t").forEach((value, c) => {
+        if (column + c === cells[0].length) {
+          for (const each of cells) each.push("");
+          align.push(align.at(-1));
+        }
+        cells[row + r][column + c] = plainText(value.trim());
+      });
+    });
+    draw(true);
+  });
+
   /** On to the next cell, and at the end to a new row. */
   function next(r, c) {
     if (c + 1 < cells[0].length) current = { row: r, column: c + 1 };
@@ -200,7 +233,7 @@ export function openTable(view, { haptic }) {
     alignTool,
   );
   function showTools() {
-    alignTool.lastChild.textContent = { left: "Left", center: "Centre", right: "Right" }[
+    alignTool.lastChild.textContent = { left: "Left", center: "Center", right: "Right" }[
       align[current.column]
     ];
   }
@@ -236,13 +269,16 @@ export function openTable(view, { haptic }) {
     if (at) {
       view.dispatch({
         changes: { from: at.open + 1, to: at.close, insert: text },
-        selection: { anchor: at.from },
+        selection: { anchor: at.open + 1 },
         userEvent: "input",
       });
     } else view.dispatch(insertBlock(view.state, `#table(${text})`));
     sheet.close();
   });
 }
+
+/** Text from elsewhere, so that it isn't read as markup. */
+const plainText = (text) => text.replace(/[\\*_`$#@<>[\]]/g, "\\$&");
 
 /** The other settings, without widths for columns that aren't the same any more. */
 function named(table, columns) {

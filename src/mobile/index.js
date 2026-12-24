@@ -24,6 +24,7 @@ import { createShare } from "./share.js";
 import { actionSheet, askSheet, openSheet, promptSheet, toast } from "./sheet.js";
 import { createStats } from "./stats.js";
 import { openSymbols } from "./symbols.js";
+import { openTable } from "./table.js";
 
 export function createPhone(workspace) {
   const { hooks, view, settings, project, home } = workspace;
@@ -83,6 +84,7 @@ export function createPhone(workspace) {
     actions: {
       insert: insert.open,
       link: insert.addLink,
+      table: () => openTable(view, { haptic }),
       symbols,
       block: blockSheet,
       togglePreview: () => setMode(workspace.viewMode === "both" ? "editor" : "both"),
@@ -489,6 +491,10 @@ export function createPhone(workspace) {
   const nameOf = (path) => path.split("/").pop();
   const failed = (e) => toast(String(e.message ?? e));
 
+  hooks.fileRow = (row) =>
+    row.append(
+      h("button", { type: "button", class: "row-more", "aria-label": "More" }, icon("more")),
+    );
   hooks.fileMenu = (path) => {
     const isEntry = path === project.entry;
     actionSheet({
@@ -767,6 +773,18 @@ export function createPhone(workspace) {
     }
   };
   hooks.settingChanged = (key) => {
+    // A light theme chosen by day is the one for the day; a dark one is meant to stay.
+    if (
+      key === "theme" &&
+      settings.followSystem &&
+      matchMedia("(prefers-color-scheme: light)").matches
+    ) {
+      // prettier-ignore
+      if (settings.theme in { paper: 1, solar: 1 }) settings.lightTheme = settings.theme;
+      else settings.followSystem = false;
+      workspace.applySettings();
+      workspace.saveSettings();
+    }
     if (key === "autocorrect") view.dispatch({}); // takes up the new attributes
     if (key === "dailyGoal") screen.reflect();
     if (key === "liveMath") updateLens();

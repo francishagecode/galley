@@ -11,6 +11,7 @@ const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 export function proseOf(source) {
   return source
     .replace(/^\s*```[\s\S]*?^\s*```\s*$/gm, " ")
+    .replace(/https?:\/\/\S+/g, " x ")
     .replace(/\/\*[\s\S]*?\*\//g, " ")
     .replace(/(^|[^:])\/\/.*$/gm, "$1")
     .replace(/^\s*#(?:let|set|show|import|include)\b[^\n]*(?:\n[ \t)\]}][^\n]*)*/gm, " ")
@@ -104,6 +105,7 @@ export function createStats({ workspace, onChange }) {
       const selected = main.empty ? 0 : countWords(view.state.sliceDoc(main.from, main.to));
       const minutes = Math.max(1, Math.round(words / 230));
       const goal = settings.dailyGoal;
+      const pages = document.getElementById("preview").childElementCount;
       const fact = (value, label) => h("div", { class: "fact" }, h("b", {}, value), h("span", {}, label)); // prettier-ignore
       const n = (value) => value.toLocaleString();
       openSheet({
@@ -123,6 +125,7 @@ export function createStats({ workspace, onChange }) {
             selected > 0 && fact(n(selected), "selected"),
             fact(n(text.length), "characters"),
             fact(`${minutes} min`, "to read"),
+            pages > 0 && fact(n(pages), pages === 1 ? "page" : "pages"),
           ),
         ],
       });

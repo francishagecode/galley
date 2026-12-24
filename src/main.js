@@ -2404,6 +2404,7 @@ function fileRow(path, name, depth) {
       "Changed since the last commit";
     row.appendChild(mark);
   }
+  hooks.fileRow?.(row);
   return row;
 }
 
@@ -3240,6 +3241,7 @@ export const workspace = {
     saveProjectState();
   },
   saveSettings: () => saveSettings(settings),
+  applySettings,
   setSidebarTab,
   setZoom,
   setPageLayout,

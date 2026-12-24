@@ -566,7 +566,7 @@ export function createSettingsMenu({ settings, defaults, onChange, git, askIdent
   }
 
   function buildOtherRow(row) {
-    const control = element("div", "settings-git");
+    const control = element("div", `settings-git is-${row.other}`);
     reflectors.push(() => {
       OTHER_CONTROLS[row.other](control, host).catch((e) => {
         control.replaceChildren(h("span", { class: "settings-value" }, e.message));
@@ -667,7 +667,8 @@ export function createSettingsMenu({ settings, defaults, onChange, git, askIdent
 
   function open() {
     // Not over another dialog or palette, which would still get its keys.
-    if (document.querySelector("dialog[open], .modal-scrim, .quickpick-scrim")) return;
+    if (document.querySelector("dialog[open]:not(.is-closing), .modal-scrim, .quickpick-scrim"))
+      return;
     reflect();
     dialog.showModal();
   }
