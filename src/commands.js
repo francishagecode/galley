@@ -31,6 +31,7 @@ const COMMAND_ROWS = [
   ["file.save", "Save", "File", "workspace", "Mod+S"],
   ["file.saveAs", "Save As…", "File", "workspace", "Mod+Shift+S"],
   ["file.export", "Export…", "File", "workspace", "Mod+E"],
+  ["file.exportAgain", "Export Again", "File", "workspace", "Mod+Shift+E"],
 
   ["edit.undo", "Undo", "Edit", "workspace"],
   ["edit.redo", "Redo", "Edit", "workspace"],
@@ -82,6 +83,8 @@ const COMMAND_ROWS = [
   ["view.zoomOut", "Zoom Preview Out", "View", "workspace", "Mod+-"],
   ["view.zoomReset", "Preview at Actual Size", "View", "workspace", "Mod+0"],
   ["view.zoomFit", "Fit Preview to Width", "View", "workspace"],
+  ["view.zoomPage", "Fit Whole Page in Preview", "View", "workspace"],
+  ["view.present", "Present", "View", "workspace", "F5"],
   ["view.single", "Single Pages", "View", "workspace"],
   ["view.spread", "Spreads, Page 1 on Its Own", "View", "workspace"],
   ["view.pairs", "Spreads from Page 1", "View", "workspace"],

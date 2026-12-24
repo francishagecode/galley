@@ -13,6 +13,7 @@ import {
   onFilesChanged,
   onOpenRequest,
   open,
+  openExternal,
   pageImageUrl,
   pathForFile,
   projects,
@@ -53,10 +54,12 @@ import { dialogOpen } from "./dom.js";
 import { createGit } from "./git.js";
 import { askClone, askIdentity } from "./git-dialogs.js";
 import { createFileActions, isText, isTypst, markupFor } from "./file-actions.js";
+import { createExport } from "./export.js";
 import { createFileTree, treeRows } from "./file-tree.js";
 import { askLine, askPage, nextProblem, pickHeading, pickProblem } from "./go-to.js";
 import { createHome } from "./home.js";
 import { createLanguage } from "./language.js";
+import { createPresenter } from "./present.js";
 import { createSearchPanel } from "./search-panel.js";
 import { createSettingsMenu, THEMES } from "./settings.js";
 import { createStatusLine } from "./status-line.js";
@@ -384,7 +387,7 @@ const settingsMenu = createSettingsMenu({
 });
 
 function openSettings(page) {
-  toggleExport(false);
+  exporting.toggle(false);
   settingsMenu.open(page);
 }
 
@@ -940,6 +943,7 @@ function renderPages(pages) {
   pageHashByIndex.length = pages.length;
   loadPageImages();
   schedulePageNumber();
+  presenter.refresh();
 }
 
 // The zoom or pixel ratio changed: pages on screen get images at the new size.
@@ -1127,6 +1131,9 @@ function flushProjectState() {
         pageLayout,
         editorWidth: splitEl.style.getPropertyValue("--editor-w") || null,
         viewMode,
+        fit: fits.single,
+        spreadFit: fits.spread,
+        exported: exporting.last,
       },
     })
     .catch((e) => console.warn("saving project state failed:", e));
@@ -1138,6 +1145,9 @@ function restoreViewState(state = {}) {
   applyViewMode(["editor", "both", "preview"].includes(state.viewMode) ? state.viewMode : "both");
   zooms.single = typeof state.zoom === "number" ? state.zoom : 100;
   zooms.spread = typeof state.spreadZoom === "number" ? state.spreadZoom : null;
+  fits.single = FITS.includes(state.fit) ? state.fit : null;
+  fits.spread = FITS.includes(state.spreadFit) ? state.spreadFit : null;
+  exporting.restore(state.exported);
   // Projects saved before there were paired spreads have `spreads: true`.
   const layout = PAGE_LAYOUTS.includes(state.pageLayout)
     ? state.pageLayout
@@ -1574,9 +1584,9 @@ async function writeCurrent(path) {
       renderFileTree();
     }
   }
-  updateStatus(`Saved ${fileName(path)}`);
-  setTimeout(() => updateStatus(), 1500);
+  flashStatus(`Saved ${fileName(path)}`);
   triggerCompile();
+  exporting.saved();
   return true;
 }
 
@@ -1930,130 +1940,23 @@ async function pickProject() {
    Export
    --------------------------------------------------------------------- */
 
-const EXPORT_KEY = "galley.export.v1";
-const FORMAT_META = {
-  pdf: { ext: "pdf", label: "PDF", perPage: false },
-  png: { ext: "png", label: "PNG", perPage: true },
-  svg: { ext: "svg", label: "SVG", perPage: true },
-  html: { ext: "html", label: "HTML", perPage: false },
-  // A folder: the documents and assets the project declares with `document`
-  // and `asset`.
-  bundle: { ext: "", label: "Bundle", perPage: false },
-};
-
-const exportState = (() => {
-  try {
-    const raw = localStorage.getItem(EXPORT_KEY);
-    if (raw) return { format: "pdf", ppi: 144, pdfStandard: "", ...JSON.parse(raw) };
-  } catch {}
-  return { format: "pdf", ppi: 144, pdfStandard: "" };
-})();
-if (!FORMAT_META[exportState.format]) exportState.format = "pdf";
-
-const exportFormatEl = document.getElementById("export-format");
-const exportPpiRow = document.getElementById("export-ppi-row");
-const exportPpiEl = document.getElementById("export-ppi");
-const exportPpiVal = document.getElementById("export-ppi-val");
-const exportPdfRow = document.getElementById("export-pdf-row");
-const exportPdfStandardEl = document.getElementById("export-pdf-standard");
-const exportNote = document.getElementById("export-note");
-const exportGo = document.getElementById("export-go");
-
-function persistExport() {
-  try {
-    localStorage.setItem(EXPORT_KEY, JSON.stringify(exportState));
-  } catch {}
-}
-
-function reflectExport() {
-  exportFormatEl.value = exportState.format;
-  exportPpiEl.value = exportState.ppi;
-  exportPpiVal.textContent = `${exportState.ppi} dpi`;
-  const meta = FORMAT_META[exportState.format];
-  exportPdfStandardEl.value = exportState.pdfStandard;
-  if (exportPdfStandardEl.value !== exportState.pdfStandard) exportPdfStandardEl.value = "";
-  exportPpiRow.hidden = exportState.format !== "png" && exportState.format !== "bundle";
-  exportPdfRow.hidden = exportState.format !== "pdf" && exportState.format !== "bundle";
-  const pageCount = pageHashByIndex.length || 0;
-  if (meta.perPage && pageCount > 1) {
-    const width = String(pageCount).length;
-    const example = "1".padStart(width, "0");
-    exportNote.textContent = `${pageCount} pages — files will be numbered (e.g. name-${example}.${meta.ext}).`;
-  } else if (exportState.format === "html") {
-    exportNote.textContent =
-      "Recompiles in HTML mode — paged-only syntax (e.g. #pagebreak) may not work.";
-  } else if (exportState.format === "bundle") {
-    exportNote.textContent =
-      "Writes each #document(…) and #asset(…) the project declares into a new folder.";
-  } else {
-    exportNote.textContent = "";
-  }
-}
-
-const toggleExport = makePopover(exportPanel, exportBtn, { onOpen: reflectExport });
-
-exportFormatEl.addEventListener("change", (e) => {
-  exportState.format = e.target.value;
-  persistExport();
-  reflectExport();
+const exporting = createExport({
+  popover: (options) => makePopover(exportPanel, exportBtn, options),
+  pageCount: () => pageHashByIndex.length,
+  source: () => previewedPath ?? activePath,
+  ready: () => engineCaughtUp(30_000),
+  status(text, { working = false } = {}) {
+    if (!working) return flashStatus(text);
+    clearTimeout(flashStatus.timer);
+    updateStatus(text);
+    statusEl.classList.add("working");
+  },
+  failed(message) {
+    updateStatus();
+    setError(message);
+  },
+  changed: saveProjectState,
 });
-
-exportPdfStandardEl.addEventListener("change", (e) => {
-  exportState.pdfStandard = e.target.value;
-  persistExport();
-});
-
-exportPpiEl.addEventListener("input", (e) => {
-  exportState.ppi = +e.target.value;
-  exportPpiVal.textContent = `${exportState.ppi} dpi`;
-  persistExport();
-});
-
-// Exports what the preview shows: the main file of a project.
-function defaultExportBase() {
-  const meta = FORMAT_META[exportState.format];
-  const source = previewedPath ?? activePath;
-  const ext = meta.ext ? "." + meta.ext : "";
-  if (source) return source.replace(/\.typ$/i, "") + ext;
-  return `untitled${ext}`;
-}
-
-async function runExport() {
-  const meta = FORMAT_META[exportState.format];
-  let target;
-  try {
-    target = await save({
-      defaultPath: defaultExportBase(),
-      filters: meta.ext ? [{ name: meta.label, extensions: [meta.ext] }] : [],
-    });
-  } catch (e) {
-    setError("Export failed: " + e);
-    return;
-  }
-  if (!target) return;
-  toggleExport(false);
-  updateStatus(`Exporting ${meta.label}…`);
-  statusEl.classList.add("working");
-  try {
-    const result = await invoke("export_document", {
-      format: exportState.format,
-      path: target,
-      ppi: exportState.format === "png" || exportState.format === "bundle" ? exportState.ppi : null,
-      pdfStandards: exportState.pdfStandard ? exportState.pdfStandard.split(",") : [],
-    });
-    statusEl.classList.remove("working");
-    const n = result.files.length;
-    const summary =
-      n === 1 ? fileName(result.files[0]) : `${n} files (${fileName(result.files[0])} …)`;
-    updateStatus(`Exported ${meta.label}: ${summary}`);
-    setTimeout(() => updateStatus(), 2500);
-  } catch (e) {
-    statusEl.classList.remove("working");
-    setError("Export failed: " + e);
-  }
-}
-
-exportGo.addEventListener("click", runExport);
 
 /* =====================================================================
    View-mode segmented control
@@ -2129,6 +2032,10 @@ const PAGE_LAYOUTS = ["single", "spread", "pairs"];
 let pageLayout = "single";
 let spreads = false;
 const zooms = { single: 100, spread: null };
+// Whether that's to fit the pane's "width" or the whole "page", also when the
+// pane changes size.
+const FITS = ["width", "page"];
+const fits = { single: null, spread: null };
 const layoutKey = () => (spreads ? "spread" : "single");
 const pageLayoutSeg = document.getElementById("page-layout-seg");
 
@@ -2139,10 +2046,14 @@ function applyZoom() {
   refreshPageImages();
 }
 
-function setZoom(p) {
+/** Zooms the preview, keeping what's at `at` (the middle, unless given) where it is. */
+function setZoom(p, at = previewMiddle(), fit = null) {
+  const point = pointInPreview(at);
   zoomPercent = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, p));
   zooms[layoutKey()] = zoomPercent;
+  fits[layoutKey()] = fit;
   applyZoom();
+  if (point) returnToPoint(point, at);
   saveProjectState();
 }
 
@@ -2151,8 +2062,67 @@ function fitZoom() {
   const gap = spreads ? parseFloat(getComputedStyle(previewEl).columnGap) || 0 : 0;
   const avail = previewScrollEl.clientWidth - 40 - gap;
   if (avail <= 0) return false;
-  setZoom((avail / (BASE_PAGE_WIDTH * (spreads ? 2 : 1))) * 100);
+  setZoom((avail / (BASE_PAGE_WIDTH * (spreads ? 2 : 1))) * 100, undefined, "width");
   return true;
+}
+
+/** Zooms so all of the page showing fits; false while the preview is hidden. */
+function fitWholePage() {
+  if (!fitZoom()) return false;
+  const { vbWidth, vbHeight } = previewEl.children[middlePage()]?.dataset ?? {};
+  const avail = previewScrollEl.clientHeight - 40;
+  const width = vbHeight ? (avail * vbWidth) / vbHeight : Infinity;
+  const page = middlePage();
+  setZoom(Math.min(zoomPercent, (width / BASE_PAGE_WIDTH) * 100), undefined, "page");
+  // Or two halves of pages may show, rather than one whole one.
+  const slot = previewEl.children[page]?.getBoundingClientRect();
+  const view = previewScrollEl.getBoundingClientRect();
+  if (slot) previewScrollEl.scrollTop += (slot.top + slot.bottom - view.top - view.bottom) / 2;
+  return true;
+}
+
+// What was made to fit goes on fitting when the pane is another size.
+let fitFrame = null;
+new ResizeObserver(() => {
+  if (!fits[layoutKey()] || !previewEl.children.length) return;
+  fitFrame ??= requestAnimationFrame(() => {
+    fitFrame = null;
+    const fit = fits[layoutKey()];
+    if (fit === "width") fitZoom();
+    else if (fit === "page") fitWholePage();
+  });
+}).observe(previewScrollEl);
+
+// Ctrl and the wheel, or a pinch (which comes as the same, in small steps).
+previewScrollEl.addEventListener(
+  "wheel",
+  (e) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    const pixels = e.deltaMode === WheelEvent.DOM_DELTA_PIXEL;
+    const step = pixels && Math.abs(e.deltaY) < 50 ? -e.deltaY / 100 : -Math.sign(e.deltaY) * 0.1;
+    setZoom(zoomPercent * Math.exp(step), { x: e.clientX, y: e.clientY });
+  },
+  { passive: false },
+);
+
+function previewMiddle() {
+  const { left, top } = previewScrollEl.getBoundingClientRect();
+  return { x: left + previewScrollEl.clientWidth / 2, y: top + previewScrollEl.clientHeight / 2 };
+}
+
+/** The page at `y` and how far along it the point is, as fractions of its size. */
+function pointInPreview({ x, y }) {
+  const index = pageAt(y);
+  const r = previewEl.children[index]?.getBoundingClientRect();
+  return r?.height ? { index, x: (x - r.left) / r.width, y: (y - r.top) / r.height } : null;
+}
+
+/** Scrolls so a point from `pointInPreview` is at `at` again. */
+function returnToPoint(point, at) {
+  const r = previewEl.children[point.index].getBoundingClientRect();
+  previewScrollEl.scrollTop += r.top + point.y * r.height - at.y;
+  previewScrollEl.scrollLeft += r.left + point.x * r.width - at.x;
 }
 
 // The status line says which page is in the middle of the preview.
@@ -2165,22 +2135,30 @@ function schedulePageNumber() {
 }
 previewScrollEl.addEventListener("scroll", schedulePageNumber, { passive: true });
 
-/** The index of the page at the middle of the preview, or the first one after it; -1 for none. */
-function middlePage() {
+/** The index of the page at `y` in the window, or of the next one down; -1 for none. */
+function pageAt(y) {
   const slots = previewEl.children;
-  const view = previewScrollEl.getBoundingClientRect();
-  const middle = view.top + view.height / 2;
   let low = 0;
   let high = slots.length - 1;
   while (low < high) {
     const at = (low + high) >> 1;
-    if (slots[at].getBoundingClientRect().bottom >= middle) high = at;
+    if (slots[at].getBoundingClientRect().bottom >= y) high = at;
     else low = at + 1;
   }
   return high;
 }
 
-const shownPage = () => middlePage() + 1;
+const middlePage = () => pageAt(previewMiddle().y);
+/**
+ * The number of the page being looked at. It's the one at a point that goes down
+ * the pane as the preview is scrolled, so that the first and last pages have
+ * their turn also when several fit.
+ */
+function shownPage() {
+  const { scrollTop, scrollHeight, clientHeight } = previewScrollEl;
+  const along = scrollTop / Math.max(1, scrollHeight - clientHeight);
+  return pageAt(previewScrollEl.getBoundingClientRect().top + along * clientHeight) + 1;
+}
 
 /** Scrolls the preview to a page, by number. */
 function showPage(number) {
@@ -2190,6 +2168,22 @@ function showPage(number) {
   if (viewMode === "editor") setViewMode("both");
   const view = previewScrollEl.getBoundingClientRect();
   previewScrollEl.scrollTop += slot.getBoundingClientRect().top - view.top - 24;
+}
+
+const presenter = createPresenter({
+  pages: () =>
+    [...previewEl.children].map(({ dataset }) => ({
+      hash: dataset.hash,
+      width: Number(dataset.vbWidth),
+      height: Number(dataset.vbHeight),
+    })),
+  imageUrl: (hash, width) => pageImageUrl(`${hash}-${width}.png`),
+});
+
+async function present() {
+  if (!previewEl.children.length) return flashStatus("There are no pages to present yet.");
+  const last = await presenter.start(shownPage() - 1);
+  if (viewMode !== "editor") showPage(last + 1);
 }
 
 async function goToPage() {
@@ -2254,6 +2248,13 @@ function choosePageLayout(layout) {
    Reverse search (click preview → jump source)
    --------------------------------------------------------------------- */
 
+// The main process only lets web and mail addresses through (see electron/main.js).
+function followLink(url) {
+  if (!/^(https?|mailto):/i.test(url)) return flashStatus(`Can't open ${url}`);
+  flashStatus(`Opening ${url}`);
+  openExternal(url);
+}
+
 previewEl.addEventListener("click", async (e) => {
   const pageEl = e.target.closest(".page");
   if (!pageEl) return;
@@ -2285,7 +2286,8 @@ previewEl.addEventListener("click", async (e) => {
     console.warn("jump_from_click failed:", err);
     return;
   }
-  if (!result?.found || result.url) return;
+  if (!result?.found) return;
+  if (result.url) return followLink(result.url);
   // A link to elsewhere in the document.
   if (result.position) {
     revealInPreview(result.position);
@@ -3294,7 +3296,8 @@ commands.bind({
   "file.duplicate": { run: () => fileActions.duplicate(activePath), enabled: inFolder },
   "file.save": saveFile,
   "file.saveAs": saveFileAs,
-  "file.export": () => toggleExport(),
+  "file.export": () => exporting.toggle(),
+  "file.exportAgain": { run: exporting.again },
 
   "edit.undo": () => undo(view),
   "edit.redo": () => redo(view),
@@ -3353,6 +3356,8 @@ commands.bind({
   "view.zoomOut": () => setZoom(zoomPercent - 10),
   "view.zoomReset": () => setZoom(100),
   "view.zoomFit": fitZoom,
+  "view.zoomPage": fitWholePage,
+  "view.present": present,
   "view.single": () => choosePageLayout("single"),
   "view.spread": () => choosePageLayout("spread"),
   "view.pairs": () => choosePageLayout("pairs"),

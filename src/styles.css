@@ -1510,6 +1510,29 @@ body.sidebar-hidden .topbar {
   }
 }
 
+.preview-pane {
+  container-type: inline-size;
+}
+
+/* What's left out of the preview's toolbar as it gets narrow. */
+@container (max-width: 540px) {
+  .preview-toolbar .pane-title {
+    display: none;
+  }
+}
+
+@container (max-width: 460px) {
+  .preview-toolbar :is(.preview-target, #btn-zoom-fit span) {
+    display: none;
+  }
+}
+
+@container (max-width: 350px) {
+  .preview-toolbar #btn-zoom-reset {
+    display: none;
+  }
+}
+
 .pane-title {
   padding-left: 6px;
   font-size: 12px;

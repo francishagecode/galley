@@ -16,9 +16,12 @@ const STATE_KEYS = [
   "cursors",
   "zoom",
   "spreadZoom",
+  "fit",
+  "spreadFit",
   "pageLayout",
   "editorWidth",
   "viewMode",
+  "exported",
 ];
 
 export const THUMB_SCHEME = "galley-thumb";
