@@ -14,8 +14,10 @@ import {
 import {
   copyFile,
   mkdir,
+  mkdtemp,
   readdir,
   readFile,
+  rm,
   stat,
   unlink,
   utimes,
@@ -25,6 +27,9 @@ import os from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { GitService } from "./git.js";
+import { AccountStore } from "./git-accounts.js";
+import { GitError } from "./git-run.js";
 import { createProjectFolder, ProjectStore, THUMB_SCHEME } from "./projects.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -210,6 +215,30 @@ async function assetThumbnail(file, size) {
   return png;
 }
 
+/** A thumbnail of an image as it was in a version (see `GitService.blob`). */
+async function versionThumbnail(rev, file, size) {
+  if (!watchedRoot || !isImage(file)) return null;
+  const blob = await git.blob(watchedRoot, rev, file);
+  if (!blob) return null;
+  const cached = path.join(thumbCacheDir, `git-${blob.id}-${size}.png`);
+  const hit = await readFile(cached).catch(() => null);
+  if (hit) return hit;
+  // The engine reads images from disk.
+  const dir = await mkdtemp(path.join(os.tmpdir(), "galley-"));
+  try {
+    const copy = path.join(dir, `image${path.extname(file).toLowerCase()}`);
+    await writeFile(copy, await blob.data());
+    const png = await engine.assetPng(copy, size);
+    if (png) {
+      await mkdir(thumbCacheDir, { recursive: true });
+      await writeFile(cached, png).catch(() => {});
+    }
+    return png;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 async function pruneThumbnailCache() {
   const before = Date.now() - THUMB_CACHE_DAYS * 86400e3;
   for (const name of await readdir(thumbCacheDir).catch(() => [])) {
@@ -333,6 +362,78 @@ handle("galley:projects", (_event, method, ...args) => {
   return projectMethods[method](...args);
 });
 
+// --- Git --------------------------------------------------------------------
+
+const git = isPrimary
+  ? new GitService({
+      stateFile: path.join(app.getPath("userData"), "git.json"),
+      accounts: new AccountStore(path.join(app.getPath("userData"), "git-accounts.json")),
+      trash: (file) => shell.trashItem(file),
+      fetch: (url, options) => net.fetch(url, options),
+      onProgress: (progress) => {
+        for (const win of BrowserWindow.getAllWindows()) {
+          win.webContents.send("galley:git-progress", progress);
+        }
+      },
+    })
+  : null;
+
+// What the renderer may call. All but the first group take the project's folder
+// first.
+const GIT_METHODS = new Set([
+  ...["tools", "identity", "setIdentity", "signedIn", "signIn", "signOut", "clone", "cancel"],
+  ...["status", "isTracked", "trust", "trustOwner", "init", "setMedia", "downloadMedia"],
+  ...["commit", "undoCommit", "discard", "ignore"],
+  ...["log", "commitFiles", "diff", "restoreFile", "restoreAll", "revert", "tag", "deleteTag"],
+  ...["branches", "switchBranch", "createBranch", "renameBranch", "deleteBranch", "merge"],
+  ...["conflict", "resolve", "finishMerge", "abortMerge"],
+  ...["setRemote", "fetchRemote", "mergeUpstream", "push", "createOnGitHub"],
+]);
+
+// Failures come back as { error } with what the renderer needs to help: what
+// kind it is, Git's own words, the server it was about.
+ipcMain.handle("galley:git", async (event, method, ...args) => {
+  try {
+    if (!GIT_METHODS.has(method)) throw new Error(`unknown method: ${method}`);
+    const value = await git[method](...args);
+    if (method === "status") watchGitDir(event.sender, value.gitDir ?? null);
+    return { value };
+  } catch (e) {
+    if (!(e instanceof GitError)) console.warn(`git ${method} failed:`, e);
+    const { code = "failed", message = String(e), detail, files, host, signedInAs } = e;
+    return { error: { code, message, detail, files, host, signedInAs } };
+  }
+});
+
+// Commits, switches and fetches made in another program show up as changes in
+// Git's own folder, which the project's watcher skips along with everything
+// else hidden.
+let gitWatcher = null;
+let gitWatched = null;
+function watchGitDir(sender, dir) {
+  if (dir === gitWatched) return;
+  gitWatcher?.close();
+  gitWatcher = null;
+  gitWatched = dir;
+  if (!dir) return;
+  let timer = null;
+  try {
+    gitWatcher = watch(dir, (_type, name) => {
+      if (!name || !/^([A-Z_]*HEAD|index|packed-refs|config)$/.test(name)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!sender.isDestroyed()) sender.send("galley:git-changed");
+      }, 150);
+    });
+    gitWatcher.on("error", () => {
+      gitWatcher?.close();
+      gitWatched = null;
+    });
+  } catch {
+    gitWatched = null;
+  }
+}
+
 // --- Watching ---------------------------------------------------------------
 
 // Folders the engine's file listing skips, plus hidden files and the leftovers
@@ -451,16 +552,24 @@ function registerProtocols() {
   });
 
   // galley-asset://localhost/thumb?path=<file>&size=<px>&v=<modified>
+  // galley-asset://localhost/version?rev=<commit>&path=<file>&size=<px>
   protocol.handle(ASSET_SCHEME, async (request) => {
     const url = new URL(request.url);
     const file = url.searchParams.get("path");
     const size = Math.round(
       Math.min(2048, Math.max(16, Number(url.searchParams.get("size")) || 256)),
     );
-    const png = file ? await assetThumbnail(file, size).catch(() => null) : null;
+    const rev = url.pathname === "/version" ? url.searchParams.get("rev") : null;
+    const drawn = rev ? versionThumbnail(rev, file ?? "", size) : assetThumbnail(file ?? "", size);
+    const png = await drawn.catch(() => null);
     if (!png) return new Response(null, { status: 404 });
+    // "HEAD" and the sides of a conflict don't stay the same image.
+    const lasting = !rev || /^[0-9a-f]{40,64}$/.test(rev);
     return new Response(png, {
-      headers: { "content-type": "image/png", "cache-control": "max-age=31536000, immutable" },
+      headers: {
+        "content-type": "image/png",
+        "cache-control": lasting ? "max-age=31536000, immutable" : "no-store",
+      },
     });
   });
 

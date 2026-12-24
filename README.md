@@ -17,6 +17,39 @@ accessibility elements, which the CLI keeps behind `--features`, are always
 on. Exports cover PDF (including PDF/A and PDF/UA), PNG, SVG, HTML and
 bundles.
 
+## Git
+
+The sidebar's **Git** tab keeps a project's versions, without a terminal:
+
+- **Commit** what changed, with a message or the suggested one. Untick a file to
+  leave it for later.
+- **Versions** shows every commit and what it changed, word by word, images
+  included. Go back to one, restore a single file, undo one commit, or name it
+  ("Sent to the publisher").
+- **Branches**: make, switch, merge, rename and delete them. When both sides
+  changed the same lines, Galley shows them next to each other to choose from.
+- **Publish** to a new GitHub repository, or an empty one on any server. From
+  then on one button gets new commits and sends yours. Galley always merges: it
+  never rebases, and never force-pushes.
+- **Clone** a repository from the home screen.
+
+Images and other media can be kept in three ways, chosen when a project starts
+and changed later under **⋯ > Repository Settings**:
+
+| Media         | What happens                                                                          |
+| ------------- | ------------------------------------------------------------------------------------- |
+| With the text | In the repository like everything else. Right for most projects.                      |
+| In Git LFS    | Git keeps a small stand-in, and the server stores the file. For large files.          |
+| Not in Git    | New media stays on this computer. Media that's in the repository already stays there. |
+
+The choice is written to the project's `.gitattributes` or `.gitignore`, so it
+holds for everyone who works on it, with or without Galley.
+
+This uses the [Git](https://git-scm.com/downloads) on your computer (2.28 or
+newer), and [Git LFS](https://git-lfs.com) if you choose that. SSH keys and
+credential helpers you've set up keep working. Otherwise Galley asks for a token
+and keeps it in the system's keychain, or only until it closes if there is none.
+
 ## Install
 
 Download the latest release from the
@@ -39,6 +72,7 @@ npm install
 npm run native     # build the Rust engine as a Node module (once, and after Rust changes)
 npm run dev        # run with a hot-reloading UI
 npm run dist       # build installers for this platform into release/
+npm test           # test the Git integration (needs Git; Git LFS for some)
 ```
 
 ## Layout
@@ -50,6 +84,7 @@ npm run dist       # build installers for this platform into release/
 | `engine/`   | Rust: Typst compiling, page rasterization, click-to-source, export |
 | `native/`   | Rust: the engine as a Node native module (`native/galley.node`)    |
 | `build/`    | App icons for packaging                                            |
+| `tests/`    | Tests of the Git integration, against real repositories            |
 
 The preview shows each page as a PNG rendered by the engine at the exact
 device-pixel size it's displayed at, served over the `galley-page:` protocol.

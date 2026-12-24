@@ -3,7 +3,8 @@
 // Shown at launch when nothing was open, and on top of the open project when
 // asked for, with a way back to it.
 
-import { createProject, open, paths, projects, reveal, ask } from "./platform.js";
+import { createProject, git, open, paths, projects, reveal, ask } from "./platform.js";
+import { check, h } from "./dom.js";
 import { TEMPLATES } from "./templates.js";
 import { showContextMenu, fuzzyScore, timeAgo } from "./ui.js";
 
@@ -57,6 +58,13 @@ const ACTIONS = [
     detail: "A single .typ file",
     keys: "Ctrl O",
     icon: ICONS.file,
+  },
+  {
+    id: "home-clone",
+    title: "Clone",
+    detail: "A Git repository",
+    keys: "",
+    icon: '<svg viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
   },
   {
     id: "home-scratch",
@@ -116,9 +124,18 @@ function buildHome() {
 /**
  * Builds the projects screen. The callbacks open things; `openProject` gets a
  * record from `projects.list()` (or `{ kind, id }` for a new project), and
- * `goBack` returns to the project that's still open underneath.
+ * `goBack` returns to the project that's still open underneath. `settings` has
+ * whether new projects are tracked with Git, and how they keep media.
  */
-export function createHome({ openProject, openFolder, openFile, openScratch, goBack }) {
+export function createHome({
+  openProject,
+  openFolder,
+  openFile,
+  openScratch,
+  cloneProject,
+  goBack,
+  settings,
+}) {
   const homeEl = buildHome();
   const searchEl = document.getElementById("home-search");
   const pinnedWrap = document.getElementById("home-pinned-wrap");
@@ -136,6 +153,7 @@ export function createHome({ openProject, openFolder, openFile, openScratch, goB
   document.getElementById("home-new").addEventListener("click", () => newProject());
   document.getElementById("home-open-folder").addEventListener("click", () => openFolder());
   document.getElementById("home-open-file").addEventListener("click", () => openFile());
+  document.getElementById("home-clone").addEventListener("click", () => cloneProject());
   document.getElementById("home-scratch").addEventListener("click", () => openScratch());
 
   searchEl.addEventListener("input", render);
@@ -389,6 +407,32 @@ export function createHome({ openProject, openFolder, openFile, openScratch, goB
     scrim.appendChild(dialog);
     document.body.appendChild(scrim);
 
+    // Git, when there is one: on or off, and how to keep images.
+    const track = check("Keep its versions with Git", settings.gitNewProjects);
+    const media = h(
+      "select",
+      { "aria-label": "Images and other media" },
+      h("option", { value: "git" }, "Images with the text"),
+      h("option", { value: "lfs" }, "Images in Git LFS"),
+      h("option", { value: "local" }, "Images not in Git"),
+    );
+    media.value = settings.gitMedia;
+    const gitRow = h("div", { class: "git-new-project", hidden: true }, track, media);
+    track.input.addEventListener("change", () => (media.hidden = !track.input.checked));
+    media.hidden = !track.input.checked;
+    dialog.querySelector(".modal-error").before(gitRow);
+    git("tools").then(
+      (tools) => {
+        gitRow.hidden = !tools.git;
+        if (tools.lfs) return;
+        const lfs = media.querySelector("[value=lfs]");
+        lfs.disabled = true;
+        lfs.textContent += " (not installed)";
+        if (media.value === "lfs" || !media.value) media.value = "git";
+      },
+      (e) => console.warn("looking for Git failed:", e),
+    );
+
     const grid = dialog.querySelector(".template-grid");
     const nameEl = dialog.querySelector("input[name=name]");
     const pathEl = dialog.querySelector(".location-path");
@@ -473,6 +517,7 @@ export function createHome({ openProject, openFolder, openFile, openScratch, goB
       submit.disabled = true;
       try {
         const root = await createProject({ parent, name: nameEl.value, files: template.files });
+        if (!gitRow.hidden && track.input.checked) await startTracking(root, media.value);
         try {
           localStorage.setItem(PARENT_KEY, parent);
         } catch {}
@@ -489,6 +534,22 @@ export function createHome({ openProject, openFolder, openFile, openScratch, goB
     choose(template);
     nameEl.focus();
     nameEl.select();
+  }
+
+  /** Tracks a new project with Git; it's there without, so failing only warns. */
+  async function startTracking(root, media) {
+    try {
+      // In a folder that's in a repository already, it's part of that one.
+      if (await git("isTracked", root)) return;
+      await git("init", root, { media, message: `Start ${root.split(/[\\/]/).pop()}` });
+    } catch (e) {
+      await ask({
+        type: "warning",
+        message: "The project was made, but Git couldn't start in it.",
+        detail: e.message,
+        buttons: ["OK"],
+      });
+    }
   }
 
   return {

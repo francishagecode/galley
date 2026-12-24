@@ -18,6 +18,12 @@ contextBridge.exposeInMainWorld("galley", {
   paths: () => ipcRenderer.invoke("galley:paths"),
   createProject: (options) => call("galley:create-project", options),
   projects: (method, ...args) => call("galley:projects", method, ...args),
+  // { value } or { error }: an Error's extra fields don't survive the bridge, so
+  // src/platform.js makes one from it.
+  git: (method, ...args) => ipcRenderer.invoke("galley:git", method, ...args),
+  onGitProgress: (callback) =>
+    ipcRenderer.on("galley:git-progress", (_event, progress) => callback(progress)),
+  onGitChanged: (callback) => ipcRenderer.on("galley:git-changed", () => callback()),
   watch: (root) => ipcRenderer.invoke("galley:watch", root),
   onFilesChanged: (callback) =>
     ipcRenderer.on("galley:files-changed", (_event, change) => callback(change)),
