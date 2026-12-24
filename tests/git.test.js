@@ -1,4 +1,4 @@
-// Tests electron/git.js against the system's Git, with repositories in a
+// Tests host/git.js against the system's Git, with repositories in a
 // temporary folder: `npm test`.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -8,7 +8,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
-import { GitService, normalizeAddress, parseAddress } from "../electron/git.js";
+import { GitService, normalizeAddress, parseAddress } from "../host/git.js";
+import { serveGit } from "./git-server.js";
 
 const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "galley-git-")));
 const PNG = Buffer.from(
@@ -640,48 +641,11 @@ describe("a server", () => {
     const root = path.dirname(remote());
     sh(path.join(root, "book.git"), "config", "http.receivepack", "true");
     const seen = [];
-    const server = http.createServer((request, response) => {
-      const auth = request.headers.authorization;
-      seen.push(auth);
-      const [user, secret] = Buffer.from(auth?.split(" ")[1] ?? "", "base64")
-        .toString()
-        .split(":");
-      if (user !== "ada" || secret !== "t0ken'$(x)") {
-        response.writeHead(401, { "www-authenticate": 'Basic realm="x"' }).end();
-        return;
-      }
-      const url = new URL(request.url, "http://x");
-      const cgi = spawn("git", ["http-backend"], {
-        env: {
-          ...process.env,
-          GIT_PROJECT_ROOT: root,
-          GIT_HTTP_EXPORT_ALL: "1",
-          PATH_INFO: url.pathname,
-          QUERY_STRING: url.search.slice(1),
-          REQUEST_METHOD: request.method,
-          CONTENT_TYPE: request.headers["content-type"] ?? "",
-          HTTP_CONTENT_ENCODING: request.headers["content-encoding"] ?? "",
-          REMOTE_USER: user,
-        },
-      });
-      request.pipe(cgi.stdin);
-      const out = [];
-      cgi.stdout.on("data", (chunk) => out.push(chunk));
-      cgi.on("close", () => {
-        const all = Buffer.concat(out);
-        const split = all.indexOf("\r\n\r\n");
-        const headers = all.subarray(0, split).toString().split("\r\n");
-        for (const line of headers) {
-          const [name, value] = line.split(/: (.*)/);
-          if (name.toLowerCase() === "status") response.statusCode = parseInt(value, 10);
-          else response.setHeader(name, value);
-        }
-        response.end(all.subarray(split + 4));
-      });
+    const { host, close } = await serveGit(root, {
+      onRequest: (request) => seen.push(request.headers.authorization),
+      allow: ({ user, secret }) => user === "ada" && secret === "t0ken'$(x)",
     });
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    t.after(() => server.close());
-    const host = `127.0.0.1:${server.address().port}`;
+    t.after(close);
     const url = `http://${host}/book.git`;
 
     const git = service();

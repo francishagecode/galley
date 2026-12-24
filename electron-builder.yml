@@ -11,6 +11,7 @@ directories:
 files:
   - package.json
   - electron/**
+  - host/**
   - dist/**
   - "!dist/**/*.map"
   - native/galley.node

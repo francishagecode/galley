@@ -38,11 +38,11 @@ The sidebar's **Git** tab keeps a project's versions, without a terminal:
 Images and other media can be kept in three ways, chosen when a project starts
 and changed later under **⋯ > Repository Settings**:
 
-| Media         | What happens                                                                          |
-| ------------- | ------------------------------------------------------------------------------------- |
-| With the text | In the repository like everything else. Right for most projects.                      |
-| In Git LFS    | Git keeps a small stand-in, and the server stores the file. For large files.          |
-| Not in Git    | New media stays on this computer. Media that's in the repository already stays there. |
+| Media         | What happens                                                                        |
+| ------------- | ----------------------------------------------------------------------------------- |
+| With the text | In the repository like everything else. Right for most projects.                    |
+| In Git LFS    | Git keeps a small stand-in, and the server stores the file. For large files.        |
+| Not in Git    | New media stays on this device. Media that's in the repository already stays there. |
 
 The choice is written to the project's `.gitattributes` or `.gitignore`, so it
 holds for everyone who works on it, with or without Galley.

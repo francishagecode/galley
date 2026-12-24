@@ -1,18 +1,21 @@
 // Galley's Electron main process: one window running the frontend in src/,
 // with the Rust Typst engine (engine/, bound in native/) doing compiles and
 // page rendering off the main thread.
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  net,
+  protocol,
+  safeStorage,
+  screen,
+  shell,
+} from "electron";
 import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs";
 import {
-  constants as fsConstants,
-  readdirSync,
-  readFileSync,
-  statSync,
-  watch,
-  writeFileSync,
-} from "node:fs";
-import {
-  copyFile,
   mkdir,
   mkdtemp,
   readdir,
@@ -27,10 +30,9 @@ import os from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { GitService } from "./git.js";
-import { AccountStore } from "./git-accounts.js";
-import { GitError } from "./git-run.js";
-import { createProjectFolder, ProjectStore, THUMB_SCHEME } from "./projects.js";
+import { isImage } from "../host/assets.js";
+import { Backend } from "../host/backend.js";
+import { createProjectFolder } from "../host/projects.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(here, "../dist");
@@ -44,10 +46,46 @@ const { Engine } = createRequire(import.meta.url)("../native/galley.node");
 // Cheap to create: the engine starts its own threads, and font discovery runs
 // on them.
 const engine = isPrimary ? new Engine(`galley/${app.getVersion()}`) : null;
-const projects = isPrimary ? new ProjectStore(app.getPath("userData")) : null;
 
-// Thumbnails of the open project's images, for the resources panel.
+// Thumbnails of recent projects, and of the open project's images.
+const THUMB_SCHEME = "galley-thumb";
 const ASSET_SCHEME = "galley-asset";
+
+// Everything that isn't about Electron is shared with the Android app.
+const backend = isPrimary
+  ? new Backend({
+      dataDir: app.getPath("userData"),
+      engine: {
+        async invoke(command, args) {
+          return JSON.parse(await engine.invoke(command, JSON.stringify(args)));
+        },
+        async writePage(name, file) {
+          const png = await engine.pagePng(name);
+          if (png) await writeFile(file, png);
+          return Boolean(png);
+        },
+      },
+      vault: {
+        // On some Linux setups there's no keychain, and "encrypted" means with
+        // a password that's the same everywhere.
+        available: () =>
+          safeStorage.isEncryptionAvailable() &&
+          (process.platform !== "linux" ||
+            safeStorage.getSelectedStorageBackend() !== "basic_text"),
+        encrypt: (text) => safeStorage.encryptString(text).toString("base64"),
+        decrypt: (text) => safeStorage.decryptString(Buffer.from(text, "base64")),
+      },
+      trash: (file) => shell.trashItem(file),
+      fetch: (url, options) => net.fetch(url, options),
+      thumbUrl: (name, version) => `${THUMB_SCHEME}://localhost/${name}?v=${version}`,
+      onOpened: (file) => app.addRecentDocument(file),
+      onGitProgress(progress) {
+        for (const win of BrowserWindow.getAllWindows()) {
+          win.webContents.send("galley:git-progress", progress);
+        }
+      },
+    })
+  : null;
 
 // The built app is served from app://galley/ rather than file:// so it gets a
 // stable origin (for localStorage) and a real Content-Security-Policy.
@@ -96,96 +134,7 @@ ipcMain.handle("galley:take-launch-target", () => {
   return target;
 });
 
-// --- Commands ---------------------------------------------------------------
-
-// File I/O is plain Node; everything else goes to the engine as JSON.
-const nodeCommands = {
-  read_file_text: ({ path }) => readFile(path, "utf8"),
-  write_file_text: ({ path, content }) => writeFile(path, content),
-  import_assets: ({ root, folder, paths }) => importAssets(root, folder, paths),
-  write_asset: ({ root, folder, name, data }) => writeAsset(root, folder, name, data),
-  trash_file: async ({ path: file }) => {
-    if (!inOpenProject(file)) throw new Error("Only files in the open project can be removed.");
-    await shell.trashItem(file);
-  },
-};
-
-// --- Project images -----------------------------------------------------------
-
-// What Typst can show as an image, and so what the resources panel lists.
-const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".pdf"]);
-const isImage = (file) => IMAGE_EXTENSIONS.has(path.extname(file).toLowerCase());
-
-const isInside = (file, dir) => {
-  const rel = path.relative(dir, path.resolve(file));
-  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
-};
-
-/** Whether `file` is under the folder the window has open (and watches). */
-const inOpenProject = (file) => Boolean(watchedRoot) && isInside(file, watchedRoot);
-
-/** The folder for new images: `folder` under the open project. */
-function assetFolder(root, folder) {
-  if (!watchedRoot || path.resolve(root) !== path.resolve(watchedRoot)) {
-    throw new Error("Images can only be added to the open project.");
-  }
-  const dir = path.resolve(root, folder || "images");
-  if (dir !== path.resolve(root) && !isInside(dir, root)) {
-    throw new Error("Images go in a folder of the project.");
-  }
-  return dir;
-}
-
-/**
- * A path in `dir` for a file named `name`: that name if it's free, or already
- * holds exactly `data`; otherwise `name-2.png`, `name-3.png`, ….
- */
-async function freePath(dir, name, data) {
-  const ext = path.extname(name);
-  const base = path.basename(name, ext);
-  for (let i = 1; ; i++) {
-    const candidate = path.join(dir, i === 1 ? name : `${base}-${i}${ext}`);
-    const existing = await readFile(candidate).catch((e) => (e.code === "ENOENT" ? null : e));
-    if (existing === null) return { path: candidate, exists: false };
-    if (Buffer.isBuffer(existing) && data && existing.equals(data)) {
-      return { path: candidate, exists: true };
-    }
-  }
-}
-
-/**
- * Copies image files into the project's `folder` (images already in the
- * project stay where they are). Resolves to where each one is now.
- */
-async function importAssets(root, folder, files) {
-  const dir = assetFolder(root, folder);
-  const out = [];
-  for (const file of files ?? []) {
-    if (!isImage(file)) continue;
-    if (isInside(file, root)) {
-      out.push(path.resolve(file));
-      continue;
-    }
-    const data = await readFile(file);
-    await mkdir(dir, { recursive: true });
-    const dest = await freePath(dir, path.basename(file), data);
-    if (!dest.exists) await copyFile(file, dest.path, fsConstants.COPYFILE_EXCL);
-    out.push(dest.path);
-  }
-  return out;
-}
-
-/** Saves image bytes (a pasted screenshot, say) as `folder/name`; resolves to its path. */
-async function writeAsset(root, folder, name, data) {
-  const dir = assetFolder(root, folder);
-  name = path.basename(String(name ?? ""));
-  if (!isImage(name)) throw new Error("That isn't an image Typst can show.");
-  const bytes = Buffer.from(data);
-  await mkdir(dir, { recursive: true });
-  const dest = await freePath(dir, name, bytes);
-  if (!dest.exists) await writeFile(dest.path, bytes, { flag: "wx" });
-  return dest.path;
-}
+// --- Thumbnails of images ---------------------------------------------------
 
 // Thumbnails are cached on disk by file, size and modification time, and
 // forgotten when they haven't been used for a couple of months.
@@ -193,7 +142,7 @@ const thumbCacheDir = path.join(app.getPath("userData"), "asset-thumbnails");
 const THUMB_CACHE_DAYS = 60;
 
 async function assetThumbnail(file, size) {
-  if (!inOpenProject(file) || !isImage(file)) return null;
+  if (!backend.isOpenFile(file) || !isImage(file)) return null;
   const info = await stat(file).catch(() => null);
   if (!info?.isFile()) return null;
   const key = createHash("sha1")
@@ -217,8 +166,8 @@ async function assetThumbnail(file, size) {
 
 /** A thumbnail of an image as it was in a version (see `GitService.blob`). */
 async function versionThumbnail(rev, file, size) {
-  if (!watchedRoot || !isImage(file)) return null;
-  const blob = await git.blob(watchedRoot, rev, file);
+  if (!backend.openRoot || !isImage(file)) return null;
+  const blob = await backend.git.blob(backend.openRoot, rev, file);
   if (!blob) return null;
   const cached = path.join(thumbCacheDir, `git-${blob.id}-${size}.png`);
   const hit = await readFile(cached).catch(() => null);
@@ -248,17 +197,29 @@ async function pruneThumbnailCache() {
   }
 }
 
-// Errors come back as { error } rather than a rejection so the renderer gets
-// the plain message instead of Electron's "Error invoking remote method" text.
-ipcMain.handle("galley:invoke", async (_event, command, args = {}) => {
-  try {
-    const value = nodeCommands[command]
-      ? await nodeCommands[command](args)
-      : JSON.parse(await engine.invoke(command, JSON.stringify(args)));
-    return { value };
-  } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) };
-  }
+// --- Commands ---------------------------------------------------------------
+
+// Like ipcMain.handle, but errors come back as { error } rather than a
+// rejection, so the renderer gets the plain message instead of Electron's
+// "Error invoking remote method" text.
+function handle(channel, fn) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    try {
+      return { value: await fn(event, ...args) };
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
+  });
+}
+
+handle("galley:invoke", (_event, command, args) => backend.invoke(command, args));
+handle("galley:create-project", (_event, options) => createProjectFolder(options));
+handle("galley:projects", (_event, method, ...args) => backend.projects(method, ...args));
+
+ipcMain.handle("galley:git", async (event, method, ...args) => {
+  const result = await backend.callGit(method, ...args);
+  if (method === "status" && result.value) watchGitDir(event.sender, result.value.gitDir ?? null);
+  return result;
 });
 
 // A path, an array of paths with `multiple`, or null when cancelled.
@@ -323,87 +284,6 @@ ipcMain.handle("galley:paths", () => ({
   documents: app.getPath("documents"),
   home: os.homedir(),
 }));
-
-// Like ipcMain.handle, but errors come back as { error } rather than a
-// rejection, so the renderer gets the plain message (see galley:invoke).
-function handle(channel, fn) {
-  ipcMain.handle(channel, async (event, ...args) => {
-    try {
-      return { value: await fn(event, ...args) };
-    } catch (e) {
-      return { error: e instanceof Error ? e.message : String(e) };
-    }
-  });
-}
-
-handle("galley:create-project", (_event, options) => createProjectFolder(options));
-
-// --- Projects ---------------------------------------------------------------
-
-// Thumbnails are the first page at card size, rasterized by the engine from
-// the last compile (so the renderer only names the page) and kept on disk.
-const THUMB_WIDTH = 480;
-
-const projectMethods = {
-  list: () => projects.list(),
-  open: (target) => projects.open(target),
-  session: () => projects.session(),
-  close: () => projects.close(),
-  update: (id, patch) => projects.update(id, patch),
-  remove: (id) => projects.remove(id),
-  thumbnail: async (id, pageHash) => {
-    if (!/^[0-9a-f]{32}$/.test(pageHash)) return;
-    projects.saveThumbnail(id, await engine.pagePng(`${pageHash}-${THUMB_WIDTH}.png`));
-  },
-};
-
-handle("galley:projects", (_event, method, ...args) => {
-  if (!Object.hasOwn(projectMethods, method)) throw new Error(`unknown method: ${method}`);
-  return projectMethods[method](...args);
-});
-
-// --- Git --------------------------------------------------------------------
-
-const git = isPrimary
-  ? new GitService({
-      stateFile: path.join(app.getPath("userData"), "git.json"),
-      accounts: new AccountStore(path.join(app.getPath("userData"), "git-accounts.json")),
-      trash: (file) => shell.trashItem(file),
-      fetch: (url, options) => net.fetch(url, options),
-      onProgress: (progress) => {
-        for (const win of BrowserWindow.getAllWindows()) {
-          win.webContents.send("galley:git-progress", progress);
-        }
-      },
-    })
-  : null;
-
-// What the renderer may call. All but the first group take the project's folder
-// first.
-const GIT_METHODS = new Set([
-  ...["tools", "identity", "setIdentity", "signedIn", "signIn", "signOut", "clone", "cancel"],
-  ...["status", "isTracked", "trust", "trustOwner", "init", "setMedia", "downloadMedia"],
-  ...["commit", "undoCommit", "discard", "ignore"],
-  ...["log", "commitFiles", "diff", "restoreFile", "restoreAll", "revert", "tag", "deleteTag"],
-  ...["branches", "switchBranch", "createBranch", "renameBranch", "deleteBranch", "merge"],
-  ...["conflict", "resolve", "finishMerge", "abortMerge"],
-  ...["setRemote", "fetchRemote", "mergeUpstream", "push", "createOnGitHub"],
-]);
-
-// Failures come back as { error } with what the renderer needs to help: what
-// kind it is, Git's own words, the server it was about.
-ipcMain.handle("galley:git", async (event, method, ...args) => {
-  try {
-    if (!GIT_METHODS.has(method)) throw new Error(`unknown method: ${method}`);
-    const value = await git[method](...args);
-    if (method === "status") watchGitDir(event.sender, value.gitDir ?? null);
-    return { value };
-  } catch (e) {
-    if (!(e instanceof GitError)) console.warn(`git ${method} failed:`, e);
-    const { code = "failed", message = String(e), detail, files, host, signedInAs } = e;
-    return { error: { code, message, detail, files, host, signedInAs } };
-  }
-});
 
 // Commits, switches and fetches made in another program show up as changes in
 // Git's own folder, which the project's watcher skips along with everything
@@ -518,11 +398,10 @@ function watchTree(root, onChange) {
 // The window watches the folder it has open, so edits made outside Galley (in
 // another editor, by git, by a script) reach it. Null stops watching.
 let projectWatcher = null;
-let watchedRoot = null;
 ipcMain.handle("galley:watch", (event, root) => {
   projectWatcher?.close();
   projectWatcher = null;
-  watchedRoot = root ? path.resolve(root) : null;
+  backend.openRoot = root ? path.resolve(root) : null;
   if (!root) return;
   const sender = event.sender;
   projectWatcher = watchTree(root, (paths, restructured) => {
@@ -543,7 +422,7 @@ function registerProtocols() {
   });
 
   protocol.handle(THUMB_SCHEME, async (request) => {
-    const file = projects.thumbPath(new URL(request.url).pathname.slice(1));
+    const file = backend.projectStore.thumbPath(new URL(request.url).pathname.slice(1));
     const png = file && (await readFile(file).catch(() => null));
     if (!png) return new Response(null, { status: 404 });
     return new Response(png, {
@@ -711,7 +590,7 @@ app.on("second-instance", (_event, argv, workingDirectory) => {
 });
 
 app.on("window-all-closed", () => app.quit());
-app.on("will-quit", () => projects?.flush());
+app.on("will-quit", () => backend?.projectStore.flush());
 
 app.whenReady().then(() => {
   if (!isPrimary) return;

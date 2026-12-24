@@ -1,0 +1,29 @@
+[package]
+name = "galley-android"
+version = "0.1.0"
+description = "The Android app's native side: Galley's Typst engine, files, programs and the web"
+authors = ["Francis Hage"]
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# Git's way to the web on Android (see src/bin/git-remote-http.rs).
+[[bin]]
+name = "git-remote-http"
+path = "src/bin/git-remote-http.rs"
+
+[dependencies]
+galley-engine = { path = "../../engine", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+base64 = "0.22"
+# HTTPS without OpenSSL; the certificates come from the system (see src/web.rs).
+ureq = "3"
+libc = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni-sys = "0.4"
+
+[dev-dependencies]
+tiny_http = "0.12"

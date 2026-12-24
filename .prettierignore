@@ -3,3 +3,5 @@ dist
 target
 release
 package-lock.json
+android/**/build
+android/.gradle

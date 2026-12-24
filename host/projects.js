@@ -2,7 +2,6 @@
 // the state to reopen it as it was left, and a thumbnail of its first page.
 // Kept as JSON in the app's user-data folder, written shortly after each
 // change and on quit.
-import { app } from "electron";
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -18,12 +17,17 @@ const STATE_KEYS = [
   "pageLayout",
   "editorWidth",
   "viewMode",
+  "places",
 ];
 
-export const THUMB_SCHEME = "galley-thumb";
-
 export class ProjectStore {
-  constructor(dir) {
+  /**
+   * `thumbUrl(name, version)` is where the window finds a thumbnail, and
+   * `onOpened(path)` is told of each project as it's opened.
+   */
+  constructor(dir, { thumbUrl, onOpened = () => {} }) {
+    this.thumbUrl = thumbUrl;
+    this.onOpened = onOpened;
     this.file = path.join(dir, "projects.json");
     this.thumbDir = path.join(dir, "thumbnails");
     this.data = this.#load();
@@ -78,9 +82,7 @@ export class ProjectStore {
       ...p,
       exists,
       location: where.startsWith(home + path.sep) ? "~" + where.slice(home.length) : where,
-      thumb: p.thumbAt
-        ? `${THUMB_SCHEME}://localhost/${this.thumbName(p.id)}?v=${p.thumbAt}`
-        : null,
+      thumb: p.thumbAt ? this.thumbUrl(this.thumbName(p.id), p.thumbAt) : null,
     };
   }
 
@@ -114,7 +116,7 @@ export class ProjectStore {
     this.data.session = id;
     this.#trim();
     this.#changed();
-    app.addRecentDocument(id);
+    this.onOpened(id);
     return this.#describe(p, true);
   }
 
@@ -149,12 +151,31 @@ export class ProjectStore {
     await rm(path.join(this.thumbDir, this.thumbName(id)), { force: true });
   }
 
-  async saveThumbnail(id, png) {
+  /** `write(file)` writes the picture there; it resolves to whether it did. */
+  async saveThumbnail(id, write) {
     const p = this.#find(id);
-    if (!p || !png) return;
+    if (!p) return;
     await mkdir(this.thumbDir, { recursive: true });
-    await writeFile(path.join(this.thumbDir, this.thumbName(id)), png);
+    if (!(await write(path.join(this.thumbDir, this.thumbName(id))))) return;
     p.thumbAt = Date.now();
+    this.#changed();
+  }
+
+  /** Moves a project's record along when its folder or file is renamed. */
+  async rename(id, to) {
+    const p = this.#find(id);
+    if (!p) return;
+    this.data.projects = this.data.projects.filter((q) => q.id !== to);
+    await rm(path.join(this.thumbDir, this.thumbName(id)), { force: true });
+    const moved = (file) =>
+      file && file.startsWith(id + path.sep) ? to + file.slice(id.length) : file;
+    p.id = to;
+    p.name = path.basename(to);
+    p.thumbAt = 0;
+    p.entry = moved(p.entry);
+    p.state.activePath = moved(p.state.activePath);
+    delete p.state.places;
+    if (this.data.session === id) this.data.session = to;
     this.#changed();
   }
 

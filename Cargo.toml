@@ -1,5 +1,5 @@
 [workspace]
-members = ["engine", "native"]
+members = ["engine", "native", "android/native"]
 resolver = "2"
 
 # Build dependencies at full optimization even in dev mode. typst's hot paths

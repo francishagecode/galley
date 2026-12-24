@@ -119,7 +119,7 @@ export class GitService {
    */
   async #git(root, args, { ok = [0], env, info, ...options } = {}) {
     const { bin } = this.tool ?? (await this.#findTool());
-    if (!bin) throw new GitError("no-git", "Git isn't installed on this computer.");
+    if (!bin) throw new GitError("no-git", "Git isn't installed on this device.");
     const cwd = root ?? os.homedir();
     const result = await run(bin, args, { cwd, env: gitEnv(env), ...options });
     if (!ok.includes(result.code)) throw explain(result, info);
@@ -430,7 +430,7 @@ export class GitService {
   /**
    * How media is kept: `mode`, whether Git LFS is `installed`, how many LFS
    * files still have to be downloaded (`missing`), and how many images are
-   * only on this computer (`localOnly`).
+   * only on this device (`localOnly`).
    */
   async #media(root, tool = this.tool) {
     let mode = await writtenMode(root);
@@ -468,7 +468,7 @@ export class GitService {
 
   async #setUpLfs(root) {
     const tool = await this.#findTool();
-    if (!tool.lfs) throw new GitError("no-lfs", "Git LFS isn't installed on this computer.");
+    if (!tool.lfs) throw new GitError("no-lfs", "Git LFS isn't installed on this device.");
     await this.#git(root, ["lfs", "install", "--local"]);
   }
 
@@ -559,7 +559,7 @@ export class GitService {
       if (!(await exists(ignore))) await writeFile(ignore, DEFAULT_IGNORE);
       if (media === "lfs") await this.#setUpLfs(root);
       await writeMode(root, media);
-      // Set up here just now, so whatever would run came from this computer.
+      // Set up here just now, so whatever would run came from this device.
       this.#remember("trusted", (await this.#repo(root)).gitDir);
       if (!message || !(await this.#hasIdentity(root))) return { committed: false };
       await this.#git(root, ["add", "--all"]);
@@ -705,7 +705,7 @@ export class GitService {
     });
   }
 
-  /** Leaves a new file out of Git, on this computer only. */
+  /** Leaves a new file out of Git, on this device only. */
   ignore(root, { path: file }) {
     return this.#exclusive(async () => {
       const repo = await this.#open(root);

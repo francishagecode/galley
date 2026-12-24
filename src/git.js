@@ -1,5 +1,5 @@
 // Git in the window: the sidebar's Git panel, the branch button in the title
-// bar, and what their buttons do. The work itself happens in electron/git.js;
+// bar, and what their buttons do. The work itself happens in host/git.js;
 // this keeps `status` (what it says about the open project) current, and shows
 // it. Dialogs are in git-dialogs.js, the versions window in versions.js.
 
@@ -333,7 +333,7 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
   }
 
   /**
-   * Puts this computer and the server in step: gets what's new there, merges
+   * Puts this device and the server in step: gets what's new there, merges
    * it, and sends what's new here.
    */
   async function sync() {
@@ -737,7 +737,7 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
           [
             status.version
               ? `Git ${status.version} is too old: Galley needs 2.28 or newer. `
-              : "Git isn't installed on this computer. ",
+              : "Git isn't installed on this device. ",
             link(GIT_DOWNLOAD, "Get Git"),
           ],
           button("Check Again", refresh),
@@ -1011,7 +1011,7 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
         h(
           "p",
           { class: "git-note" },
-          `${plural(media.localOnly, "media file")} only on this computer. `,
+          `${plural(media.localOnly, "media file")} only on this device. `,
           h(
             "button",
             { type: "button", class: "link-button", on: { click: repositorySettings } },

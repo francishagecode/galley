@@ -168,7 +168,7 @@ const PAGES = [
             key: "gitMedia",
             title: "Images and other media",
             description:
-              "With the text is simplest. Git LFS is for large files. Not in Git keeps them on this computer only. For a project you have, change it in its repository settings.",
+              "With the text is simplest. Git LFS is for large files. Not in Git keeps them on this device only. For a project you have, change it in its repository settings.",
             control: "select",
             options: { git: "With the text", lfs: "In Git LFS", local: "Not in Git" },
           },
@@ -185,7 +185,7 @@ const PAGES = [
           {
             git: "accounts",
             title: "Signed in to",
-            description: "Galley asks when a server needs it. Your computer's keychain keeps it.",
+            description: "Galley asks when a server needs it. Your device's keychain keeps it.",
           },
         ],
       },

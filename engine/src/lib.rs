@@ -36,6 +36,8 @@ use compiler::{Compiler, Outcome};
 use raster::PageStore;
 use typst_world::SharedAssets;
 
+pub use typst_kit::downloader::Downloader;
+
 /// Receives a command's JSON result or error message.
 pub type Reply = Box<dyn FnOnce(Result<String, String>) + Send>;
 /// Receives a page image, or `None` when the page isn't from a recent compile.
@@ -62,14 +64,21 @@ pub struct Engine {
 
 impl Engine {
     /// Starts the engine's threads. `user_agent` identifies the app when
-    /// downloading Typst packages. Font discovery takes a few hundred
-    /// milliseconds and happens on the compile thread before its first job, so
-    /// it never delays app startup.
+    /// downloading Typst packages.
+    #[cfg(feature = "system-downloader")]
     pub fn new(user_agent: &str) -> Self {
+        let downloader = typst_kit::downloader::SystemDownloader::new(user_agent);
+        Self::with(downloader, Vec::new())
+    }
+
+    /// Starts the engine's threads, with `downloader` for Typst packages and
+    /// `font_dirs` to look for fonts in besides the system's. Font discovery
+    /// takes a few hundred milliseconds and happens on the compile thread before
+    /// its first job, so it never delays app startup.
+    pub fn with(downloader: impl Downloader, font_dirs: Vec<PathBuf>) -> Self {
         let shared = Arc::new(Shared::default());
         let (jobs, queue) = mpsc::channel::<Job>();
 
-        let user_agent = user_agent.to_owned();
         let compile_shared = shared.clone();
         std::thread::Builder::new()
             .name("galley-compile".into())
@@ -77,7 +86,7 @@ impl Engine {
             // 8 MiB main-thread stack the Typst CLI compiles on.
             .stack_size(32 << 20)
             .spawn(move || {
-                let assets = Arc::new(SharedAssets::new(&user_agent));
+                let assets = Arc::new(SharedAssets::new(downloader, &font_dirs));
                 let mut compiler = Compiler::new(assets, compile_shared);
                 for Job {
                     command,
