@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use typst::diag::{Severity, SourceDiagnostic};
 use typst::introspection::PagedPosition;
@@ -18,9 +19,9 @@ use typst_bundle::Bundle;
 use typst_html::HtmlDocument;
 use typst_layout::PagedDocument;
 
-use crate::typst_world::{untitled_id, EditorWorld, SharedAssets};
+use crate::typst_world::{untitled_id, EditorWorld, Package, ProjectOptions, SharedAssets};
 use crate::visual::{self, ImageOp, Target};
-use crate::{export, Shared};
+use crate::{export, ide, Shared};
 
 /// Work the compile thread hands off to another thread, so a long export
 /// doesn't hold up the live preview.
@@ -47,6 +48,8 @@ pub struct CompileArgs {
     /// Open files whose text changed since the last request.
     #[serde(default)]
     pub files: Vec<FileUpdate>,
+    #[serde(default)]
+    pub options: ProjectOptions,
 }
 
 #[derive(Deserialize)]
@@ -170,6 +173,20 @@ pub struct Compiler {
     world: Option<EditorWorld>,
     world_root: Option<PathBuf>,
     document: Option<Arc<PagedDocument>>,
+    /// The project files `document` was made from.
+    sources: Vec<FileId>,
+    /// Typst Universe's packages, once the frontend sent the list of them.
+    package_index: Vec<Package>,
+    /// Those and the ones on this machine; listed when first needed.
+    packages: Option<Arc<Vec<Package>>>,
+}
+
+/// How much is written in a file, in part of it and in the whole document.
+#[derive(Serialize)]
+struct Counts {
+    file: ide::Count,
+    selection: Option<ide::Count>,
+    document: ide::Count,
 }
 
 const UNTITLED_KEY: &str = "";
@@ -184,6 +201,9 @@ impl Compiler {
             world: None,
             world_root: None,
             document: None,
+            sources: vec![],
+            package_index: vec![],
+            packages: None,
         }
     }
 
@@ -214,6 +234,25 @@ impl Compiler {
         struct CursorArgs {
             path: Option<String>,
             offset_utf16: u32,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct CompleteArgs {
+            path: Option<String>,
+            offset_utf16: u32,
+            #[serde(default)]
+            explicit: bool,
+        }
+        #[derive(Deserialize)]
+        struct CountArgs {
+            path: Option<String>,
+            /// UTF-16 offsets of what's selected.
+            selection: Option<(u32, u32)>,
+        }
+        #[derive(Deserialize)]
+        struct IndexArgs {
+            /// The file it was downloaded to.
+            file: String,
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -251,6 +290,8 @@ impl Compiler {
             pdf_tagged: Option<bool>,
             #[serde(default)]
             pretty: bool,
+            /// Which pages, like "1-3, 5, 8-"; all of them when left out.
+            pages: Option<String>,
         }
 
         let result = match command {
@@ -259,6 +300,44 @@ impl Compiler {
                 .and_then(|a: ClickArgs| json(self.jump_from_click(a.page_index, a.x, a.y)?)),
             "jump_from_cursor" => parse(args).and_then(|a: CursorArgs| {
                 json(self.jump_from_cursor(a.path.as_deref(), a.offset_utf16)?)
+            }),
+            "complete" => parse(args).and_then(|a: CompleteArgs| {
+                let packages = self.packages.get_or_insert_with(|| {
+                    Arc::new(ide::packages(&self.assets, &self.package_index))
+                });
+                if let Some(world) = &mut self.world {
+                    world.set_packages(packages.clone());
+                }
+                let (world, source) = self.source(a.path.as_deref())?;
+                let doc = self.document.as_deref();
+                json(ide::complete(
+                    world,
+                    doc,
+                    &source,
+                    a.offset_utf16,
+                    a.explicit,
+                ))
+            }),
+            "hover" => parse(args).and_then(|a: CursorArgs| {
+                let (world, source) = self.source(a.path.as_deref())?;
+                let doc = self.document.as_deref();
+                json(ide::hover(world, doc, &source, a.offset_utf16))
+            }),
+            "find_definition" => parse(args).and_then(|a: CursorArgs| {
+                let (world, source) = self.source(a.path.as_deref())?;
+                let doc = self.document.as_deref();
+                json(ide::definition(world, doc, &source, a.offset_utf16))
+            }),
+            "document_outline" => self
+                .compiled()
+                .and_then(|(world, doc)| json(ide::outline(world, doc))),
+            "count_words" => parse(args)
+                .and_then(|a: CountArgs| json(self.count_words(a.path.as_deref(), a.selection)?)),
+            "set_package_index" => parse(args).and_then(|a: IndexArgs| {
+                let text = std::fs::read_to_string(&a.file).map_err(|e| e.to_string())?;
+                self.package_index = ide::parse_index(&text)?;
+                self.packages = None;
+                json(self.package_index.len())
             }),
             "page_layout" => parse(args).and_then(|a: PageArgs| {
                 let (world, doc) = self.compiled()?;
@@ -295,6 +374,7 @@ impl Compiler {
                     pdf_standards: a.pdf_standards,
                     pdf_tagged: a.pdf_tagged.unwrap_or(true),
                     pretty: a.pretty,
+                    pages: a.pages.filter(|p| !p.trim().is_empty()),
                 });
                 return match request.and_then(|r| self.export(r)) {
                     Ok(work) => Outcome::Detach(work),
@@ -313,6 +393,7 @@ impl Compiler {
         if self.session != Some(args.session) {
             self.session = Some(args.session);
             self.files.clear();
+            self.packages = None;
             if let Some(world) = &mut self.world {
                 world.clear_overlays();
             }
@@ -389,6 +470,7 @@ impl Compiler {
                 .ok_or_else(|| format!("{entry} is outside the project folder"))?,
         };
         world.set_main(main);
+        world.set_options(args.options);
         world.reset();
 
         // ---- Compile.
@@ -397,10 +479,10 @@ impl Compiler {
         let compile_ms = t_compile.elapsed().as_millis() as u64;
         comemo::evict(30);
 
-        let sources = world
-            .dependencies()
-            .into_iter()
-            .filter_map(|id| world.path_for_id(id))
+        let read = world.dependencies();
+        let sources = read
+            .iter()
+            .filter_map(|id| world.path_for_id(*id))
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
         let mut diagnostics: Vec<Diagnostic> = warned
@@ -420,21 +502,19 @@ impl Compiler {
                 // Pages are only identified here; the preview fetches the ones it
                 // hasn't seen as images, rasterized on demand.
                 let t_pages = Instant::now();
-                let mut store = HashMap::with_capacity(doc.pages().len());
                 result.pages = doc
                     .pages()
-                    .iter()
-                    .map(|p| {
-                        let hash = format!("{:032x}", typst::utils::hash128(p));
-                        store.insert(hash.clone(), p.clone());
-                        PageData {
-                            hash,
-                            width_pt: p.frame.width().to_pt(),
-                            height_pt: p.frame.height().to_pt(),
-                        }
+                    .par_iter()
+                    .map(|p| PageData {
+                        hash: format!("{:032x}", typst::utils::hash128(p)),
+                        width_pt: p.frame.width().to_pt(),
+                        height_pt: p.frame.height().to_pt(),
                     })
                     .collect();
+                let hashes = result.pages.iter().map(|p| p.hash.clone());
+                let store = hashes.zip(doc.pages().iter().cloned()).collect();
                 self.shared.pages.lock().replace(store);
+                self.sources = read;
                 pages_ms = t_pages.elapsed().as_millis() as u64;
                 self.document = Some(Arc::new(doc));
                 result.success = true;
@@ -463,6 +543,45 @@ impl Compiler {
             (Some(world), Some(doc)) => Ok((world, doc)),
             _ => Err("nothing compiled yet".into()),
         }
+    }
+
+    /// A file's text as of the last compile, and the world it's in. Unlike
+    /// `compiled`, this is there after a compile failed, which is the usual
+    /// state of things while something is being typed.
+    fn source(&self, path: Option<&str>) -> Result<(&EditorWorld, Source), String> {
+        let world = self.world.as_ref().ok_or("nothing compiled yet")?;
+        let id = file_id(world, path.unwrap_or(UNTITLED_KEY))
+            .ok_or("the file is outside the project folder")?;
+        let source = world.source(id).map_err(|e| e.to_string())?;
+        Ok((world, source))
+    }
+
+    fn count_words(
+        &self,
+        path: Option<&str>,
+        selection: Option<(u32, u32)>,
+    ) -> Result<Counts, String> {
+        let (world, source) = self.source(path)?;
+        let count = |source: &Source| ide::count_words(source.root(), 0..source.text().len());
+        let mut document = ide::Count::default();
+        for &id in &self.sources {
+            let is_typst = id.vpath().extension() == Some("typ");
+            if id == untitled_id() || (is_typst && matches!(id.root(), VirtualRoot::Project)) {
+                if let Ok(source) = world.source(id) {
+                    document += count(&source);
+                }
+            }
+        }
+        let selection = selection.and_then(|(from, to)| {
+            let from = source.lines().utf16_to_byte(from as usize)?;
+            let to = source.lines().utf16_to_byte(to as usize)?;
+            Some(ide::count_words(source.root(), from..to))
+        });
+        Ok(Counts {
+            file: count(&source),
+            selection,
+            document,
+        })
     }
 
     pub fn jump_from_click(&self, page_index: usize, x: f64, y: f64) -> Result<JumpResult, String> {

@@ -780,3 +780,236 @@ fn thumbnails_of_every_kind_of_image() {
         .asset_png_blocking(&project.path("missing.png"), 64)
         .is_none());
 }
+
+/// A command about the place `needle` starts at in `text`, `into` characters in.
+fn at(p: &Project, file: &str, text: &str, needle: &str, into: u32) -> Value {
+    json!({ "path": p.path(file), "offsetUtf16": utf16_offset(text, needle) + into })
+}
+
+fn labels(completions: &Value) -> Vec<&str> {
+    let options = completions["options"].as_array().unwrap();
+    options
+        .iter()
+        .map(|o| o["label"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn completes_names_labels_and_files_of_the_project() {
+    let text = "#let größe(x) = x\n= Start <start>\n#grö\n@sta\n#include \"\"\n";
+    let p = Project::new(&[("main.typ", text), ("chapters/one.typ", "One")]);
+    let engine = Engine::new("galley-test");
+    // The label isn't there yet, so the compile fails; the names are known anyway.
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], false);
+
+    let r = call(&engine, "complete", at(&p, "main.typ", text, "#grö", 4));
+    assert!(labels(&r).contains(&"größe"), "{r}");
+    // Where the word being completed starts, as JavaScript counts.
+    assert_eq!(r["from"], utf16_offset(text, "#grö") + 1);
+
+    // A name that is a keyword so far.
+    let not = "#let note = 1\n#not\n";
+    let files = json!([{ "path": p.path("main.typ"), "fullSource": not }]);
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), files);
+    let r = call(&engine, "complete", at(&p, "main.typ", not, "#not\n", 4));
+    assert!(labels(&r).contains(&"note"), "{r}");
+    assert_eq!(r["from"], utf16_offset(not, "#not\n") + 1);
+
+    let good = text.replace(
+        "#grö\n@sta\n#include \"\"\n",
+        "#include \"chapters/one.typ\"\n@",
+    );
+    let files = json!([{ "path": p.path("main.typ"), "fullSource": good }]);
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), files);
+    let r = call(
+        &engine,
+        "complete",
+        at(&p, "main.typ", &good, "chapters", 0),
+    );
+    assert!(
+        labels(&r).iter().any(|l| l.contains("chapters/one.typ")),
+        "{r}"
+    );
+}
+
+#[test]
+fn completes_labels_after_a_failed_compile() {
+    let text = "#set heading(numbering: \"1\")\n= Start <start>\n@start\n";
+    let p = Project::new(&[("main.typ", text)]);
+    let engine = Engine::new("galley-test");
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], true, "{r}");
+
+    let typing = text.replace("@start", "@sta");
+    let files = json!([{ "path": p.path("main.typ"), "fullSource": typing }]);
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), files);
+    assert_eq!(r["success"], false);
+    let r = call(&engine, "complete", at(&p, "main.typ", &typing, "@sta", 4));
+    assert_eq!(labels(&r), vec!["start"], "{r}");
+}
+
+#[test]
+fn explains_what_is_under_the_pointer() {
+    let text = "#let size = 12pt + 1pt\n#text(size: size)[Hello]\n";
+    let p = Project::new(&[("main.typ", text)]);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+
+    let r = call(&engine, "hover", at(&p, "main.typ", text, "size)", 1));
+    assert!(r["text"].as_str().unwrap().contains("13pt"), "{r}");
+    let r = call(&engine, "hover", at(&p, "main.typ", text, "Hello", 1));
+    assert_eq!(r, Value::Null);
+}
+
+#[test]
+fn finds_where_names_are_defined() {
+    let text = "#import \"lib.typ\": note\n#let local = 1\n#local #note[Hi] #text[x]\n";
+    let lib = "// Größe\n#let note(body) = body\n";
+    let p = Project::new(&[("main.typ", text), ("lib.typ", lib)]);
+    let engine = Engine::new("galley-test");
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], true, "{r}");
+
+    let find = |needle: &str| {
+        call(
+            &engine,
+            "find_definition",
+            at(&p, "main.typ", text, needle, 2),
+        )
+    };
+    let r = find("#local");
+    assert_eq!(r["kind"], "place", "{r}");
+    assert_eq!(r["path"], p.path("main.typ"));
+    let r = find("#note[");
+    assert_eq!(r["path"], p.path("lib.typ"), "{r}");
+    assert_eq!(r["offset"], utf16_offset(lib, "note(body)"));
+    assert_eq!(find("#text[")["kind"], "builtin");
+}
+
+#[test]
+fn outlines_and_counts_the_whole_document() {
+    let main =
+        "#set heading(numbering: \"1.\")\n= Größe *here*\nOne two three.\n#include \"ch.typ\"\n";
+    let ch = "== Second\nFour five.\n// not this\n";
+    let p = Project::new(&[("main.typ", main), ("ch.typ", ch)]);
+    let engine = Engine::new("galley-test");
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], true, "{r}");
+
+    let r = call(&engine, "document_outline", json!({}));
+    let titles: Vec<&str> = r
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, vec!["Größe here", "Second"], "{r}");
+    assert_eq!(r[1]["place"]["path"], p.path("ch.typ"));
+    assert_eq!(r[1]["place"]["offset"], 0);
+
+    let from = utf16_offset(main, "One");
+    let r = call(
+        &engine,
+        "count_words",
+        json!({ "path": p.path("main.typ"), "selection": [from, from + 7] }),
+    );
+    assert_eq!(r["file"]["words"], 5, "{r}");
+    assert_eq!(r["selection"]["words"], 2, "{r}");
+    assert_eq!(r["document"]["words"], 8, "{r}");
+}
+
+#[test]
+fn projects_can_have_inputs_and_fonts() {
+    let p = Project::new(&[("main.typ", "#sys.inputs.at(\"who\", default: \"nobody\")\n")]);
+    let engine = Engine::new("galley-test");
+    let compile_for = |who: Option<&str>| {
+        let inputs = who.map_or(json!({}), |who| json!({ "who": who }));
+        let r = call(
+            &engine,
+            "compile_typst",
+            json!({
+                "session": 1, "root": p.root(), "entry": p.path("main.typ"), "files": [],
+                "options": { "inputs": inputs },
+            }),
+        );
+        assert_eq!(r["success"], true, "{r}");
+        r["pages"][0]["hash"].as_str().unwrap().to_owned()
+    };
+    let nobody = compile_for(None);
+    let ada = compile_for(Some("Ada"));
+    assert_ne!(nobody, ada);
+    assert_eq!(nobody, compile_for(Some("nobody")));
+    assert_eq!(ada, compile_for(Some("Ada")));
+}
+
+/// Files read from the disk are kept between compiles, but never past a change.
+#[test]
+fn notices_files_that_change_on_disk() {
+    let p = Project::new(&[("main.typ", "#read(\"data.txt\")\n"), ("data.txt", "one")]);
+    let data = p.path("data.txt");
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let set = |text: &str, modified: std::time::SystemTime| {
+        std::fs::write(&data, text).unwrap();
+        let file = std::fs::File::options().write(true).open(&data).unwrap();
+        file.set_modified(modified).unwrap();
+    };
+    let engine = Engine::new("galley-test");
+    let page = || {
+        let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+        assert_eq!(r["success"], true, "{r}");
+        r["pages"][0]["hash"].as_str().unwrap().to_owned()
+    };
+    set("one", long_ago);
+    let one = page();
+    assert_eq!(one, page());
+    // The same length, so only the time tells.
+    set("two", long_ago + std::time::Duration::from_secs(1));
+    let two = page();
+    assert_ne!(one, two);
+    // Written twice within the disk's idea of the same moment, just now.
+    let now = std::time::SystemTime::now();
+    set("six", now);
+    let six = page();
+    assert_ne!(two, six);
+    set("ten", now);
+    assert_ne!(six, page());
+
+    std::fs::remove_file(&data).unwrap();
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], false);
+}
+
+#[test]
+fn exports_only_the_pages_asked_for() {
+    let p = Project::new(&[(
+        "main.typ",
+        "#set page(width: 8cm, height: 6cm)\nA\n#pagebreak()\nB\n#pagebreak()\nC\n",
+    )]);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    let export = |format: &str, pages: &str| {
+        let args = json!({
+            "format": format, "path": p.path(&format!("out.{format}")), "ppi": 72, "pages": pages,
+        });
+        engine.invoke_blocking("export_document", &args.to_string())
+    };
+    let written = |r: Result<String, String>| -> Vec<String> {
+        let r: Value = serde_json::from_str(&r.unwrap()).unwrap();
+        let files = r["files"].as_array().unwrap();
+        files
+            .iter()
+            .map(|f| {
+                let path = Path::new(f.as_str().unwrap());
+                assert!(path.is_file());
+                path.file_name().unwrap().to_string_lossy().into_owned()
+            })
+            .collect()
+    };
+    assert_eq!(written(export("pdf", "2-3")), vec!["out.pdf"]);
+    let some = written(export("png", "1, 3"));
+    assert_eq!(some.len(), 2, "{some:?}");
+    assert!(some[1].contains('3'), "{some:?}");
+    assert!(export("pdf", "7").is_err());
+    assert!(export("pdf", "x").is_err());
+}

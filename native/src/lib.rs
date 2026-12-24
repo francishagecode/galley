@@ -9,6 +9,9 @@ use napi::bindgen_prelude::{Buffer, Object};
 use napi::{Env, Error, Result};
 use napi_derive::napi;
 
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[napi(js_name = "Engine")]
 pub struct JsEngine {
     engine: Engine,

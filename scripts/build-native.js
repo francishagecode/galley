@@ -2,7 +2,7 @@
 //   node scripts/build-native.js [--debug]
 // Runs at low priority with capped parallelism so it doesn't swamp the machine.
 import { execFileSync } from "node:child_process";
-import { copyFileSync } from "node:fs";
+import { copyFileSync, renameSync } from "node:fs";
 import { availableParallelism } from "node:os";
 
 const debug = process.argv.includes("--debug");
@@ -23,4 +23,6 @@ execFileSync(command, args, { stdio: "inherit" });
 const lib =
   { darwin: "libgalley_native.dylib", win32: "galley_native.dll" }[process.platform] ??
   "libgalley_native.so";
-copyFileSync(`target/${debug ? "debug" : "release"}/${lib}`, "native/galley.node");
+// Swapped in whole: writing over it in place would crash a Galley that's running.
+copyFileSync(`target/${debug ? "debug" : "release"}/${lib}`, "native/galley.node.new");
+renameSync("native/galley.node.new", "native/galley.node");

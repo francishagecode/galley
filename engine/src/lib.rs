@@ -5,8 +5,8 @@
 //! The engine runs on its own threads, never the caller's:
 //!
 //! - one **compile thread** owns the Typst world, the text of every open file
-//!   and the last compiled document, and handles compiles, jumps and export
-//!   setup in the order they arrive. Nothing else touches that state, so it
+//!   and the last compiled document, and handles compiles, jumps, completions
+//!   and export setup in the order they arrive. Nothing else touches that state, so it
 //!   needs no locks, and nothing can block a compile halfway.
 //! - a **render pool** rasterizes preview pages, so loading page images never
 //!   delays the next compile.
@@ -20,6 +20,7 @@
 mod assets;
 mod compiler;
 mod export;
+mod ide;
 mod raster;
 mod typst_world;
 mod visual;
@@ -233,10 +234,10 @@ struct ListArgs {
 
 #[derive(Serialize)]
 pub struct DirEntryInfo {
-    path: String,
+    pub(crate) path: String,
     rel_path: String,
     name: String,
-    is_dir: bool,
+    pub(crate) is_dir: bool,
     /// Last modified, in milliseconds since the Unix epoch (0 if unknown).
     modified: u64,
     /// In bytes (0 for folders).
