@@ -1,0 +1,2550 @@
+/* =====================================================================
+   The phone's layout (see index.js here). Everything is under body.phone,
+   on top of the desktop's styles, and uses the same theme tokens.
+   What's touched most is at the bottom; targets are at least 44 px.
+   --------------------------------------------------------------------- */
+
+body.phone {
+  --tap: 48px;
+  --r-sheet: 22px;
+  --ease: cubic-bezier(0.2, 0.8, 0.25, 1);
+
+  font-size: 15px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  overscroll-behavior: none;
+}
+
+.phone :is(.topbar, .format-bar, .preview-toolbar, .popover-export, .sidebar-brand),
+.phone :is(.sidebar-actions, .sidebar-footer, .home-titlebar, .home-actions, .home-logo),
+.phone :is(#empty-open-folder, .error-box, .sidebar-label) {
+  display: none;
+}
+
+.phone #app > .sidebar {
+  display: none;
+}
+
+.phone [data-tip]::before,
+.phone [data-tip]::after {
+  display: none;
+}
+
+.phone :focus-visible {
+  outline-offset: 0;
+}
+
+.phone svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+
+.phone :is(input, textarea, select) {
+  font: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.phone .icon-btn {
+  width: var(--tap);
+  height: var(--tap);
+  padding: 0;
+  border-radius: 14px;
+  color: var(--fg-dim);
+}
+
+.phone .icon-btn:active {
+  background: var(--pressed);
+  color: var(--fg);
+}
+
+.phone .icon-btn:disabled {
+  opacity: 0.35;
+}
+
+.phone .icon-btn.sm {
+  width: 40px;
+  height: 40px;
+}
+
+.phone .icon-btn.is-active {
+  color: var(--accent-text);
+}
+
+.phone .btn-ghost {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  font-size: 14.5px;
+}
+
+.phone :is(.primary-btn, .ghost-btn, .danger-btn, .btn-outline) {
+  min-height: 46px;
+  padding: 0 18px;
+  border-radius: 14px;
+  font-size: 15.5px;
+  font-weight: 600;
+}
+
+.phone .danger-btn {
+  border: 0;
+  background: var(--error);
+  color: #1a0b0b;
+}
+
+.phone .wide {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
+/* =====================================================================
+   The bars
+   --------------------------------------------------------------------- */
+
+.phone-top {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+  height: 54px;
+  padding: 0 4px;
+  background: var(--bg);
+}
+
+.phone-title {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  height: 100%;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.phone-title:active {
+  opacity: 0.6;
+}
+
+.phone-title b,
+.phone-title small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.phone-title b {
+  font-size: 16.5px;
+  font-weight: 600;
+}
+
+.phone-title small {
+  margin-top: 1px;
+  font-size: 12.5px;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.phone .git-chip {
+  flex-shrink: 0;
+  max-width: 96px;
+  height: 34px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+.phone .git-chip svg {
+  width: 16px;
+  height: 16px;
+}
+
+.phone-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  height: 60px;
+  padding: 0 8px;
+  background: var(--bg);
+  border-top: 1px solid var(--line-soft);
+}
+
+.phone-modes {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 16px;
+  background: var(--field);
+}
+
+.phone-modes button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 42px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  color: var(--fg-dim);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.phone-modes svg {
+  width: 19px;
+  height: 19px;
+}
+
+.phone-modes button.is-active {
+  background: var(--chip);
+  box-shadow: var(--chip-shadow);
+  color: var(--fg);
+}
+
+/* While writing, the keys take the place of the bar at the bottom. */
+.writing-bar {
+  display: none;
+  align-items: stretch;
+  flex-shrink: 0;
+  height: 50px;
+  background: var(--bg-elev);
+  border-top: 1px solid var(--line);
+}
+
+.phone.writing .writing-bar {
+  display: flex;
+}
+
+.phone.keyboard-open .phone-bottom {
+  display: none;
+}
+
+/* With the keyboard up every line counts: the title makes way for the text. */
+.phone.writing .phone-top {
+  height: 46px;
+}
+
+.phone.writing :is(.phone-title small, .top-undo) {
+  display: none;
+}
+
+.bar-keys,
+.bar-chips {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  mask-image: linear-gradient(90deg, transparent, #000 8px calc(100% - 14px), transparent);
+}
+
+.bar-keys[hidden],
+.bar-chips[hidden] {
+  display: none;
+}
+
+.key {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  min-width: 46px;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--fg-dim);
+  font-size: 16px;
+  touch-action: pan-x;
+}
+
+.key.is-text {
+  color: var(--fg);
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.key:active,
+.key.is-held {
+  background: var(--pressed);
+  color: var(--fg);
+}
+
+.key:disabled {
+  opacity: 0.35;
+}
+
+.key.is-active {
+  color: var(--accent-text);
+}
+
+.key.is-marked {
+  color: var(--accent-text);
+}
+
+/* A corner says there's more behind it. */
+.key.has-more::after {
+  content: "";
+  position: absolute;
+  right: 8px;
+  bottom: 9px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.4;
+}
+
+.key.is-insert {
+  color: var(--accent-text);
+}
+
+.key.is-next {
+  min-width: 52px;
+  height: 38px;
+  margin: 0 4px 0 6px;
+  background: var(--accent-2);
+  color: var(--accent-text);
+}
+
+.key.is-pad {
+  min-width: 72px;
+  touch-action: none;
+}
+
+.variants {
+  position: fixed;
+  z-index: 60;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--bg-elev-2);
+  box-shadow: var(--shadow-pop);
+  animation: pop-up 0.14s var(--ease);
+}
+
+.variants-name {
+  padding: 4px 10px 6px;
+  font-size: 12.5px;
+  color: var(--fg-dim);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.variants-keys {
+  display: flex;
+  max-width: calc(100vw - 32px);
+}
+
+.variants .key {
+  height: 48px;
+  min-width: 0;
+  flex: 1 0 44px;
+  touch-action: none;
+}
+
+.variants .key.is-over {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+@keyframes pop-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
+
+.bar-chips {
+  gap: 6px;
+  padding: 0 10px;
+}
+
+.bar-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+  max-width: 260px;
+  height: 36px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--chip);
+  color: var(--fg);
+  font-size: 14.5px;
+}
+
+.bar-chip:first-child {
+  background: var(--accent-3);
+}
+
+.bar-chip:active {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.bar-chip span,
+.bar-chip i {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-chip i {
+  flex-shrink: 2;
+  font-style: normal;
+  color: var(--fg-dim);
+}
+
+.bar-chip.is-close {
+  padding: 0 9px;
+  background: none;
+  color: var(--fg-faint);
+}
+
+.bar-chip.is-close svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* The chips are where the completions are. */
+.phone .cm-tooltip.cm-tooltip-autocomplete {
+  display: none;
+}
+
+/* An error, in a line that leads to it. Out of the way of typing. */
+.error-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  min-height: 44px;
+  margin: 0 8px 8px;
+  padding: 7px 14px 7px 12px;
+  border: 1px solid var(--error-line);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--bg-elev) 88%, var(--error));
+  color: var(--fg);
+  text-align: left;
+}
+
+.error-chip[hidden] {
+  display: none;
+}
+
+.error-chip svg {
+  color: var(--error);
+}
+
+.error-chip span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.error-chip :is(b, small) {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.error-chip small {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--fg-dim);
+}
+
+.error-chip i {
+  font-style: normal;
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+
+.phone.writing .error-chip {
+  min-height: 36px;
+  margin: 0;
+  padding: 4px 14px;
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+
+.phone.writing .error-chip small {
+  display: none;
+}
+
+/* =====================================================================
+   The text and the page
+   --------------------------------------------------------------------- */
+
+.phone .split {
+  position: relative;
+  flex-direction: column;
+}
+
+.phone .pane {
+  min-width: 0;
+}
+
+.phone .split .editor-pane {
+  flex: 1;
+  width: 100%;
+  height: auto;
+  order: 2;
+}
+
+.phone .split .preview-pane {
+  position: relative;
+  width: 100%;
+  height: auto;
+}
+
+.phone .split .resizer {
+  display: none;
+  order: 1;
+  width: 100%;
+  height: 1px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.phone .resizer::after {
+  inset: -14px 0;
+}
+
+/* Something to get hold of. */
+.phone .resizer::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: -3px;
+  left: calc(50% - 20px);
+  width: 40px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--fg-faint);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.phone .split.view-both .resizer {
+  display: block;
+}
+
+.phone .split.view-both .preview-pane {
+  flex: 0 0 var(--preview-h, 46%);
+}
+
+.phone.keyboard-open .split.view-both .preview-pane {
+  flex-basis: var(--strip-h, 34%);
+}
+
+/* The lens: only the line of the page that's being written. */
+.phone.lens .split.view-editor .preview-pane {
+  display: flex;
+  flex: 0 0 108px;
+  order: 3;
+  border-top: 1px solid var(--line);
+}
+
+/* Peeking, with the eye held down. */
+.phone.peeking .split .preview-pane {
+  display: flex;
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+}
+
+.phone .preview-scroll {
+  padding: 10px 0 28px;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.phone .preview {
+  gap: 12px;
+  width: max-content;
+  min-width: 100%;
+}
+
+.phone .preview .page {
+  transform-origin: 0 0;
+}
+
+/* As wide as the text: the margins are off the screen on both sides. */
+.phone .preview-scroll.fits-text {
+  overflow-x: hidden;
+}
+
+.phone .preview-scroll.fits-text .preview {
+  margin-left: var(--page-shift);
+}
+
+.phone.lens .preview-scroll {
+  padding: 0;
+}
+
+.page-pill {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: 8px;
+  padding: 9px 13px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--bg-elev-3) 92%, transparent);
+  box-shadow: var(--shadow-pop);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  touch-action: none;
+}
+
+.page-pill[hidden] {
+  display: none;
+}
+
+.page-pill.is-held {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.edit-chip {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 18px 0 14px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--accent);
+  box-shadow: var(--shadow-pop);
+  color: var(--accent-fg);
+  font-size: 15px;
+  font-weight: 600;
+  animation: pop-up 0.16s var(--ease);
+}
+
+.edit-chip svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* A tablet, or a phone on its side: next to each other, like on the desktop. */
+@media (min-aspect-ratio: 6/5) and (width >= 640px) {
+  .phone .split.view-both {
+    flex-direction: row;
+  }
+
+  .phone .split.view-both .editor-pane {
+    flex: 0 0 var(--editor-w, 50%);
+    order: 0;
+    height: 100%;
+  }
+
+  .phone .split.view-both .preview-pane,
+  .phone.keyboard-open .split.view-both .preview-pane {
+    flex: 1;
+    order: 2;
+    height: 100%;
+  }
+
+  .phone .split.view-both .resizer {
+    width: 1px;
+    height: 100%;
+    cursor: col-resize;
+  }
+
+  .phone .resizer::after {
+    inset: 0 -14px;
+  }
+
+  .phone .resizer::before {
+    top: calc(50% - 20px);
+    left: -3px;
+    width: 6px;
+    height: 40px;
+  }
+}
+
+/* A phone on its side, with the keyboard up, has room for a few lines. */
+@media (height < 420px) {
+  .phone.writing .phone-top {
+    display: none;
+  }
+
+  .writing-bar {
+    height: 44px;
+  }
+}
+
+/* =====================================================================
+   The editor
+   --------------------------------------------------------------------- */
+
+.phone .cm-editor {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.phone .cm-editor .cm-scroller {
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.phone .cm-editor .cm-content {
+  max-width: 46em;
+  margin: 0 auto;
+  padding: 10px 20px 45vh;
+}
+
+.phone .cm-editor .cm-content::selection,
+.phone .cm-editor .cm-content *::selection {
+  background: var(--accent-3) !important;
+}
+
+/* The line numbers and the text start further left when both are there. */
+.phone .cm-editor .cm-gutters + .cm-content {
+  padding-left: 6px;
+}
+
+.phone .cm-editor .cm-activeLine {
+  background: none;
+}
+
+/* Code stays code, whatever the text is set in. */
+.phone
+  .cm-editor
+  :is(.tok-raw, .tok-raw-delim, .tok-raw-lang, .tok-function, .tok-keyword, .tok-variable),
+.phone .cm-editor :is(.tok-property, .tok-number, .tok-operator, .tok-atom, .tok-comment),
+.phone .cm-editor :is(.tok-label, .tok-punct, .tok-string) {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.86em;
+}
+
+.phone.focus-mode .phone-top,
+.phone.focus-mode .phone-bottom,
+.phone.focus-mode .error-chip {
+  display: none;
+}
+
+.phone.focus-mode .cm-content {
+  padding-top: 38vh;
+}
+
+.phone .cm-line {
+  transition: opacity 0.25s ease;
+}
+
+.phone .cm-dimmed {
+  opacity: 0.3;
+}
+
+.phone .leave-focus {
+  position: fixed;
+  z-index: 6;
+  top: 6px;
+  right: 6px;
+  display: none;
+  opacity: 0.45;
+}
+
+.phone.focus-mode .leave-focus {
+  display: grid;
+  place-items: center;
+}
+
+/* Find, over the text. */
+.phone .cm-panels.cm-panels-top {
+  position: static;
+  margin: 0;
+  transform: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-elev);
+}
+
+.find-panel {
+  padding: 4px;
+  font-family: var(--font-ui);
+}
+
+.find-row {
+  display: flex;
+  align-items: center;
+}
+
+.find-row[hidden] {
+  display: none;
+}
+
+.find-row + .find-row {
+  padding: 2px 4px 4px 46px;
+}
+
+.phone .find-row .icon-btn {
+  width: 42px;
+  height: 44px;
+}
+
+.phone .find-row .icon-btn.is-text {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.find-row .icon-btn:first-child svg {
+  transition: transform 0.15s ease;
+}
+
+.find-row .icon-btn:first-child:not(.is-active) svg {
+  transform: rotate(-90deg);
+}
+
+.find-field {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font-size: 16px;
+  outline: none;
+}
+
+.find-field::placeholder {
+  color: var(--fg-faint);
+}
+
+.find-count {
+  padding: 0 4px;
+  font-size: 13px;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.find-count.is-none {
+  color: var(--error);
+}
+
+.phone .cm-searchMatch {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--warn) 30%, transparent);
+}
+
+.phone .cm-searchMatch-selected {
+  background: color-mix(in srgb, var(--warn) 65%, transparent);
+}
+
+/* =====================================================================
+   Sheets
+   --------------------------------------------------------------------- */
+
+.sheet {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.sheet:not([open]) {
+  display: none;
+}
+
+.sheet::backdrop {
+  background: rgb(0 0 0 / 50%);
+  animation: fade-in 0.18s ease;
+  transition: opacity 0.16s ease;
+}
+
+.sheet.is-closing::backdrop {
+  opacity: 0;
+}
+
+/* Changes show behind it as they're made. */
+.sheet.is-low::backdrop {
+  background: rgb(0 0 0 / 12%);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+.sheet-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(100% - 24px);
+  border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+  background: var(--bg-elev);
+  box-shadow: 0 0 0 1px var(--line);
+  outline: none;
+  transition: transform 0.2s var(--ease);
+  animation: sheet-in 0.24s var(--ease);
+}
+
+.sheet-panel.is-pulled {
+  transition: none;
+}
+
+.sheet.is-closing .sheet-panel {
+  transform: translateY(100%);
+  transition: transform 0.16s ease-in;
+}
+
+.sheet.is-tall .sheet-panel {
+  height: calc(100% - 48px);
+}
+
+.sheet-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-height: 22px;
+  padding: 0 20px;
+  touch-action: none;
+}
+
+.sheet-grip {
+  position: absolute;
+  top: 8px;
+  left: calc(50% - 18px);
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--fg-faint);
+  opacity: 0.5;
+}
+
+.sheet h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 26px 0 12px;
+  overflow: hidden;
+  font-size: 19px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+}
+
+.sheet-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 16px 20px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.sheet-group {
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--field);
+}
+
+.sheet-group + .sheet-group {
+  margin-top: 10px;
+}
+
+.sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 52px;
+  padding: 7px 16px;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  text-align: left;
+}
+
+.sheet-row + .sheet-row {
+  border-top: 1px solid var(--line-soft);
+}
+
+button.sheet-row:active {
+  background: var(--pressed);
+}
+
+.sheet-row:disabled {
+  opacity: 0.45;
+}
+
+.sheet-row > svg {
+  color: var(--fg-dim);
+}
+
+.sheet-row.is-danger,
+.sheet-row.is-danger > svg {
+  color: var(--error);
+}
+
+.sheet-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sheet-row-text b {
+  overflow: hidden;
+  font-size: 15.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.sheet-row-text small {
+  margin-top: 1px;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--fg-faint);
+  text-overflow: ellipsis;
+}
+
+.sheet-input,
+.note-text {
+  width: 100%;
+  height: 50px;
+  margin: 0 0 12px;
+  padding: 0 16px;
+  border: 1px solid var(--field-line);
+  border-radius: 14px;
+  background: var(--field);
+  color: var(--fg);
+  font-size: 16.5px;
+  outline: none;
+}
+
+.sheet-input:focus,
+.note-text:focus {
+  border-color: var(--accent);
+}
+
+.sheet-input[hidden] {
+  display: none;
+}
+
+.sheet-hint,
+.sheet-error {
+  margin: 0 4px 12px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--fg-dim);
+}
+
+.sheet-error {
+  color: var(--error);
+}
+
+.sheet-error[hidden] {
+  display: none;
+}
+
+.sheet-empty {
+  margin: 0;
+  padding: 28px 16px;
+  color: var(--fg-faint);
+  text-align: center;
+}
+
+.sheet-label {
+  margin: 16px 4px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-faint);
+}
+
+.sheet.is-ask h2 {
+  margin: 28px 4px 8px;
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+.ask-detail {
+  margin: 0 4px 6px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--fg-dim);
+  white-space: pre-line;
+}
+
+.ask-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.toast {
+  position: fixed;
+  z-index: 70;
+  bottom: 76px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 4px 6px 4px 18px;
+  border-radius: 20px;
+  background: var(--fg);
+  box-shadow: var(--shadow-pop);
+  color: var(--bg);
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  transform: translateX(-50%);
+  animation: toast-in 0.2s var(--ease);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 12px);
+  }
+}
+
+.toast span {
+  padding: 9px 12px 9px 0;
+}
+
+.toast button {
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: inherit;
+  font-weight: 700;
+}
+
+.phone.writing .toast {
+  bottom: 62px;
+}
+
+/* ----- What's in them ----- */
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  height: 78px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--field);
+  color: var(--fg-dim);
+  font-size: 12.5px;
+}
+
+.tile:active {
+  background: var(--accent-3);
+  color: var(--fg);
+}
+
+.tile svg {
+  width: 24px;
+  height: 24px;
+  color: var(--fg);
+}
+
+.symbol-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(46px, 1fr));
+  gap: 4px;
+}
+
+.symbol {
+  height: 48px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--field);
+  color: var(--fg);
+  font-family: "Noto Sans Math", var(--font-ui);
+  font-size: 21px;
+}
+
+.symbol:active {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.pick-one {
+  display: flex;
+  gap: 2px;
+  margin: 12px 0;
+  padding: 3px;
+  border-radius: 15px;
+  background: var(--field);
+}
+
+.pick-one:empty {
+  display: none;
+}
+
+.pick-one button {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--fg-dim);
+  font-size: 14px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick-one button[aria-checked="true"] {
+  background: var(--chip);
+  box-shadow: var(--chip-shadow);
+  color: var(--fg);
+}
+
+.picture-art {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  height: 190px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--bg-page);
+}
+
+.picture-art img {
+  max-width: var(--width);
+  max-height: 100%;
+  align-self: center;
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+.picture-art.is-page {
+  padding: 0;
+}
+
+.picture-art.is-page img {
+  max-width: 100%;
+}
+
+.range-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 44px;
+  margin: 0 4px 12px;
+  font-size: 15px;
+}
+
+.range-row[hidden] {
+  display: none;
+}
+
+.range-row input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.range-row output {
+  width: 44px;
+  text-align: right;
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.format-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 14px 4px;
+}
+
+.format-row + .format-row {
+  border-top: 1px solid var(--line-soft);
+}
+
+.format-row select {
+  grid-column: 1 / -1;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--field-line);
+  border-radius: 12px;
+  background: var(--field);
+  color: var(--fg);
+}
+
+.format-row select option {
+  background: var(--bg-elev);
+}
+
+.format-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.phone .format-actions button {
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+.goal {
+  padding: 18px;
+  border-radius: 18px;
+  background: var(--field);
+}
+
+.goal-text {
+  color: var(--fg-dim);
+  font-size: 15px;
+}
+
+.goal-text b {
+  margin-right: 4px;
+  color: var(--fg);
+  font-size: 34px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.goal progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin: 14px 0 4px;
+  appearance: none;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--pressed);
+}
+
+.goal progress::-webkit-progress-bar {
+  background: none;
+}
+
+.goal progress::-webkit-progress-value {
+  border-radius: 4px;
+  background: var(--accent);
+}
+
+.goal .sheet-hint {
+  margin: 12px 0 0;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 18px;
+  border-radius: 16px;
+  background: var(--field);
+}
+
+.fact b {
+  font-size: 20px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.fact span {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--fg-faint);
+}
+
+/* A table as a grid of fields. */
+.table-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 4px 10px;
+  font-size: 14.5px;
+}
+
+.table-options label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+}
+
+.table-options input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+
+.table-size {
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.sheet.is-table .sheet-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.table-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(108px, 1fr));
+  align-content: start;
+  flex: 1;
+  min-height: 90px;
+  gap: 1px;
+  overflow: auto;
+  border-radius: 12px;
+  overscroll-behavior: contain;
+}
+
+.table-grid textarea {
+  min-height: 46px;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--fg);
+  font-size: 15.5px;
+  line-height: 1.4;
+  resize: none;
+  outline: none;
+  field-sizing: content;
+}
+
+.table-grid textarea:focus {
+  background: var(--accent-2);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.table-grid.has-header textarea:nth-child(-n + 1) {
+  font-weight: 650;
+}
+
+.table-tools {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.table-tools .tool {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 52px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--field);
+  color: var(--fg-dim);
+  font-size: 12px;
+}
+
+.table-tools .tool:active {
+  background: var(--pressed);
+}
+
+.table-tools svg {
+  width: 18px;
+  height: 18px;
+}
+
+.sheet.is-table .primary-btn {
+  flex-shrink: 0;
+}
+
+/* A quick note. */
+.note-text {
+  display: block;
+  height: auto;
+  min-height: 120px;
+  max-height: 40vh;
+  margin: 22px 0 0;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  font-size: 18px;
+  line-height: 1.5;
+  resize: none;
+  field-sizing: content;
+}
+
+.note-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.note-pictures[hidden] {
+  display: none;
+}
+
+.note-pictures button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--field);
+  color: var(--fg);
+  font-size: 13.5px;
+}
+
+.note-pictures span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-pictures svg {
+  width: 17px;
+  height: 17px;
+  color: var(--fg-dim);
+}
+
+.note-actions {
+  display: flex;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.phone .note-send {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  padding: 0;
+}
+
+/* =====================================================================
+   Outline, files, images and Git
+   --------------------------------------------------------------------- */
+
+.sheet.is-nav .sheet-body {
+  display: flex;
+  padding: 0;
+  overflow: hidden;
+}
+
+.phone .sidebar {
+  position: static;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  transform: none;
+}
+
+.phone .sidebar .sidebar-section {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.phone .sidebar-tabs {
+  flex-shrink: 0;
+  gap: 2px;
+  height: auto;
+  margin: 0 16px 10px;
+  padding: 3px;
+  border-radius: 15px;
+  background: var(--field);
+}
+
+.phone .sidebar-tab {
+  flex: 1;
+  height: 42px;
+  margin: 0;
+  padding: 0 6px;
+  border-radius: 12px;
+  color: var(--fg-dim);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.phone .sidebar-tab::after {
+  display: none;
+}
+
+.phone .sidebar-tab.is-active {
+  background: var(--chip);
+  box-shadow: var(--chip-shadow);
+  color: var(--fg);
+}
+
+.phone .sidebar-panel {
+  flex: 1;
+  min-height: 0;
+  padding: 0 12px 20px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.phone .sidebar-panel[hidden] {
+  display: none;
+}
+
+.phone .sidebar-list,
+.phone .file-tree {
+  padding: 0;
+  overflow: visible;
+}
+
+.phone .outline-item,
+.phone .tree-row {
+  display: flex;
+  align-items: center;
+  height: auto;
+  min-height: 46px;
+  padding-block: 8px;
+  border-radius: 12px;
+  font-size: 15px;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+.phone .outline-item.level-1 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.phone .outline-item:active,
+.phone .tree-row:active {
+  background: var(--pressed);
+}
+
+.phone .outline-item.is-here {
+  background: var(--accent-2);
+  color: var(--accent-text);
+}
+
+.phone .tree-row::before {
+  display: none;
+}
+
+.phone .tree-name {
+  flex: 1;
+}
+
+.phone .sidebar-empty {
+  padding: 32px 24px;
+  font-size: 15px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.phone .row-more {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: -6px -10px -6px 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-faint);
+}
+
+.phone .panel-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+}
+
+/* =====================================================================
+   Projects
+   --------------------------------------------------------------------- */
+
+.phone .home {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.phone .home[hidden] {
+  display: none;
+}
+
+.home-top {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 54px;
+  padding: 0 4px 0 16px;
+}
+
+.home-today {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 13px 0 9px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--field);
+  color: var(--fg-dim);
+  font-size: 13.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-today[hidden] {
+  display: none;
+}
+
+.home-today svg {
+  width: 17px;
+  height: 17px;
+  color: var(--warn);
+}
+
+.phone .home-back {
+  position: static;
+  order: -1;
+  display: flex;
+  max-width: none;
+  height: 48px;
+  margin: 8px 16px 0;
+  border-radius: 16px;
+  background: var(--accent-2);
+  color: var(--accent-text);
+  font-size: 15px;
+}
+
+.phone .home-back[hidden] {
+  display: none;
+}
+
+.phone .home-back kbd {
+  display: none;
+}
+
+.phone .home-inner {
+  flex: 1;
+  width: 100%;
+  max-width: 900px;
+  min-height: 0;
+  margin: 0 auto;
+  padding: 0 16px 24px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.phone .home-header {
+  margin: 4px 0 18px;
+}
+
+.phone .home-search {
+  height: 46px;
+  padding: 0 16px;
+  border-radius: 15px;
+  font-size: 16px;
+}
+
+.phone .home-section h2 {
+  margin: 0 4px 10px;
+  font-size: 13.5px;
+}
+
+.phone .project-grid {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.phone .project-card {
+  border-radius: 18px;
+  translate: none;
+}
+
+.phone .project-card:active {
+  border-color: var(--line-strong);
+  background: var(--bg-elev-2);
+}
+
+.phone .project-thumb {
+  padding: 14px 18px 0;
+}
+
+.phone .project-card:hover .project-thumb img {
+  translate: none;
+}
+
+.phone .project-name {
+  padding-right: 30px;
+  font-size: 15px;
+}
+
+.phone .project-name svg {
+  display: none;
+}
+
+.phone .project-path {
+  display: none;
+}
+
+.phone .project-time {
+  font-size: 13px;
+}
+
+.phone .project-tools {
+  top: auto;
+  right: 2px;
+  bottom: 6px;
+  opacity: 1;
+}
+
+.phone .card-tool {
+  width: 44px;
+  height: 48px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.phone .card-tool svg {
+  width: 20px;
+  height: 20px;
+}
+
+.phone .home-empty {
+  padding: 40px 20px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.home-bottom {
+  display: flex;
+  flex-shrink: 0;
+  gap: 10px;
+  padding: 10px 16px 14px;
+  background: var(--bg);
+  border-top: 1px solid var(--line-soft);
+}
+
+.capture {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 12px;
+  min-width: 0;
+  height: 56px;
+  padding: 0 18px;
+  border: 1px solid var(--field-line);
+  border-radius: 18px;
+  background: var(--field);
+  color: var(--fg-faint);
+  font-size: 16px;
+  text-align: left;
+}
+
+.capture:active {
+  background: var(--pressed);
+}
+
+.add-btn {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.add-btn:active {
+  opacity: 0.8;
+}
+
+.phone .add-btn svg {
+  width: 26px;
+  height: 26px;
+}
+
+/* =====================================================================
+   The desktop's dialogs, as sheets
+   --------------------------------------------------------------------- */
+
+.phone .modal-scrim {
+  align-items: flex-end;
+  padding: 0;
+}
+
+.phone .modal {
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(100% - 24px);
+  padding: 24px 16px 20px;
+  overflow: hidden auto;
+  border-width: 0;
+  border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+  animation: sheet-in 0.24s var(--ease);
+}
+
+.phone .modal h2 {
+  font-size: 19px;
+}
+
+.phone .modal .field input,
+.phone .modal .field select,
+.phone .modal .field textarea {
+  min-height: 48px;
+  padding-inline: 14px;
+  border-radius: 13px;
+  font-size: 16px;
+}
+
+.phone .modal-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.phone .modal-actions > button {
+  flex: 1;
+}
+
+.phone .template-grid {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.phone .template-label {
+  font-size: 14.5px;
+}
+
+.phone .template-desc {
+  font-size: 12.5px;
+}
+
+.phone .field[hidden] {
+  display: none;
+}
+
+.phone .context-menu {
+  min-width: 220px;
+  padding: 6px;
+  border-radius: 18px;
+}
+
+.phone .menu-item {
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: 12px;
+  font-size: 15px;
+}
+
+.phone .quickpick-scrim {
+  align-items: flex-start;
+  padding: 8px;
+}
+
+.phone .quickpick {
+  width: 100%;
+  max-width: 560px;
+  margin: 0;
+  border-radius: 20px;
+}
+
+.phone .quickpick-input {
+  height: 54px;
+  font-size: 16px;
+}
+
+.phone .quickpick-item {
+  min-height: 48px;
+  font-size: 15px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone *,
+  .phone *::before,
+  .phone *::after,
+  .phone *::backdrop {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ----- The ones for Git ----- */
+
+.phone .form-dialog {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  font-size: 15px;
+}
+
+.phone .form-dialog[open] {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.phone .form-dialog .modal:is(*, .wide, .extra-wide) {
+  width: 100%;
+}
+
+.phone .form-dialog .modal-actions {
+  bottom: -20px;
+  margin: 4px -16px -20px;
+  padding: 10px 16px 20px;
+}
+
+.phone .modal-progress {
+  position: absolute;
+  bottom: 100%;
+  left: 16px;
+}
+
+.phone :is(.modal-intro, .modal-note, .steps, .check, .modal-error) {
+  font-size: 14.5px;
+}
+
+.phone .check {
+  min-height: 44px;
+}
+
+.phone :is(.git-panel, .check) input[type="checkbox"],
+.phone .choice input[type="radio"] {
+  width: 20px;
+  height: 20px;
+}
+
+.phone .field {
+  font-size: 14px;
+}
+
+.phone .field small,
+.phone .choice-text small,
+.phone .branch-text small {
+  font-size: 13px;
+}
+
+.phone .choice {
+  padding: 14px;
+  border-radius: 16px;
+}
+
+.phone .choice-text b {
+  font-size: 15px;
+}
+
+.phone .form-dialog select,
+.phone .modal select {
+  height: 44px;
+  padding-left: 12px;
+  border-radius: 13px;
+  font-size: 15px;
+}
+
+.phone .git-new-project {
+  flex-wrap: wrap;
+  height: auto;
+  gap: 4px 12px;
+}
+
+.phone .branch-row {
+  min-height: 54px;
+}
+
+.phone .merge-sides {
+  grid-template-columns: 1fr;
+}
+
+/* The panel. */
+.phone .git-panel {
+  padding: 0;
+  font-size: 15px;
+}
+
+.phone .git-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.phone .git-panel .line-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.phone .git-bar {
+  padding: 0 12px 10px 14px;
+}
+
+.phone .git-branch {
+  height: 44px;
+  font-size: 15.5px;
+}
+
+.phone .git-panel :is(.btn-outline, .btn-primary) {
+  min-height: 42px;
+  border-radius: 13px;
+  font-size: 14.5px;
+}
+
+.phone .git-composer {
+  padding: 0 14px 10px;
+}
+
+.phone .git-message {
+  min-height: 60px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  font: 15.5px/1.45 var(--font-ui);
+}
+
+.phone .git-commit.btn-primary.sm {
+  border-radius: 14px 0 0 14px;
+}
+
+.phone .git-commit-more.btn-primary.sm {
+  width: 48px;
+  border-radius: 0 14px 14px 0;
+}
+
+.phone .git-list {
+  padding: 0 10px 20px;
+  overscroll-behavior: contain;
+}
+
+.phone .git-heading {
+  height: 44px;
+  gap: 14px;
+  padding: 0 8px;
+  font-size: 13.5px;
+}
+
+.phone .git-heading .link-button {
+  height: 44px;
+  padding: 0 8px;
+}
+
+.phone .git-change {
+  gap: 14px;
+  height: 48px;
+  padding: 0 8px;
+}
+
+.phone .git-file {
+  font-size: 15px;
+  line-height: 48px;
+}
+
+.phone .git-dir {
+  font-size: 13px;
+}
+
+/* Discarding is in the row's menu, away from a thumb that's scrolling. */
+.phone .git-change .icon-btn {
+  display: none;
+}
+
+.phone .git-kind {
+  font-size: 13px;
+}
+
+.phone .git-note,
+.phone .git-notice {
+  font-size: 14px;
+}
+
+.phone .git-version {
+  gap: 12px;
+  height: 46px;
+  padding: 0 10px;
+  font-size: 15px;
+}
+
+.phone .git-time {
+  font-size: 13px;
+}
+
+/* The images. */
+.phone .resources:not([hidden]) {
+  display: block;
+}
+
+.phone .resources-list {
+  overflow: visible;
+}
+
+.phone .resources-empty {
+  padding: 24px 12px;
+  font-size: 15px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.phone .asset-name {
+  font-size: 12.5px;
+}
+
+/* =====================================================================
+   Settings and versions: the whole screen
+   --------------------------------------------------------------------- */
+
+.phone .settings {
+  height: 100%;
+  padding: 0;
+  font-size: 15px;
+}
+
+.phone .settings-window {
+  flex-direction: column;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  animation: screen-in 0.2s var(--ease);
+}
+
+@keyframes screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+
+.phone .settings-header {
+  height: 54px;
+  padding: 0 4px 0 18px;
+  border: 0;
+}
+
+.phone .settings-header :is(svg.line-icon, .settings-restore),
+.phone .settings-header > svg,
+.phone .settings-crumb.is-current {
+  display: none;
+}
+
+.phone .settings-crumb {
+  flex: 1;
+  color: var(--fg);
+  font-size: 20px;
+  font-weight: 650;
+}
+
+/* The sections, where the thumb is. */
+.phone .settings-nav {
+  flex-direction: row;
+  order: 2;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  background: var(--bg);
+}
+
+.phone .settings-nav .nav-row {
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  height: 54px;
+  padding: 0;
+  border-radius: 14px;
+  font-size: 12.5px;
+}
+
+.phone .settings-nav .nav-label {
+  display: block;
+  flex: none;
+}
+
+.phone .settings-main {
+  min-height: 0;
+}
+
+.phone .settings-scroll {
+  overscroll-behavior: contain;
+  scrollbar-gutter: auto;
+}
+
+.phone .settings-page {
+  gap: 22px;
+  padding: 8px 16px 32px;
+}
+
+.phone .settings-section h2 {
+  margin: 0;
+  padding: 0 4px;
+  font-size: 14px;
+  color: var(--fg-dim);
+}
+
+.phone .settings-group {
+  border: 0;
+  border-radius: 18px;
+  background: var(--field);
+}
+
+.phone .settings-row {
+  gap: 10px 16px;
+  min-height: 62px;
+  padding: 13px 16px;
+}
+
+.phone .settings-row h3 {
+  height: auto;
+  font-size: 15.5px;
+}
+
+.phone .settings-row p {
+  margin-top: 2px;
+  font-size: 13.5px;
+}
+
+.phone .settings-reset {
+  width: 30px;
+  height: 30px;
+  margin: -5px 0;
+}
+
+.phone .settings-reset svg {
+  width: 16px;
+  height: 16px;
+}
+
+.phone .settings-row select {
+  max-width: 44vw;
+  height: 44px;
+  padding-left: 12px;
+  border-radius: 13px;
+  font-size: 15px;
+}
+
+.phone .switch {
+  width: 52px;
+  height: 32px;
+}
+
+.phone .switch::before {
+  width: 24px;
+  height: 24px;
+}
+
+.phone .switch[aria-checked="true"]::before {
+  translate: 20px 0;
+}
+
+.phone .stepper {
+  height: 44px;
+  border-radius: 13px;
+}
+
+.phone .stepper button {
+  width: 44px;
+  height: 42px;
+}
+
+.phone .stepper svg {
+  width: 17px;
+  height: 17px;
+}
+
+.phone .stepper input {
+  width: 44px;
+  font-size: 15px;
+}
+
+.phone .settings .btn-outline.sm {
+  min-height: 42px;
+}
+
+.phone .settings-row:has(.settings-git) {
+  grid-template-columns: 1fr;
+}
+
+.phone .settings-git {
+  justify-content: flex-start;
+  max-width: none;
+}
+
+.phone .settings-value {
+  font-size: 14.5px;
+}
+
+.phone .theme-grid {
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+}
+
+.phone .versions-side,
+.phone .versions-main {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: none;
+}
+
+.phone .versions .versions-main,
+.phone .versions.shows-detail .versions-side {
+  display: none;
+}
+
+.phone .versions.shows-detail .versions-main {
+  display: flex;
+}
+
+.phone .versions-header,
+.phone .versions-main > header {
+  height: 54px;
+  padding: 0 4px 0 16px;
+}
+
+.phone .versions-header h2 {
+  flex: 1;
+  font-size: 19px;
+}
+
+.phone .versions-main > header {
+  position: static;
+  justify-content: space-between;
+  padding-left: 4px;
+}
+
+.phone .versions-main > header .icon-btn:first-child svg {
+  rotate: 90deg;
+}
+
+.phone .version-row {
+  gap: 4px;
+  padding: 12px;
+  border-radius: 14px;
+}
+
+.phone .version-row[aria-selected="true"] {
+  background: none;
+}
+
+.phone .version-row:active {
+  background: var(--pressed);
+}
+
+.phone .version-row b {
+  font-size: 15.5px;
+}
+
+.phone .version-row small {
+  font-size: 13px;
+}
+
+.phone .versions-detail {
+  padding: 0 14px 32px;
+}
+
+.phone .version-header {
+  padding: 4px 4px 18px;
+}
+
+.phone .version-header h3 {
+  font-size: 19px;
+  line-height: 1.3;
+}
+
+.phone .version-actions > * {
+  height: 42px;
+}
+
+.phone .version-actions .line-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.phone .file-section summary {
+  height: 48px;
+}
+
+.phone .diff-number:first-child {
+  display: none;
+}
+
+.phone .diff {
+  font-size: 13px;
+}

@@ -1,0 +1,281 @@
+// What the phone adds to the projects screen: writing a note without opening
+// anything, one button for everything new, and looking after the projects, which
+// on the desktop is the file manager's job.
+import { ask, projects } from "../platform.js";
+import { h } from "../dom.js";
+import { timeAgo } from "../ui.js";
+import { icon } from "./icons.js";
+import { actionSheet, openSheet, promptSheet, toast } from "./sheet.js";
+
+export function createProjects({ workspace, notes, stats }) {
+  const { home, project } = workspace;
+  const { phone } = window.galley;
+  const say = (e) => toast(String(e.message ?? e));
+
+  /* ----- The screen ----- */
+
+  const today = h("button", { type: "button", class: "home-today", on: { click: () => stats.show() } }); // prettier-ignore
+  const more = h("button", { type: "button", class: "icon-btn", "aria-label": "More", on: { click: menu } }, icon("more")); // prettier-ignore
+  const top = h("div", { class: "home-top" }, today, h("span", { class: "spacer" }), more);
+  const capture = h(
+    "button",
+    { type: "button", class: "capture", on: { click: () => notes.write() } },
+    icon("note"),
+    h("span", {}, "What's on your mind?"),
+  );
+  const add = h("button", { type: "button", class: "add-btn", "aria-label": "New project", on: { click: start } }, icon("plus")); // prettier-ignore
+  const homeEl = document.getElementById("home");
+  homeEl.prepend(top);
+  homeEl.append(h("div", { class: "home-bottom" }, capture, add));
+
+  function reflect() {
+    const goal = workspace.settings.dailyGoal;
+    const { today: words, streak } = stats;
+    today.hidden = !words && streak < 2;
+    today.replaceChildren(
+      icon("flame"),
+      `${words.toLocaleString()}${goal ? ` / ${goal}` : ""} words today`,
+    );
+  }
+
+  /** Everything new, in one place. */
+  function start() {
+    actionSheet({
+      title: "New",
+      items: [
+        {
+          icon: "plus",
+          label: "Project",
+          detail: "Blank, or from a template",
+          action: () => home.newProject(),
+        },
+        { icon: "note", label: "Quick note", detail: "Goes in Notes", action: () => notes.write() },
+        "-",
+        {
+          icon: "files",
+          label: "Open a file",
+          detail: "A Typst file or a ZIP archive, as a project of its own",
+          action: () => openPicked(() => phone.pickProject()),
+        },
+        {
+          icon: "folder",
+          label: "Copy a folder",
+          detail: "From this device or a cloud drive",
+          action: () => openPicked(() => window.galley.open({ directory: true })),
+        },
+        {
+          icon: "branch",
+          label: "Clone from Git",
+          detail: "GitHub or another server",
+          action: () => document.getElementById("home-clone").click(),
+        },
+      ],
+    });
+  }
+
+  async function openPicked(pick) {
+    try {
+      const root = await pick();
+      if (root) await workspace.openFolderProject(root);
+    } catch (e) {
+      say(e);
+    }
+  }
+
+  function menu() {
+    actionSheet({
+      items: [
+        { icon: "settings", label: "Settings", action: () => workspace.openSettings() },
+        { icon: "flame", label: "Words written", action: () => stats.show() },
+        { icon: "trash", label: "Trash", action: showTrash },
+        {
+          icon: "folder",
+          label: "Show the files",
+          detail: "In the Files app",
+          action: () => window.galley.reveal(phone.projectsDir),
+        },
+      ],
+    });
+  }
+
+  /* ----- One project ----- */
+
+  const nameOf = (id) => id.split("/").pop();
+  /** Whether it's one of ours, in the Projects folder, and not just seen here once. */
+  const isOurs = (record) => record.id.startsWith(`${phone.projectsDir}/`);
+
+  /** Closes the project if it's the one open, saving it; whether that worked. */
+  async function letGo(id) {
+    if (project.id !== id) return true;
+    if (!(await workspace.settleUnsaved())) return false;
+    workspace.closeProject();
+    return true;
+  }
+
+  async function rename(record) {
+    const name = await promptSheet({ title: "Rename the project", value: record.name });
+    if (!name || name === record.name) return;
+    const wasOpen = project.id === record.id;
+    if (!(await letGo(record.id))) return;
+    try {
+      const id = await phone.renameProject(record.id, name);
+      if (wasOpen && !home.visible) await workspace.openFolderProject(id);
+      else home.refresh();
+    } catch (e) {
+      say(e);
+      if (wasOpen) await workspace.openFolderProject(record.id);
+    }
+  }
+
+  async function duplicate(record) {
+    if (project.id === record.id) await workspace.saveAll();
+    try {
+      const id = await phone.duplicateProject(record.id);
+      home.refresh();
+      toast(`Copied as ${nameOf(id)}`);
+    } catch (e) {
+      say(e);
+    }
+  }
+
+  async function remove(record) {
+    if (!(await letGo(record.id))) return;
+    try {
+      const item = await phone.deleteProject(record.id);
+      home.refresh();
+      toast(`${record.name} is in the trash`, {
+        label: "Undo",
+        run: async () => {
+          await phone.trash.restore(item);
+          home.refresh();
+        },
+      });
+      if (!home.visible) home.show();
+    } catch (e) {
+      say(e);
+    }
+  }
+
+  async function shareProject(record) {
+    try {
+      if (project.id === record.id) await workspace.saveAll();
+      const to = `${await phone.outbox()}/${record.name}.zip`;
+      await phone.zip(record.id, to);
+      await phone.share([to], record.name);
+    } catch (e) {
+      say(e);
+    }
+  }
+
+  function projectMenu(record) {
+    const ours = isOurs(record);
+    actionSheet({
+      title: record.name,
+      items: [
+        {
+          icon: "pin",
+          label: record.pinned ? "Unpin" : "Pin to the top",
+          action: async () => {
+            await projects.update(record.id, { pinned: !record.pinned });
+            home.refresh();
+          },
+        },
+        { icon: "zip", label: "Share as a ZIP archive", action: () => shareProject(record) },
+        "-",
+        ours && { icon: "rename", label: "Rename", action: () => rename(record) },
+        ours && { icon: "duplicate", label: "Duplicate", action: () => duplicate(record) },
+        ours && {
+          icon: "trash",
+          label: "Move to the trash",
+          danger: true,
+          action: () => remove(record),
+        },
+        !ours && {
+          icon: "close",
+          label: "Remove from this list",
+          action: async () => {
+            await projects.remove(record.id);
+            home.refresh();
+          },
+        },
+      ],
+    });
+  }
+
+  /* ----- The trash ----- */
+
+  async function showTrash() {
+    const list = h("div", { class: "sheet-group" });
+    const empty = h("button", { type: "button", class: "ghost-btn wide" }, "Empty the trash");
+    const sheet = openSheet({
+      title: "Trash",
+      className: "is-tall",
+      body: [
+        h("p", { class: "sheet-hint" }, "What's in here goes for good after 30 days."),
+        list,
+        empty,
+      ],
+    });
+    async function draw() {
+      const items = await phone.trash.list();
+      empty.hidden = !items.length;
+      if (!items.length) list.replaceChildren(h("p", { class: "sheet-empty" }, "Nothing here."));
+      else {
+        list.replaceChildren(
+          ...items.map((item) =>
+            h(
+              "div",
+              { class: "sheet-row" },
+              icon(item.folder ? "folder" : "files"),
+              h(
+                "span",
+                { class: "sheet-row-text" },
+                h("b", {}, item.name),
+                h("small", {}, timeAgo(item.at)),
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "btn-ghost",
+                  on: {
+                    click: async () => {
+                      try {
+                        await phone.trash.restore(item.id);
+                        home.refresh();
+                        workspace.refreshProjectFiles();
+                        toast(`${item.name} is back`);
+                      } catch (e) {
+                        say(e);
+                      }
+                      draw();
+                    },
+                  },
+                },
+                "Put back",
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    empty.addEventListener("click", async () => {
+      const ok = await ask({
+        type: "warning",
+        message: "Delete everything in the trash?",
+        detail: "This can't be undone.",
+        confirm: "Delete",
+        cancel: "Cancel",
+      });
+      if (!ok) return;
+      await phone.trash.empty();
+      draw();
+    });
+    draw();
+    return sheet;
+  }
+
+  window.addEventListener("galley:projects", () => home.visible && home.refresh());
+
+  return { reflect, projectMenu, start, rename, showTrash, nameOf };
+}

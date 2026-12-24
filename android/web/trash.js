@@ -13,7 +13,9 @@ export function createTrash(dir) {
     for (const id of await readdir(dir).catch(() => [])) {
       try {
         const { from, at } = JSON.parse(await readFile(path.join(dir, id, NOTE), "utf8"));
-        items.push({ id, from, at, name: path.basename(from) });
+        const name = path.basename(from);
+        const folder = (await stat(path.join(dir, id, name))).isDirectory();
+        items.push({ id, from, at, name, folder });
       } catch {
         // Not one of ours, or half gone.
       }
@@ -24,7 +26,7 @@ export function createTrash(dir) {
   const remove = (id) => rm(path.join(dir, path.basename(id)), { recursive: true, force: true });
 
   return {
-    /** What's in it, the last deleted first: `{ id, name, from, at }`. */
+    /** What's in it, the last deleted first: `{ id, name, from, at, folder }`. */
     list,
     remove,
 

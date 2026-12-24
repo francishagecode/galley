@@ -250,12 +250,12 @@ function buildExtensions(onChange, opts) {
   const showLineNumbers = opts.lineNumbers !== false;
   const tabSize = opts.tabSize || 2;
   return [
+    opts.extensions ?? [],
     lineNumbersCompartment.of(showLineNumbers ? lineNumbers() : []),
     highlightActiveLine(),
     highlightActiveLineGutter(),
-    drawSelection(),
-    dropCursor(),
-    rectangularSelection(),
+    // On a touch screen the system's own selection has handles and a menu.
+    opts.touch ? [] : [drawSelection(), dropCursor(), rectangularSelection()],
     history(),
     bracketMatching(),
     closeBrackets(),
@@ -265,19 +265,20 @@ function buildExtensions(onChange, opts) {
     typstWysiwygPlugin,
     syntaxHighlighting(typstHighlightStyle),
     autocompletion({
-      override: [typstCompletions],
+      override: [typstCompletions, ...(opts.completions ?? [])],
       activateOnTyping: true,
-      defaultKeymap: true,
+      // On a phone Enter is for lines: completions are picked by touching them.
+      defaultKeymap: !opts.touch,
       closeOnBlur: true,
       icons: true,
     }),
-    search({ top: true }),
+    opts.touch ? [] : search({ top: true }), // the phone's comes with its extensions
     keymap.of([
       ...closeBracketsKeymap,
       ...searchKeymap,
       ...defaultKeymap,
       ...historyKeymap,
-      ...completionKeymap,
+      ...completionKeymap.filter(({ key }) => !opts.touch || key !== "Enter"),
       indentWithTab,
     ]),
     themedEditor,
@@ -376,11 +377,11 @@ export function openFind(view) {
   openSearchPanel(view);
 }
 
-export function gotoOffset(view, offset) {
+export function gotoOffset(view, offset, { focus = true } = {}) {
   const clamped = Math.max(0, Math.min(view.state.doc.length, offset));
   view.dispatch({
     selection: EditorSelection.cursor(clamped),
     effects: EditorView.scrollIntoView(clamped, { y: "center" }),
   });
-  view.focus();
+  if (focus) view.focus();
 }

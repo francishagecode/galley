@@ -3,7 +3,7 @@
 // Shown at launch when nothing was open, and on top of the open project when
 // asked for, with a way back to it.
 
-import { createProject, git, open, paths, projects, reveal, ask } from "./platform.js";
+import { ask, createProject, git, isPhone, open, paths, projects, reveal } from "./platform.js";
 import { check, h } from "./dom.js";
 import { TEMPLATES } from "./templates.js";
 import { showContextMenu, fuzzyScore, timeAgo } from "./ui.js";
@@ -16,6 +16,7 @@ const ICONS = {
   folder:
     '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   file: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="2.6"/></svg>',
   back: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
 };
 
@@ -122,6 +123,8 @@ function buildHome() {
  * record from `projects.list()` (or `{ kind, id }` for a new project), and
  * `goBack` returns to the project that's still open underneath. `settings` has
  * whether new projects are tracked with Git, and how they keep media.
+ * `projectMenu`, if any, shows what can be done with a project instead of a
+ * context menu, and every card gets a button for it.
  */
 export function createHome({
   openProject,
@@ -130,6 +133,7 @@ export function createHome({
   openScratch,
   cloneProject,
   goBack,
+  projectMenu = null,
   settings,
 }) {
   const homeEl = buildHome();
@@ -253,23 +257,30 @@ export function createHome({
 
     const tools = document.createElement("div");
     tools.className = "project-tools";
-    tools.append(
-      tool(ICONS.pin, r.pinned ? "Unpin" : "Pin to top", "pin", () => setPinned(r, !r.pinned)),
-      tool(ICONS.close, "Remove from recents", "remove", () => remove(r)),
-    );
+    if (projectMenu) tools.append(tool(ICONS.more, "More", "more", () => projectMenu(r)));
+    else
+      tools.append(
+        tool(ICONS.pin, r.pinned ? "Unpin" : "Pin to top", "pin", () => setPinned(r, !r.pinned)),
+        tool(ICONS.close, "Remove from recents", "remove", () => remove(r)),
+      );
 
     el.append(thumb, meta, tools);
     el.addEventListener("click", () => activate(r));
     el.addEventListener("keydown", (e) => onCardKey(e, r, el));
-    el.addEventListener("contextmenu", (e) =>
+    el.addEventListener("contextmenu", (e) => {
+      if (projectMenu) {
+        e.preventDefault();
+        projectMenu(r);
+        return;
+      }
       showContextMenu(e, [
         { label: "Open", action: () => activate(r), disabled: !r.exists },
         { label: r.pinned ? "Unpin" : "Pin to Top", action: () => setPinned(r, !r.pinned) },
         { label: "Show in File Manager", action: () => reveal(r.id), disabled: !r.exists },
         "-",
         { label: "Remove from Recents", action: () => remove(r) },
-      ]),
-    );
+      ]);
+    });
     return el;
   }
 
@@ -388,7 +399,7 @@ export function createHome({
         <span>Name</span>
         <input name="name" required spellcheck="false" autocomplete="off" />
       </label>
-      <div class="field">
+      <div class="field" ${isPhone ? "hidden" : ""}>
         <span>Location</span>
         <div class="location">
           <span class="location-path"></span>
@@ -528,6 +539,7 @@ export function createHome({
     });
 
     choose(template);
+    if (isPhone) return; // the keyboard would hide the templates
     nameEl.focus();
     nameEl.select();
   }
@@ -558,7 +570,7 @@ export function createHome({
       document.body.classList.add("home-visible");
       searchEl.value = "";
       refresh().then(() => {
-        if (homeEl.hidden) return;
+        if (homeEl.hidden || isPhone) return;
         (homeEl.querySelector(".project-card") ?? document.getElementById("home-new")).focus();
       });
     },
@@ -571,5 +583,6 @@ export function createHome({
       return !homeEl.hidden;
     },
     newProject,
+    refresh,
   };
 }

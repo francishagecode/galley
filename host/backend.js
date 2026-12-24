@@ -66,7 +66,7 @@ export class Backend {
         if (!this.isOpenFile(file)) {
           throw new Error("Only files in the open project can be removed.");
         }
-        await this.trash(file);
+        return this.trash(file);
       },
     };
   }

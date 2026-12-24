@@ -588,6 +588,18 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
     },
   };
 
+  /** Commits everything that changed, and brings the server in step if there's one. */
+  async function saveAndSync() {
+    if (!isReady() || busy) return;
+    await host.saveAll();
+    await refresh();
+    if (!isReady()) return;
+    if (status.operation || !status.branch) return void host.show();
+    if (chosen().length && !(await commit())) return;
+    if (status.remotes.length) await sync();
+    else if (!status.changes.length) host.flash("Saved this version, on this device only");
+  }
+
   /** Opens the versions window: at a commit, a changed file, or one file's versions. */
   async function versions({ oid, file, only } = {}) {
     if (!isReady()) return;
@@ -1076,6 +1088,16 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
     get tracked() {
       return isReady() && status.head !== null;
     },
+    /** Whether the project is kept with Git, with or without versions yet. */
+    get ready() {
+      return isReady();
+    },
+    /** Whether there's a server to sync with. */
+    get shared() {
+      return isReady() && status.remotes.length > 0;
+    },
+    saveAndSync,
+    versions,
     /** Shows the versions of a file (its full path). */
     fileVersions(path) {
       const rel = path.slice(root().length).replace(/\\/g, "/").replace(/^\//, "");

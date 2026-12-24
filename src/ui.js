@@ -4,12 +4,16 @@
 
 let closeOpenMenu = null;
 
+/** What shows menus instead, if anything does: `show(items)`. The phone has sheets. */
+export const menus = { show: null };
+
 /**
  * Shows a menu at the pointer. `items` are `{ label, action, disabled }` or
  * `"-"` for a separator.
  */
 export function showContextMenu(event, items) {
   event.preventDefault();
+  if (menus.show) return void menus.show(items);
   closeOpenMenu?.();
   const menu = document.createElement("div");
   menu.className = "context-menu";

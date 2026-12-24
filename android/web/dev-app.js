@@ -75,16 +75,35 @@ export function createDevApp() {
     "app.colors": ({ color }) => void (document.documentElement.style.background = color),
   };
 
-  window.galleyDev = {
-    log,
-    emit,
-    setClipboard: (text) => (clipboard = text),
-    /** Shows the interface as it is with a keyboard of `height` pixels open. */
-    keyboard(height) {
-      document.body.style.height = height ? `calc(100% - ${height}px)` : "";
-      emit({ type: "keyboard", open: height > 0 });
-    },
+  // Where the keyboard would be. It comes with the focus, as on a phone, and "k"
+  // on a real keyboard with Ctrl and Alt puts it away.
+  const KEYBOARD = 300;
+  let keyboardOpen = false;
+  function keyboard(open) {
+    if (open === keyboardOpen) return;
+    keyboardOpen = open;
+    document.documentElement.style.background = open ? "#2a2b2f" : "";
+    document.body.style.height = open ? `calc(100% - ${KEYBOARD}px)` : "";
+    for (const dialog of document.querySelectorAll("dialog")) fit(dialog);
+    emit({ type: "keyboard", open });
+  }
+  const fit = (dialog) => {
+    dialog.style.height = keyboardOpen ? `calc(100% - ${KEYBOARD}px)` : "";
   };
+  new MutationObserver((records) => {
+    for (const { addedNodes } of records) {
+      for (const node of addedNodes) if (node.nodeName === "DIALOG") fit(node);
+    }
+  }).observe(document, { childList: true, subtree: true });
+  const TEXT = "textarea, [contenteditable=true], input:not([type=checkbox], [type=range])";
+  const follow = () => setTimeout(() => keyboard(Boolean(document.activeElement?.matches(TEXT))));
+  document.addEventListener("focusin", follow);
+  document.addEventListener("focusout", follow);
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && e.altKey && e.key === "k") keyboard(!keyboardOpen);
+  });
+
+  window.galleyDev = { log, emit, keyboard, setClipboard: (text) => (clipboard = text) };
 
   return {
     call(id, command, json) {

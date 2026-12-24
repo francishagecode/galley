@@ -292,10 +292,11 @@ window.galley = {
     adopt,
     fonts,
     trash,
-    /** Moves a project to the trash. */
+    /** Moves a project to the trash; resolves to its id there. */
     async deleteProject(id) {
-      await trash.add(id);
+      const item = await trash.add(id);
       await backend.projects("remove", id);
+      return item;
     },
     /** A copy of what's at `id`, under a new name; resolves to where it is. */
     async duplicateProject(id) {
@@ -304,8 +305,19 @@ window.galley = {
       return to;
     },
     freeName,
+    /** Moves a file, making the folders it goes in; what's there already stays. */
+    async moveFile(from, to) {
+      const taken = await stat(to).catch(() => null);
+      if (taken && from.toLowerCase() !== to.toLowerCase()) {
+        throw new Error(`There's already a file called “${path.basename(to)}” there.`);
+      }
+      await mkdir(path.dirname(to), { recursive: true });
+      await rename(from, to);
+      await lookForChanges();
+    },
     readFile: (file) => readFile(file, "utf8"),
     writeFile,
+    makeDir: (dir) => mkdir(dir, { recursive: true }),
     /** Lets the user pick a Typst file or an archive; resolves to a project of it. */
     async pickProject() {
       const files = await call("app.pick", { kind: "project" });

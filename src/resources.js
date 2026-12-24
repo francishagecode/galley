@@ -4,7 +4,7 @@
 // Thumbnails come from the engine (see `galley-asset:` in electron/main.js),
 // so they look as the image will in the document.
 
-import { assetThumbUrl } from "./platform.js";
+import { assetThumbUrl, isPhone } from "./platform.js";
 import { showContextMenu } from "./ui.js";
 
 /** The drag type of an image from the panel: its path. */
@@ -107,7 +107,11 @@ export function createResources(el, options) {
       empty.append(paragraph("Open a folder to collect its images here."));
     } else if (!assets.length) {
       empty.append(
-        paragraph("Drop images here, or paste one into the editor, to add them to the project."),
+        paragraph(
+          isPhone
+            ? "Photos and pictures you add show up here, to use as often as you like."
+            : "Drop images here, or paste one into the editor, to add them to the project.",
+        ),
       );
       const add = document.createElement("button");
       add.className = "btn-outline sm";
