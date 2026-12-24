@@ -1,5 +1,7 @@
 # Galley
 
+![Galley](brand/banner.webp)
+
 A fast, local-first editor for the [Typst](https://typst.app) typesetting language.
 Galley compiles your document in the background and shows a live, page-by-page
 preview with syntax highlighting, autocomplete, and instant feedback.
@@ -85,6 +87,7 @@ npm test           # test the Git integration (needs Git; Git LFS for some)
 | `native/`   | Rust: the engine as a Node native module (`native/galley.node`)    |
 | `build/`    | App icons for packaging                                            |
 | `tests/`    | Tests of the Git integration, against real repositories            |
+| `brand/`    | Logo, colours and typefaces                                        |
 
 The preview shows each page as a PNG rendered by the engine at the exact
 device-pixel size it's displayed at, served over the `galley-page:` protocol.

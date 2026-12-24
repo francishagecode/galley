@@ -29,7 +29,14 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
   grantFileProtocolExtraPrivileges: false
 
+# The licence of the bundled typeface has to come along with it.
+extraResources:
+  - from: node_modules/@fontsource/jetbrains-mono/LICENSE
+    to: licenses/JetBrains Mono.txt
+
 linux:
+  # Every size is drawn on its own: the small ones use a simpler, sturdier mark.
+  icon: build/icons
   executableName: galley
   maintainer: Francis Hage
   category: Office

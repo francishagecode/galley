@@ -34,9 +34,6 @@ const TEMPLATE_ART = {
  * Wires up the projects screen in index.html. The callbacks open things;
  * `openProject` gets a record from `projects.list()`.
  */
-const MARK =
-  '<svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>';
-
 const ACTIONS = [
   {
     id: "home-new",
@@ -88,8 +85,7 @@ function buildHome() {
     </button>
     <div class="home-inner">
       <header class="home-header">
-        <span class="home-mark" aria-hidden="true">${MARK}</span>
-        <h1>Galley</h1>
+        <h1 class="home-logo" aria-label="Galley"></h1>
       </header>
       <div class="home-actions">
         ${ACTIONS.map(

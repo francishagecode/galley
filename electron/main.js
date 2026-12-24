@@ -623,11 +623,11 @@ function createWindow() {
     minHeight: 500,
     title: "Galley",
     show: false, // shown once the first frame is ready, so it never flashes white
-    backgroundColor: "#000000", // the default theme's background
+    backgroundColor: "#0b0c0e", // the default theme's background
     // The window controls sit in the app's own title bar (see src/chrome.js),
     // tinted to match the theme through galley:title-bar.
     titleBarStyle: "hidden",
-    titleBarOverlay: { color: "#000000", symbolColor: "#a3a3a3", height: 44 },
+    titleBarOverlay: { color: "#0b0c0e", symbolColor: "#a3a4ab", height: 44 },
     // The taskbar icon on Linux; elsewhere it comes from the app bundle.
     icon: process.platform === "linux" ? path.join(here, "../build/icon.png") : undefined,
     webPreferences: {

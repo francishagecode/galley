@@ -7,6 +7,7 @@ import { ask } from "./platform.js";
 
 /** Themes by the name of their class in styles.css (`theme-<name>`). */
 export const THEMES = {
+  midnight: "Midnight",
   carbon: "Carbon",
   mariana: "Mariana",
   monokai: "Monokai",
@@ -16,8 +17,8 @@ export const THEMES = {
 };
 
 const FONTS = {
-  "ui-monospace, 'SF Mono', Menlo, monospace": "System Mono",
   "'JetBrains Mono', ui-monospace, monospace": "JetBrains Mono",
+  "ui-monospace, 'SF Mono', Menlo, monospace": "System Mono",
   "'Fira Code', ui-monospace, monospace": "Fira Code",
   "'IBM Plex Mono', ui-monospace, monospace": "IBM Plex Mono",
   "Menlo, ui-monospace, monospace": "Menlo",
