@@ -1,5 +1,6 @@
 import "./projects.css";
 import "./images.css";
+import "./settings.css";
 import "./chrome.js";
 import {
   ask,
@@ -34,6 +35,7 @@ import {
   showDiagnostics,
 } from "./editor.js";
 import { createHome } from "./home.js";
+import { createSettingsMenu, THEMES } from "./settings.js";
 import { quickPick, showContextMenu } from "./ui.js";
 import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
 import { createArrange, defaultWidth } from "./arrange.js";
@@ -64,7 +66,6 @@ $ integral_0^infinity e^(-x^2) dif x = sqrt(pi)/2 $
    --------------------------------------------------------------------- */
 
 const SETTINGS_KEY = "galley.settings.v2";
-const THEMES = ["carbon", "mariana", "monokai", "slate", "paper", "solar"];
 // Bumped by UI changes that migrate saved settings. 2: Carbon replaced Mariana
 // as the default theme.
 const UI_VERSION = 2;
@@ -194,23 +195,18 @@ const resizerEl = document.getElementById("resizer");
 const viewModeSeg = document.getElementById("view-mode-seg");
 const zoomLevelEl = document.getElementById("zoom-level");
 const previewScrollEl = document.querySelector(".preview-scroll");
-const settingsBtn = document.getElementById("btn-settings");
-const settingsPanel = document.getElementById("settings-panel");
 const exportBtn = document.getElementById("btn-export");
 const exportPanel = document.getElementById("export-panel");
 
-// Toolbar popovers (settings, export) share open/close/outside-click/Escape
-// behavior. `otherClose` lets opening one close the other.
-function makePopover(panel, btn, { onOpen, otherClose } = {}) {
+// A toolbar popover: opened by its button, closed by it, by a click outside or
+// by Escape.
+function makePopover(panel, btn, { onOpen } = {}) {
   function toggle(force) {
     const isOpen = !panel.hidden;
     const next = force !== undefined ? force : !isOpen;
     panel.hidden = !next;
     btn.classList.toggle("is-active", next);
-    if (next) {
-      otherClose?.();
-      onOpen?.();
-    }
+    if (next) onOpen?.();
   }
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -226,8 +222,6 @@ function makePopover(panel, btn, { onOpen, otherClose } = {}) {
   });
   return toggle;
 }
-
-let toggleSettings, toggleExport;
 
 /* =====================================================================
    Editor
@@ -289,110 +283,33 @@ function applySettings() {
   root.style.setProperty("--ed-size", `${settings.fontSize}px`);
   root.style.setProperty("--ed-line", (settings.lineHeight / 10).toFixed(2));
 
-  if (!THEMES.includes(settings.theme)) settings.theme = "carbon";
-  for (const t of THEMES) document.body.classList.remove(`theme-${t}`);
+  if (!Object.hasOwn(THEMES, settings.theme)) settings.theme = "carbon";
+  for (const t of Object.keys(THEMES)) document.body.classList.remove(`theme-${t}`);
   document.body.classList.add(`theme-${settings.theme}`);
 }
 
-function reflectSettingsToControls() {
-  document.getElementById("set-font").value = settings.fontFamily;
-  document.getElementById("set-size").value = settings.fontSize;
-  document.getElementById("set-size-val").textContent = settings.fontSize;
-  document.getElementById("set-line").value = settings.lineHeight;
-  document.getElementById("set-line-val").textContent = (settings.lineHeight / 10).toFixed(1);
-  document.getElementById("set-tab").value = settings.tabSize;
-  document.getElementById("set-tab-val").textContent = settings.tabSize;
+applySettings();
 
-  document.getElementById("set-theme").value = settings.theme;
-  document.getElementById("set-linenums-on").classList.toggle("is-active", settings.lineNumbers);
-  document.getElementById("set-linenums-off").classList.toggle("is-active", !settings.lineNumbers);
+const settingsMenu = createSettingsMenu({
+  settings,
+  defaults: DEFAULT_SETTINGS,
+  onChange(key) {
+    applySettings();
+    applyEditorSettings();
+    saveSettings(settings);
+    if (key !== "autosave") return;
+    // Turning autosave on saves what's unsaved already.
+    if (!settings.autosave) cancelAutosave();
+    else if (dirty) scheduleAutosave();
+  },
+});
 
-  document.getElementById("set-autosave-on").classList.toggle("is-active", settings.autosave);
-  document.getElementById("set-autosave-off").classList.toggle("is-active", !settings.autosave);
-  document.getElementById("set-autosave-delay").value = settings.autosaveDelay;
-  document.getElementById("set-autosave-delay-val").textContent =
-    `${(settings.autosaveDelay / 1000).toFixed(1)}s`;
+function openSettings() {
+  toggleExport(false);
+  settingsMenu.open();
 }
 
-applySettings();
-reflectSettingsToControls();
-
-/* settings event wiring */
-document.getElementById("set-font").addEventListener("change", (e) => {
-  settings.fontFamily = e.target.value;
-  applySettings();
-  saveSettings(settings);
-});
-
-document.getElementById("set-size").addEventListener("input", (e) => {
-  settings.fontSize = +e.target.value;
-  document.getElementById("set-size-val").textContent = settings.fontSize;
-  applySettings();
-  saveSettings(settings);
-});
-
-document.getElementById("set-line").addEventListener("input", (e) => {
-  settings.lineHeight = +e.target.value;
-  document.getElementById("set-line-val").textContent = (settings.lineHeight / 10).toFixed(1);
-  applySettings();
-  saveSettings(settings);
-});
-
-document.getElementById("set-tab").addEventListener("input", (e) => {
-  settings.tabSize = +e.target.value;
-  document.getElementById("set-tab-val").textContent = settings.tabSize;
-  setTabSize(view, settings.tabSize);
-  saveSettings(settings);
-});
-
-document.getElementById("set-theme").addEventListener("change", (e) => {
-  settings.theme = e.target.value;
-  applySettings();
-  saveSettings(settings);
-});
-
-document.getElementById("set-linenums-on").addEventListener("click", () => {
-  settings.lineNumbers = true;
-  setLineNumbers(view, true);
-  reflectSettingsToControls();
-  saveSettings(settings);
-});
-
-document.getElementById("set-linenums-off").addEventListener("click", () => {
-  settings.lineNumbers = false;
-  setLineNumbers(view, false);
-  reflectSettingsToControls();
-  saveSettings(settings);
-});
-
-document.getElementById("set-autosave-on").addEventListener("click", () => {
-  settings.autosave = true;
-  reflectSettingsToControls();
-  saveSettings(settings);
-  // If there are unsaved changes, kick the timer so the next save matches the
-  // user's just-confirmed expectation that autosave is on.
-  if (dirty) scheduleAutosave();
-});
-
-document.getElementById("set-autosave-off").addEventListener("click", () => {
-  settings.autosave = false;
-  cancelAutosave();
-  reflectSettingsToControls();
-  saveSettings(settings);
-});
-
-document.getElementById("set-autosave-delay").addEventListener("input", (e) => {
-  settings.autosaveDelay = +e.target.value;
-  document.getElementById("set-autosave-delay-val").textContent =
-    `${(settings.autosaveDelay / 1000).toFixed(1)}s`;
-  saveSettings(settings);
-  // Don't reschedule mid-drag — the next edit (or release) picks up the new delay.
-});
-
-// eslint-disable-next-line prefer-const -- forward-declared above for mutual reference with toggleExport
-toggleSettings = makePopover(settingsPanel, settingsBtn, {
-  otherClose: () => toggleExport?.(false),
-});
+document.getElementById("btn-settings").addEventListener("click", openSettings);
 
 /* =====================================================================
    Filename / status
@@ -1787,10 +1704,7 @@ function reflectExport() {
   }
 }
 
-toggleExport = makePopover(exportPanel, exportBtn, {
-  onOpen: reflectExport,
-  otherClose: () => toggleSettings?.(false),
-});
+const toggleExport = makePopover(exportPanel, exportBtn, { onOpen: reflectExport });
 
 exportFormatEl.addEventListener("change", (e) => {
   exportState.format = e.target.value;
@@ -2053,6 +1967,14 @@ window.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
 
   // Available everywhere, the projects screen included.
+  if (k === ",") {
+    e.preventDefault();
+    if (settingsMenu.visible) settingsMenu.close();
+    else openSettings();
+    return;
+  }
+  // The rest act on what's behind the settings.
+  if (settingsMenu.visible) return;
   if (k === "o") {
     e.preventDefault();
     if (e.shiftKey) openFolder();
@@ -2093,9 +2015,6 @@ window.addEventListener("keydown", (e) => {
   } else if (k === "0") {
     e.preventDefault();
     setZoom(100);
-  } else if (k === ",") {
-    e.preventDefault();
-    toggleSettings();
   } else if (k === "f" && !e.altKey) {
     e.preventDefault();
     openFind(view);

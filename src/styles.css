@@ -609,8 +609,7 @@ button {
   translate: 0 0;
 }
 
-/* No tooltip over a popover its own button opened. */
-#btn-settings.is-active::after,
+/* No tooltip over the popover its own button opened. */
 #btn-export.is-active::after {
   display: none;
 }
@@ -1215,7 +1214,7 @@ body.sidebar-hidden .topbar {
 }
 
 /* =====================================================================
-   Popovers (settings, export)
+   Export popover
    --------------------------------------------------------------------- */
 
 .popover {
@@ -1289,11 +1288,10 @@ body.sidebar-hidden .topbar {
   font-variant-numeric: tabular-nums;
 }
 
-.popover select {
+/* the settings screen's too */
+:is(.popover, .settings) select {
   appearance: none;
-  flex: 1;
   min-width: 0;
-  max-width: 170px;
   height: 28px;
   padding: 0 28px 0 10px;
   border: 1px solid var(--field-line);
@@ -1308,11 +1306,16 @@ body.sidebar-hidden .topbar {
   transition: border-color 0.12s ease;
 }
 
-.popover select:hover {
+.popover select {
+  flex: 1;
+  max-width: 170px;
+}
+
+:is(.popover, .settings) select:hover {
   border-color: var(--line-strong);
 }
 
-.popover select option {
+:is(.popover, .settings) select option {
   background: var(--bg-elev);
   color: var(--fg);
 }
@@ -1356,16 +1359,6 @@ body.sidebar-hidden .topbar {
 
 .popover input[type="range"]:focus-visible::-webkit-slider-thumb {
   box-shadow: 0 0 0 3px var(--ring);
-}
-
-.popover hr {
-  border: 0;
-  border-top: 1px solid var(--line);
-  margin: 10px -14px 2px;
-}
-
-.popover .seg button {
-  min-width: 44px;
 }
 
 .export-note {
