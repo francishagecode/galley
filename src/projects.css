@@ -20,7 +20,7 @@ body.home-visible #app {
   inset: 0;
   z-index: 50;
   overflow-y: auto;
-  background: var(--bg);
+  background: var(--grain), var(--bg);
   color: var(--fg);
   font-family: var(--font-ui);
   font-size: 13px;

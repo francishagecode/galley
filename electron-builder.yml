@@ -29,12 +29,8 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
   grantFileProtocolExtraPrivileges: false
 
-# The licence of the bundled typefaces has to come along with them.
+# The licence of the bundled typeface has to come along with it.
 extraResources:
-  - from: node_modules/@fontsource-variable/newsreader/LICENSE
-    to: licenses/Newsreader.txt
-  - from: node_modules/@fontsource/gloock/LICENSE
-    to: licenses/Gloock.txt
   - from: node_modules/@fontsource/jetbrains-mono/LICENSE
     to: licenses/JetBrains Mono.txt
 

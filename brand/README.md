@@ -21,17 +21,21 @@ without the hole. `src/icon.svg` is that small G as the app itself shows it.
 | ---------- | --------- | ------------------------------------------ |
 | Midnight   | `#0F1833` | Backgrounds, and text on light backgrounds |
 | Navy       | `#14224C` | The lighter blue in the gradient           |
-| Ember      | `#F0804F` | The heart of the glow                      |
-| Last light | `#FFAE8C` | Buttons, links and headings on Midnight    |
+| Ember      | `#F0804F` | The heart of the glow, and accents         |
+| Last light | `#FFAE8C` | Links and headings on dark backgrounds     |
 | Paper      | `#EEF1FA` | Text on Midnight, and light backgrounds    |
 
-They make up the Midnight theme in `src/styles.css`.
+These are for the icon, the banner and anything around the app. The app itself is
+near black and neutral, with a fine grain on the surfaces around the work, and
+uses Ember and Last light only as accents: see the Midnight theme in
+`src/styles.css`.
 
 ## Type
 
 - **Gloock** for the name and large headlines
-- **Newsreader** for the interface and reading
+- **Newsreader** for reading, on a website for example
 - **JetBrains Mono** for code
 
-All three are under the SIL Open Font License and are bundled with the app (see
-`src/fonts.css`).
+All three are under the SIL Open Font License. In the app, only the logo is a
+serif: the interface uses the system's sans-serif, and the editor JetBrains Mono,
+which is bundled (see `src/fonts.css`).

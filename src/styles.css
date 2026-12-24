@@ -1,7 +1,7 @@
 /* =====================================================================
    Galley — quiet, dense chrome in the spirit of T3 Code: hairline
-   borders and one accent, set in the brand's serif. The default theme is
-   its night blue with the orange of the last light.
+   borders, neutral greys and one accent. The default theme is near
+   black, with the brand's orange.
    ---------------------------------------------------------------------
    Each theme sets a small palette (surfaces, text, accent, syntax). The
    rest of the chrome (borders, hovers, fields, chips) is derived from it
@@ -21,9 +21,9 @@
   --pane-header-h: 38px;
   --sidebar-w: 256px;
 
-  /* see fonts.css */
-  --font-ui: "Newsreader", "Iowan Old Style", Georgia, serif;
-  --font-display: "Gloock", "Newsreader", Georgia, serif;
+  --font-ui:
+    -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif;
+  /* JetBrains Mono is bundled, see fonts.css */
   --ed-font: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --ed-size: 14px;
   --ed-line: 1.6;
@@ -36,50 +36,52 @@
 }
 
 /* =====================================================================
-   THEME 1 — MIDNIGHT  (default; the brand's night blue and last light)
+   THEME 1 — MIDNIGHT  (default; near black, with the brand's orange and
+   blue as accents, and a fine grain on the surfaces around the work)
    Also applies before a theme class is set.
    --------------------------------------------------------------------- */
 :root,
 body:not([class*="theme-"]),
 .theme-midnight {
   color-scheme: dark;
-  --bg: #0f1833;
-  --bg-sidebar: #0a1023;
-  --bg-elev: #17213f;
-  --bg-elev-2: #1e2a4d;
-  --bg-elev-3: #28355c;
-  --bg-page: #0b1228;
+  --bg: #0b0c0e;
+  --bg-sidebar: #08090a;
+  --bg-elev: #141518;
+  --bg-elev-2: #1b1c20;
+  --bg-elev-3: #25262b;
+  --bg-page: #070809;
 
-  --fg: #eef1fa;
-  --fg-dim: #aab3cd;
-  --fg-faint: #828dae;
+  --fg: #ededf0;
+  --fg-dim: #a3a4ab;
+  --fg-faint: #888990;
 
-  --accent: #ffae8c;
-  --accent-text: #ffb79a;
-  --error: #ff7b7f;
-  --ok: #5fd3a4;
-  --warn: #f7c65b;
+  --accent: #f0804f;
+  --accent-text: #ffae8c;
+  --error: #f2787a;
+  --ok: #6fbf9b;
+  --warn: #e3bd6e;
 
-  --page-shadow: 0 0 0 1px rgb(255 255 255 / 6%), 0 12px 32px -8px rgb(2 5 16 / 80%);
+  --page-shadow: 0 0 0 1px rgb(255 255 255 / 6%), 0 12px 32px -8px rgb(0 0 0 / 80%);
+  --grain: url("./grain.png") 0 0 / 256px;
 
-  --syn-heading: #ffb79a;
+  --syn-heading: #ffae8c;
   --syn-list: #f0804f;
   --syn-strong: #ffffff;
-  --syn-emph: #e3e8f7;
-  --syn-mark: #7682a6;
-  --syn-comment: #828dae;
-  --syn-string: #f3dfa0;
-  --syn-raw: #9fd8bd;
-  --syn-raw-delim: #c3b1ff;
-  --syn-function: #9db8ff;
-  --syn-keyword: #9db8ff;
-  --syn-label: #7fd6d0;
-  --syn-atom: #7fd6d0;
-  --syn-variable: #c9d6ff;
-  --syn-number: #f2c078;
-  --syn-operator: #8fb8d8;
-  --syn-punct: #8f9aba;
-  --syn-link: #8fb0ff;
+  --syn-emph: #dfdfe4;
+  --syn-mark: #7f8088;
+  --syn-comment: #888990;
+  --syn-string: #d8c6a4;
+  --syn-raw: #afc2b4;
+  --syn-raw-delim: #9a9bb0;
+  --syn-function: #a5b4de;
+  --syn-keyword: #a5b4de;
+  --syn-label: #a3bcc6;
+  --syn-atom: #a3bcc6;
+  --syn-variable: #d3d6e0;
+  --syn-number: #e2b795;
+  --syn-operator: #a3a4ab;
+  --syn-punct: #8b8c95;
+  --syn-link: #a5b4de;
 }
 
 /* =====================================================================
@@ -216,7 +218,8 @@ body:not([class*="theme-"]),
 
 /* Midnight's orange and Monokai's cyan are too light to carry white text. */
 .theme-midnight {
-  --accent-fg: #0f1833;
+  --accent-fg: #160d08;
+  --accent-2: color-mix(in srgb, var(--accent) 9%, transparent);
 }
 
 .theme-monokai {
@@ -378,6 +381,7 @@ body {
   --chip: color-mix(in srgb, var(--fg) 12%, transparent);
   --chip-shadow: 0 1px 2px rgb(0 0 0 / 30%);
   --accent-fg: #ffffff;
+  --grain: none;
   --accent-2: color-mix(in srgb, var(--accent) 16%, transparent);
   --accent-3: color-mix(in srgb, var(--accent) 30%, transparent);
   --ring: color-mix(in srgb, var(--accent) 70%, transparent);
@@ -416,6 +420,7 @@ body,
 body {
   font-family: var(--font-ui);
   font-size: 13px;
+  font-feature-settings: "cv11", "ss01";
   background: var(--bg);
   color: var(--fg);
   -webkit-font-smoothing: antialiased;
@@ -665,7 +670,7 @@ button {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg-sidebar);
+  background: var(--grain), var(--bg-sidebar);
   border-right: 1px solid var(--line);
   overflow: hidden;
   user-select: none;
@@ -693,8 +698,9 @@ body.sidebar-hidden .sidebar {
 }
 
 .brand-name {
-  font-family: var(--font-display);
-  font-size: 17px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--fg);
 }
 
@@ -1613,7 +1619,7 @@ body.sidebar-hidden .topbar {
   flex: 1;
   overflow: auto;
   padding: 24px 20px 48px;
-  background: var(--bg-page);
+  background: var(--grain), var(--bg-page);
 }
 
 .preview {
