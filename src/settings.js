@@ -2,7 +2,9 @@
 // T3 Code's (sections on the left, grouped rows on the right). PAGES describes
 // what's in it; every change applies and is saved right away.
 
+import { isMac } from "./chrome.js";
 import { h } from "./dom.js";
+import { formatKeys, isShortcut } from "./keys.js";
 import { ask } from "./platform.js";
 
 /** Themes by the name of their class in styles.css (`theme-<name>`). */
@@ -33,6 +35,8 @@ const ICONS = {
   editor: '<svg viewBox="0 0 24 24"><path d="m18 16 4-4-4-4M6 8l-4 4 4 4M14.5 4l-5 16"/></svg>',
   appearance:
     '<svg viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 1 10-10c0 2.8-2.2 4-4 4h-2.3a1.7 1.7 0 0 0-1.3 2.8c.9 1.1.2 3.2-2.4 3.2Z"/><path d="M13.5 6.5h.01M17.5 10.5h.01M8.5 7.5h.01M6.5 12.5h.01"/></svg>',
+  keyboard:
+    '<svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M9 15h6"/></svg>',
   git: '<svg viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
   chevron: '<svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
@@ -46,7 +50,8 @@ const ICONS = {
 // Each row changes the setting named `key`. Numbers show as `value / scale`,
 // with `min`, `max` and `step` as shown. A row whose `needs` setting is off is
 // disabled. A row with `git` instead of a `key` isn't a setting of Galley's: it
-// shows something kept elsewhere (see GIT_CONTROLS).
+// shows something kept elsewhere (see GIT_CONTROLS). A page with `build` instead
+// of `sections` makes its own content (see SHORTCUTS).
 const PAGES = [
   {
     id: "general",
@@ -150,6 +155,7 @@ const PAGES = [
       },
     ],
   },
+  { id: "keyboard", label: "Keyboard", build: buildShortcuts },
   {
     id: "git",
     label: "Git",
@@ -205,9 +211,9 @@ const PAGES = [
   },
 ];
 
-const ROWS = PAGES.flatMap((page) => page.sections.flatMap((section) => section.rows)).filter(
-  (row) => row.key,
-);
+const ROWS = PAGES.flatMap((page) => page.sections ?? [])
+  .flatMap((section) => section.rows)
+  .filter((row) => row.key);
 
 function element(tag, className, props = {}) {
   return Object.assign(document.createElement(tag), { className, ...props });
@@ -359,11 +365,167 @@ const GIT_CONTROLS = {
 };
 
 /**
+ * The Keyboard page: every command with its shortcut, which clicking changes to
+ * the next one pressed. Returns `{ el, reflect, leave }`; `leave` stops
+ * waiting for one.
+ */
+function buildShortcuts({ shortcuts }) {
+  const show = (keys) => formatKeys(keys, { mac: isMac });
+  const filter = h("input", {
+    type: "search",
+    class: "settings-filter",
+    placeholder: "Find a command, or type its shortcut",
+    spellcheck: false,
+    "aria-label": "Find a command",
+  });
+  const resetAll = h(
+    "button",
+    { type: "button", class: "btn-ghost sm", on: { click: restoreAll } },
+    "Reset all",
+  );
+  const note = h("p", { class: "settings-note", role: "status" });
+  const list = h("div", { class: "settings-list" });
+  const el = h("div", {}, h("div", { class: "settings-tools" }, filter, resetAll), note, list);
+  let recording = null; // the id of the command waiting for a shortcut
+  filter.addEventListener("input", reflect);
+
+  function stop() {
+    recording = null;
+    shortcuts().record(null);
+  }
+
+  function start(id) {
+    recording = id;
+    note.textContent = "Press the new shortcut. Backspace removes it, and Escape leaves it as is.";
+    shortcuts().record((keys) => {
+      if (keys === "Escape") note.textContent = "";
+      else if (keys === "Backspace" || keys === "Delete") assign(id, null);
+      else if (isShortcut(keys)) assign(id, keys);
+      else {
+        note.textContent = `${show(keys)} on its own is for typing. Add ${show("Mod+")} or ${show("Alt+")} to it.`;
+        return;
+      }
+      stop();
+      reflect();
+      focus(id);
+    });
+    reflect();
+    focus(id);
+  }
+
+  /** Gives `id` the shortcut `keys`, taking it from the command that had it. */
+  function assign(id, keys) {
+    const commands = shortcuts();
+    const other = keys && commands.find(keys);
+    note.textContent = "";
+    if (other && other !== id) {
+      const left = commands.keysFor(other).filter((k) => k !== keys);
+      commands.setKeys(other, left);
+      const { title } = commands.all().find((c) => c.id === other) ?? { title: other };
+      note.textContent = left.length
+        ? `${show(keys)} was a shortcut for ${title}, which is still on ${show(left[0])}.`
+        : `${show(keys)} was the shortcut for ${title}, which has none now.`;
+    }
+    commands.setKeys(id, keys ? [keys] : []);
+  }
+
+  async function restoreAll() {
+    const ok = await ask({
+      message: "Reset all shortcuts?",
+      detail: "Every command gets the shortcut it came with.",
+      confirm: "Reset Shortcuts",
+      cancel: "Cancel",
+    });
+    if (!ok) return;
+    const commands = shortcuts();
+    for (const { id } of commands.all()) if (commands.isChanged(id)) commands.reset(id);
+    note.textContent = "";
+    reflect();
+  }
+
+  const focus = (id) => list.querySelector(`[data-id="${id}"]`)?.focus();
+
+  function row(command) {
+    const commands = shortcuts();
+    const keys = commands.keysFor(command.id);
+    const waiting = recording === command.id;
+    const button = h(
+      "button",
+      {
+        type: "button",
+        class: `shortcut${waiting ? " is-recording" : ""}${keys.length ? "" : " is-empty"}`,
+        "data-id": command.id,
+        "aria-label": `Shortcut for ${command.title}: ${show(keys[0]) || "none"}`,
+        on: {
+          click: () => (waiting ? (stop(), (note.textContent = ""), reflect()) : start(command.id)),
+          blur: () => {
+            if (recording !== command.id || !button.isConnected) return;
+            stop();
+            note.textContent = "";
+            reflect();
+          },
+        },
+      },
+      waiting ? "Press keys…" : show(keys[0]) || "Add",
+    );
+    const reset = iconButton(
+      "settings-reset",
+      ICONS.undo,
+      `Reset the shortcut for ${command.title}`,
+    );
+    reset.dataset.tip = "Reset to default";
+    reset.hidden = !commands.isChanged(command.id);
+    reset.addEventListener("click", () => {
+      const [first] = commands.defaultKeys(command.id);
+      if (first) assign(command.id, first);
+      commands.reset(command.id);
+      reflect();
+      focus(command.id);
+    });
+    return h(
+      "div",
+      { class: "settings-row is-compact" },
+      h("div", { class: "settings-row-text" }, h("h3", {}, command.title, reset)),
+      button,
+    );
+  }
+
+  function reflect() {
+    const commands = shortcuts();
+    const query = filter.value.trim().toLowerCase().replace(/\s+/g, " ");
+    const matches = ({ id, title, group }) =>
+      `${group} ${title}`.toLowerCase().includes(query) ||
+      commands.keysFor(id).some((keys) => show(keys).toLowerCase().includes(query));
+    const groups = new Map();
+    for (const command of commands.all()) {
+      if (query && !matches(command)) continue;
+      if (!groups.has(command.group)) groups.set(command.group, []);
+      groups.get(command.group).push(command);
+    }
+    list.replaceChildren(
+      ...[...groups].map(([group, items]) =>
+        h(
+          "section",
+          { class: "settings-section" },
+          h("h2", {}, group),
+          h("div", { class: "settings-group" }, ...items.map(row)),
+        ),
+      ),
+    );
+    if (!groups.size) list.append(h("p", { class: "settings-note" }, "No command matches."));
+    resetAll.disabled = !commands.all().some(({ id }) => commands.isChanged(id));
+  }
+
+  return { el, reflect, leave: () => recording && (stop(), (note.textContent = "")) };
+}
+
+/**
  * Builds the settings screen over `settings`, which it changes in place:
  * `onChange(key)` is called after each change. `defaults` has the values the
- * reset buttons go back to. `git` is for the rows about Git (see GIT_CONTROLS).
+ * reset buttons go back to. `git` is for the rows about Git (see GIT_CONTROLS),
+ * and `shortcuts()` gives the commands (see commands.js) for the Keyboard page.
  */
-export function createSettingsMenu({ settings, defaults, onChange, git }) {
+export function createSettingsMenu({ settings, defaults, onChange, git, shortcuts }) {
   const dialog = element("dialog", "settings");
   dialog.setAttribute("aria-label", "Settings");
   dialog.innerHTML = `
@@ -387,6 +549,7 @@ export function createSettingsMenu({ settings, defaults, onChange, git }) {
   const crumbEl = dialog.querySelector(".settings-crumb.is-current");
   const restoreEl = dialog.querySelector(".settings-restore");
   const reflectors = [];
+  let shown = PAGES[0].id;
 
   const isChanged = (row) => settings[row.key] !== defaults[row.key];
 
@@ -457,7 +620,12 @@ export function createSettingsMenu({ settings, defaults, onChange, git }) {
     navEl.append(tab);
 
     const body = element("div", "settings-page");
-    for (const section of page.sections) {
+    let custom = null;
+    if (page.build) {
+      custom = page.build({ shortcuts });
+      body.append(custom.el);
+    }
+    for (const section of page.sections ?? []) {
       const el = element("section", "settings-section");
       const group = element("div", "settings-group");
       group.append(...section.rows.map(buildRow));
@@ -465,11 +633,13 @@ export function createSettingsMenu({ settings, defaults, onChange, git }) {
       body.append(el);
     }
     scrollEl.append(body);
-    return { ...page, tab, body };
+    return { ...page, tab, body, custom };
   });
 
   function showPage(id) {
     for (const page of pages) {
+      page.custom?.leave();
+      if (page.id === id && dialog.open) page.custom?.reflect();
       const on = page.id === id;
       page.body.hidden = !on;
       page.tab.classList.toggle("is-active", on);
@@ -477,6 +647,7 @@ export function createSettingsMenu({ settings, defaults, onChange, git }) {
       else page.tab.removeAttribute("aria-current");
       if (on) crumbEl.textContent = page.label;
     }
+    shown = id;
     restoreEl.hidden = id !== "general";
     scrollEl.scrollTop = 0;
   }
@@ -501,16 +672,18 @@ export function createSettingsMenu({ settings, defaults, onChange, git }) {
     for (const { key } of changed) change(key, defaults[key]);
   });
 
-  function open() {
+  function open(page) {
     // Not over another dialog or palette, which would still get its keys.
     if (document.querySelector("dialog[open], .modal-scrim, .quickpick-scrim")) return;
     reflect();
     dialog.showModal();
+    showPage(page ?? shown);
   }
 
   function close() {
     // A number that's still being typed counts once its field loses focus.
     if (dialog.contains(document.activeElement)) document.activeElement.blur();
+    for (const page of pages) page.custom?.leave();
     dialog.close();
   }
 

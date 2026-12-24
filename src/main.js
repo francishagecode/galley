@@ -3,7 +3,6 @@ import "./projects.css";
 import "./images.css";
 import "./settings.css";
 import "./git.css";
-import "./chrome.js";
 import {
   ask,
   closeWindow,
@@ -23,26 +22,41 @@ import {
 } from "./platform.js";
 import { Annotation, ChangeSet } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { isolateHistory, redo, undo } from "@codemirror/commands";
+import {
+  copyLineDown,
+  deleteLine,
+  isolateHistory,
+  moveLineDown,
+  moveLineUp,
+  redo,
+  toggleComment,
+  undo,
+} from "@codemirror/commands";
+import { selectNextOccurrence } from "@codemirror/search";
 import {
   createEditor,
   createEditorState,
+  applyPreferences,
   wrapSelection,
-  prefixLines,
+  setHeading,
+  setList,
   insertSnippet,
   getDocText,
   gotoOffset,
-  setLineNumbers,
-  setTabSize,
   openFind,
   showDiagnostics,
 } from "./editor.js";
+import { isMac, shortcutLabel, showShortcuts } from "./chrome.js";
+import { createCommands } from "./commands.js";
 import { dialogOpen } from "./dom.js";
 import { createGit } from "./git.js";
 import { askClone, askIdentity } from "./git-dialogs.js";
 import { createHome } from "./home.js";
+import { createLanguage } from "./language.js";
 import { createSettingsMenu, THEMES } from "./settings.js";
 import { quickPick, showContextMenu } from "./ui.js";
+import { createPlaces } from "./places.js";
+import { isName } from "./typst-language.js";
 import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
 import { createArrange, defaultWidth } from "./arrange.js";
 
@@ -87,19 +101,21 @@ const DEFAULT_SETTINGS = {
   autosave: true,
   autosaveDelay: 1000, // ms of idle before autosave fires
   sidebarTab: "outline", // the sidebar's lower section: "outline", "images" or "git"
+  hoverInfo: true, // say what the thing under the pointer is
   thumbSize: "m", // the images' thumbnails: "s", "m" or "l"
   gitNewProjects: true, // track new projects with Git
   gitMedia: "git", // how they keep media: "git", "lfs" or "local"
   gitAutoFetch: true, // look for new commits on the server now and then
+  shortcuts: {}, // the changed ones, by command: { "file.save": ["Mod+S"] }
   uiVersion: UI_VERSION,
 };
 
 function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
+    if (!raw) return structuredClone(DEFAULT_SETTINGS);
     const stored = JSON.parse(raw);
-    const s = { ...DEFAULT_SETTINGS, ...stored };
+    const s = { ...structuredClone(DEFAULT_SETTINGS), ...stored };
     // Move settings still at an old default to the new one, once; picking the
     // old one again afterwards sticks.
     if (!(stored.uiVersion >= UI_VERSION)) {
@@ -114,7 +130,7 @@ function loadSettings() {
     }
     return s;
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return structuredClone(DEFAULT_SETTINGS);
   }
 }
 
@@ -267,14 +283,35 @@ function handleEdit(update) {
   if (!reload) scheduleAutosave();
 }
 
+const language = createLanguage({
+  invoke,
+  caughtUp: engineCaughtUp,
+  path: () => activePath,
+  hovers: () => settings.hoverInfo,
+});
+
 function editorOptions() {
   return {
-    lineNumbers: settings.lineNumbers,
-    tabSize: settings.tabSize,
+    settings,
+    complete: language.complete,
+    extensions: [language.hover, ctrlClick],
     onCursor: scheduleCursorSync,
     domHandlers: { dragover: onEditorDragOver, drop: onEditorDrop, paste: onEditorPaste },
   };
 }
+
+// Ctrl+click on a name goes to where it's defined. Elsewhere it puts another
+// cursor there, as CodeMirror has it.
+const ctrlClick = EditorView.domEventHandlers({
+  mousedown(e, editor) {
+    if (e.button !== 0 || !(isMac ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey) return false;
+    const pos = editor.posAtCoords({ x: e.clientX, y: e.clientY });
+    if (pos == null || !isName(editor.state, pos)) return false;
+    e.preventDefault();
+    goToDefinition(pos);
+    return true;
+  },
+});
 
 function newEditorState(text) {
   return createEditorState(text, handleEdit, editorOptions());
@@ -285,8 +322,7 @@ const view = createEditor(document.getElementById("editor"), "", handleEdit, edi
 // A buffer's state keeps the settings it was created with; bring it up to date
 // when it's shown.
 function applyEditorSettings() {
-  setLineNumbers(view, settings.lineNumbers);
-  setTabSize(view, settings.tabSize);
+  applyPreferences(view, settings);
 }
 
 /* =====================================================================
@@ -314,6 +350,7 @@ const settingsMenu = createSettingsMenu({
   settings,
   defaults: DEFAULT_SETTINGS,
   git: { call: gitCall, askIdentity },
+  shortcuts: () => commands,
   onChange(key) {
     applySettings();
     applyEditorSettings();
@@ -326,12 +363,10 @@ const settingsMenu = createSettingsMenu({
   },
 });
 
-function openSettings() {
+function openSettings(page) {
   toggleExport(false);
-  settingsMenu.open();
+  settingsMenu.open(page);
 }
-
-document.getElementById("btn-settings").addEventListener("click", openSettings);
 
 /* =====================================================================
    Filename / status
@@ -454,7 +489,33 @@ function renderErrorBox(list) {
   errorBoxEl.hidden = errors.length === 0;
 }
 
+/** Goes to where the name at `pos` is defined. */
+async function goToDefinition(pos = view.state.selection.main.head) {
+  const found = await language.definition(pos);
+  if (!found) flashStatus("There's no definition to go to here.");
+  else if (found.kind === "builtin") flashStatus("That's part of Typst itself.");
+  else if (found.kind === "package") flashStatus(`That's defined in ${found.name}.`);
+  else await goToPlace(found);
+}
+
+/** Goes to a place the engine gave: `{ path, untitled, offset }`. */
+async function goToPlace({ path, untitled, offset }) {
+  places.leave();
+  if (!untitled && path && path !== activePath && !(await loadFileIntoView(path))) return;
+  gotoOffset(view, fromEngine(syncKey(), offset));
+}
+
+// Where jumps set off from, to go back to.
+const places = createPlaces({
+  here: () => project.kind && { path: activePath, offset: view.state.selection.main.head },
+  async go({ path, offset }) {
+    if (path !== activePath && !(await loadFileIntoView(path))) return;
+    gotoOffset(view, offset);
+  },
+});
+
 async function goToDiagnostic(d) {
+  places.leave();
   if (!d.untitled && d.path !== activePath) {
     if (!(await loadFileIntoView(d.path))) return;
   }
@@ -1034,6 +1095,7 @@ function resetWorkspace() {
   previewedPath = undefined;
   previewCurrent = false;
   usedImages = new Set();
+  places.clear();
   activePath = null;
   dirty = false;
   lastCompileStatus = "";
@@ -1736,14 +1798,6 @@ function setEntry(path) {
   triggerCompile();
 }
 
-const bindClick = (id, fn) => document.getElementById(id)?.addEventListener("click", fn);
-
-bindClick("btn-open", openFile);
-bindClick("btn-save", saveFile);
-bindClick("btn-open-folder", openFolder);
-bindClick("btn-new-file", newProjectFile);
-bindClick("btn-home", goHome);
-
 /* =====================================================================
    Quick switching: files (Ctrl+P) and projects (Ctrl+R)
    --------------------------------------------------------------------- */
@@ -1916,31 +1970,6 @@ async function runExport() {
 exportGo.addEventListener("click", runExport);
 
 /* =====================================================================
-   Toolbar actions
-   --------------------------------------------------------------------- */
-
-bindClick("btn-h1", () => prefixLines(view, "= "));
-bindClick("btn-h2", () => prefixLines(view, "== "));
-bindClick("btn-h3", () => prefixLines(view, "=== "));
-bindClick("btn-bold", () => wrapSelection(view, "*", "*"));
-bindClick("btn-italic", () => wrapSelection(view, "_", "_"));
-bindClick("btn-strike", () => wrapSelection(view, "#strike[", "]"));
-bindClick("btn-underline", () => wrapSelection(view, "#underline[", "]"));
-bindClick("btn-list", () => prefixLines(view, "- "));
-bindClick("btn-numlist", () => prefixLines(view, "+ "));
-bindClick("btn-quote", () => wrapSelection(view, "#quote(block: true)[", "]"));
-bindClick("btn-code", () => wrapSelection(view, "`", "`"));
-bindClick("btn-codeblock", () => insertSnippet(view, "\n```\n$|\n```\n"));
-bindClick("btn-math-inline", () => wrapSelection(view, "$", "$"));
-bindClick("btn-math-block", () => insertSnippet(view, "\n$ $| $\n"));
-bindClick("btn-link", () => wrapSelection(view, '#link("https://")[', "]"));
-bindClick("btn-image", () => insertSnippet(view, '#image("$|")'));
-bindClick("btn-table", () =>
-  insertSnippet(view, "\n#table(\n  columns: 2,\n  [*Header 1*], [*Header 2*],\n  [$|], [],\n)\n"),
-);
-bindClick("btn-hr", () => insertSnippet(view, "\n#line(length: 100%)\n"));
-
-/* =====================================================================
    View-mode segmented control
    --------------------------------------------------------------------- */
 
@@ -1955,11 +1984,9 @@ function applyViewMode(mode) {
   }
 }
 
-for (const btn of viewModeSeg.querySelectorAll("button")) {
-  btn.addEventListener("click", () => {
-    applyViewMode(btn.dataset.mode);
-    saveProjectState();
-  });
+function setViewMode(mode) {
+  applyViewMode(mode);
+  saveProjectState();
 }
 
 /* =====================================================================
@@ -2092,87 +2119,9 @@ function setPageLayout(layout, { keepPlace = true } = {}) {
   saveProjectState();
 }
 
-for (const button of pageLayoutSeg.querySelectorAll("button")) {
-  button.addEventListener("click", () => {
-    if (button.dataset.layout !== pageLayout) setPageLayout(button.dataset.layout);
-  });
+function choosePageLayout(layout) {
+  if (layout !== pageLayout) setPageLayout(layout);
 }
-
-bindClick("btn-zoom-in", () => setZoom(zoomPercent + 10));
-bindClick("btn-zoom-out", () => setZoom(zoomPercent - 10));
-bindClick("btn-zoom-reset", () => setZoom(100));
-bindClick("btn-zoom-fit", fitZoom);
-
-/* =====================================================================
-   Keyboard shortcuts
-   --------------------------------------------------------------------- */
-
-window.addEventListener("keydown", (e) => {
-  const mod = e.metaKey || e.ctrlKey;
-  if (!mod || e.defaultPrevented) return;
-  const k = e.key.toLowerCase();
-
-  // Available everywhere, the projects screen included.
-  if (k === ",") {
-    e.preventDefault();
-    if (settingsMenu.visible) settingsMenu.close();
-    else openSettings();
-    return;
-  }
-  // The rest act on what's behind the settings, or another dialog.
-  if (dialogOpen()) return;
-  if (k === "o") {
-    e.preventDefault();
-    if (e.shiftKey) openFolder();
-    else openFile();
-    return;
-  }
-  if (k === "n" && !e.shiftKey) {
-    e.preventDefault();
-    home.newProject();
-    return;
-  }
-  if (k === "r" && !e.shiftKey) {
-    e.preventDefault();
-    pickProject();
-    return;
-  }
-  if (!project.kind || home.visible) return;
-
-  if (k === "g" && e.shiftKey) {
-    e.preventDefault();
-    showGit();
-    git.focus();
-  } else if (k === "p" && !e.shiftKey) {
-    e.preventDefault();
-    pickFile();
-  } else if (k === "s") {
-    e.preventDefault();
-    if (e.shiftKey) saveFileAs();
-    else saveFile();
-  } else if (k === "b") {
-    e.preventDefault();
-    wrapSelection(view, "*", "*");
-  } else if (k === "i") {
-    e.preventDefault();
-    wrapSelection(view, "_", "_");
-  } else if (k === "=" || k === "+") {
-    e.preventDefault();
-    setZoom(zoomPercent + 10);
-  } else if (k === "-") {
-    e.preventDefault();
-    setZoom(zoomPercent - 10);
-  } else if (k === "0") {
-    e.preventDefault();
-    setZoom(100);
-  } else if (k === "f" && !e.altKey) {
-    e.preventDefault();
-    openFind(view);
-  } else if (k === "e") {
-    e.preventDefault();
-    toggleExport();
-  }
-});
 
 /* =====================================================================
    Reverse search (click preview → jump source)
@@ -2216,6 +2165,7 @@ previewEl.addEventListener("click", async (e) => {
     return;
   }
   if (result.offset_utf16 == null) return;
+  places.leave();
   // Possibly another file: the chapter the clicked text came from.
   if (!result.untitled && result.path && result.path !== activePath) {
     if (!(await loadFileIntoView(result.path))) return;
@@ -2494,6 +2444,7 @@ sidebarListEl.addEventListener("click", (e) => {
   const target = e.target.closest("[data-offset]");
   if (!target) return;
   e.preventDefault();
+  places.leave();
   gotoOffset(view, +target.dataset.offset);
 });
 
@@ -2510,11 +2461,11 @@ function applySidebarVisibility() {
   sidebarToggleBtn.classList.toggle("is-active", settings.sidebarVisible);
 }
 
-sidebarToggleBtn.addEventListener("click", () => {
-  settings.sidebarVisible = !settings.sidebarVisible;
+function toggleSidebar(on = !settings.sidebarVisible) {
+  settings.sidebarVisible = on;
   applySidebarVisibility();
   saveSettings(settings);
-});
+}
 
 applySidebarVisibility();
 
@@ -2801,6 +2752,20 @@ function onEditorPaste(e) {
 const hasUnsentEdits = () =>
   [...syncByFile.values()].some((sync) => sync.hash === null || !sync.pending.empty);
 
+/**
+ * Waits up to `patience` ms for the engine to have the text the editor shows,
+ * whether or not it compiled. Resolves to whether it does.
+ */
+async function engineCaughtUp(patience) {
+  const until = performance.now() + patience;
+  const has = () => !compiling && !compileTimer && !needsRecompile && !hasUnsentEdits();
+  while (project.kind && !has()) {
+    if (performance.now() > until) return false;
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  return Boolean(project.kind);
+}
+
 /** Whether the engine has compiled exactly what the editor shows. */
 function engineInSync() {
   if (!project.kind || compiling || compileTimer || needsRecompile || !previewCurrent) return false;
@@ -3018,11 +2983,13 @@ const resources = createResources(resourcesPanelEl, {
    Git
    --------------------------------------------------------------------- */
 
-/** Brings up the sidebar's Git panel. */
-function showGit() {
-  if (!settings.sidebarVisible) sidebarToggleBtn.click();
-  setSidebarTab("git");
+/** Brings up a panel of the sidebar: "outline", "images" or "git". */
+function showSidebarTab(tab) {
+  toggleSidebar(true);
+  setSidebarTab(tab);
 }
+
+const showGit = () => showSidebarTab("git");
 
 const git = createGit({
   panelEl: gitPanelEl,
@@ -3041,6 +3008,148 @@ const git = createGit({
   moved: projectMoved,
   isMedia: (name) => IMAGE_FILE.test(name),
   settings,
+});
+
+/* =====================================================================
+   Commands: the keyboard, the toolbar and the command palette
+   --------------------------------------------------------------------- */
+
+const commands = createCommands({
+  overrides: settings.shortcuts,
+  mac: isMac,
+  changed() {
+    saveSettings(settings);
+    showShortcuts(commands);
+  },
+  available(where) {
+    if (where === "anywhere") return true;
+    if (dialogOpen()) return false;
+    return where === "app" || Boolean(project.kind && !home.visible);
+  },
+  // A text field other than the editor has the keyboard.
+  typing: () => document.activeElement?.matches("input, textarea, select") ?? false,
+});
+
+// The commands run last, which the palette lists first.
+let recentCommands = [];
+
+async function pickCommand() {
+  const list = commands.all().filter(({ id }) => id !== "app.commands" && commands.canRun(id));
+  const recency = ({ id }) => {
+    const at = recentCommands.indexOf(id);
+    return at < 0 ? recentCommands.length : at;
+  };
+  const id = await quickPick({
+    placeholder: "Type a command…",
+    items: list
+      .sort((a, b) => recency(a) - recency(b))
+      .map((c) => ({
+        label: c.title,
+        detail: c.group,
+        keys: shortcutLabel(commands, c.id),
+        value: c.id,
+      })),
+    match: (item) => `${item.detail} ${item.label}`,
+    empty: "No command matches",
+  });
+  if (!id) return;
+  recentCommands = [id, ...recentCommands.filter((x) => x !== id)].slice(0, 5);
+  commands.run(id);
+}
+
+async function pickTheme() {
+  const before = settings.theme;
+  const show = (theme) => {
+    settings.theme = theme;
+    applySettings();
+  };
+  const theme = await quickPick({
+    placeholder: "Choose a theme…",
+    items: Object.entries(THEMES).map(([value, label]) => ({ label, value })),
+    selected: before,
+    onSelect: (value) => value && show(value),
+  });
+  show(theme ?? before);
+  saveSettings(settings);
+}
+
+commands.bind({
+  "app.commands": pickCommand,
+  "app.settings": () => (settingsMenu.visible ? settingsMenu.close() : openSettings()),
+  "app.shortcuts": () => openSettings("keyboard"),
+  "app.projects": goHome,
+  "app.recent": pickProject,
+  "app.theme": pickTheme,
+
+  "file.newProject": () => home.newProject(),
+  "file.open": openFile,
+  "file.openFolder": openFolder,
+  "file.goTo": { run: pickFile, enabled: () => project.kind === "folder" },
+  "file.new": { run: newProjectFile, enabled: () => project.kind === "folder" },
+  "file.save": saveFile,
+  "file.saveAs": saveFileAs,
+  "file.export": () => toggleExport(),
+
+  "edit.undo": () => undo(view),
+  "edit.redo": () => redo(view),
+  "edit.find": () => openFind(view),
+  "edit.definition": () => goToDefinition(),
+  "edit.back": { run: () => places.back(), enabled: () => places.canGoBack() },
+  "edit.forward": { run: () => places.forward(), enabled: () => places.canGoForward() },
+  "edit.comment": () => toggleComment(view),
+  "edit.nextMatch": () => selectNextOccurrence(view),
+  "edit.lineUp": () => moveLineUp(view),
+  "edit.lineDown": () => moveLineDown(view),
+  "edit.copyLine": () => copyLineDown(view),
+  "edit.deleteLine": () => deleteLine(view),
+
+  "format.bold": () => wrapSelection(view, "*", "*"),
+  "format.italic": () => wrapSelection(view, "_", "_"),
+  "format.underline": () => wrapSelection(view, "#underline[", "]"),
+  "format.strike": () => wrapSelection(view, "#strike[", "]"),
+  "format.h1": () => setHeading(view, 1),
+  "format.h2": () => setHeading(view, 2),
+  "format.h3": () => setHeading(view, 3),
+  "format.list": () => setList(view, "-"),
+  "format.numbered": () => setList(view, "+"),
+  "format.quote": () => wrapSelection(view, "#quote(block: true)[", "]"),
+  "format.code": () => wrapSelection(view, "`", "`"),
+  "format.codeBlock": () => insertSnippet(view, "\n```\n$|\n```\n"),
+  "format.math": () => wrapSelection(view, "$", "$"),
+  "format.mathBlock": () => insertSnippet(view, "\n$ $| $\n"),
+  "format.link": () => wrapSelection(view, '#link("https://")[', "]"),
+  "format.image": () => insertSnippet(view, '#image("$|")'),
+  "format.table": () =>
+    insertSnippet(
+      view,
+      "\n#table(\n  columns: 2,\n  [*Header 1*], [*Header 2*],\n  [$|], [],\n)\n",
+    ),
+  "format.rule": () => insertSnippet(view, "\n#line(length: 100%)\n"),
+
+  "view.sidebar": () => toggleSidebar(),
+  "view.outline": () => showSidebarTab("outline"),
+  "view.images": () => showSidebarTab("images"),
+  "view.git": () => {
+    showGit();
+    git.focus();
+  },
+  "view.editor": () => setViewMode("editor"),
+  "view.both": () => setViewMode("both"),
+  "view.preview": () => setViewMode("preview"),
+  "view.zoomIn": () => setZoom(zoomPercent + 10),
+  "view.zoomOut": () => setZoom(zoomPercent - 10),
+  "view.zoomReset": () => setZoom(100),
+  "view.zoomFit": fitZoom,
+  "view.single": () => choosePageLayout("single"),
+  "view.spread": () => choosePageLayout("spread"),
+  "view.pairs": () => choosePageLayout("pairs"),
+});
+showShortcuts(commands);
+
+window.addEventListener("keydown", commands.onKeyDown, true);
+document.addEventListener("click", (e) => {
+  const button = e.target.closest?.("button[data-command]");
+  if (button) commands.run(button.dataset.command);
 });
 
 /* =====================================================================

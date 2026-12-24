@@ -1,0 +1,73 @@
+// The engine's knowledge of the text, in the editor: what could be written at
+// the cursor, what the thing under the pointer is, and where it's defined.
+//
+// All of it needs the engine to have the text as it is now, so requests wait
+// for the compile that's under way. In a long document that can take a moment;
+// completions fall back on a built-in list rather than keep anyone waiting.
+
+import { hoverTooltip } from "@codemirror/view";
+import { completionPlace, engineCompletions, knownCompletions } from "./typst-complete.js";
+import { h } from "./dom.js";
+
+/** How long to wait for the engine when there's a built-in list to offer. */
+const PATIENCE = 250;
+
+/**
+ * `invoke` calls the engine; `caughtUp(ms)` resolves to whether it has the
+ * editor's text, waiting up to that long; `path()` is the file in the editor
+ * (null for the untitled document), and `hovers()` whether to say what's
+ * under the pointer.
+ */
+export function createLanguage({ invoke, caughtUp, path, hovers }) {
+  async function ask(command, offset, args = {}, patience = 5000) {
+    const file = path();
+    if (!(await caughtUp(patience)) || file !== path()) return null;
+    try {
+      return await invoke(command, { path: file, offsetUtf16: offset, ...args });
+    } catch {
+      return null; // nothing is known about it, which is no reason for a fuss
+    }
+  }
+
+  /** A CodeMirror completion source. */
+  async function complete(context) {
+    const { state, pos, explicit } = context;
+    const place = completionPlace(state, pos, explicit);
+    if (!place) return null;
+    // Text in quotes is mostly just text; only paths and names are completed.
+    if (place.kind === "string" && !explicit && /\s/.test(state.sliceDoc(place.from, pos))) {
+      return null;
+    }
+    const known = knownCompletions(place);
+    const asked = ask("complete", pos, { explicit }).then(
+      (found) => found && engineCompletions(found, place),
+    );
+    const late = known && !explicit && new Promise((r) => setTimeout(r, PATIENCE, known));
+    const found = await (late ? Promise.race([asked, late]) : asked);
+    return context.aborted ? null : (found ?? known);
+  }
+
+  const hover = hoverTooltip(
+    async (view, pos) => {
+      if (!hovers()) return null;
+      const found = await ask("hover", pos, {}, 1000);
+      if (!found || found.to > view.state.doc.length) return null;
+      return {
+        pos: found.from,
+        end: found.to,
+        above: true,
+        create: () => ({
+          dom: h("div", { class: `cm-info${found.code ? " is-code" : ""}` }, found.text),
+        }),
+      };
+    },
+    { hoverTime: 450 },
+  );
+
+  return {
+    complete,
+    hover,
+    /** Where the thing at `pos` is defined (see `definition` in engine/src/ide.rs). */
+    definition: (pos) => ask("find_definition", pos),
+  };
+}

@@ -1,4 +1,4 @@
-import { EditorState, EditorSelection, Compartment } from "@codemirror/state";
+import { EditorState, EditorSelection, Compartment, Facet, Prec } from "@codemirror/state";
 import {
   EditorView,
   keymap,
@@ -8,15 +8,20 @@ import {
   drawSelection,
   dropCursor,
   rectangularSelection,
+  scrollPastEnd,
 } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, redo } from "@codemirror/commands";
 import {
   bracketMatching,
+  codeFolding,
+  foldGutter,
+  foldKeymap,
   indentOnInput,
   syntaxHighlighting,
   indentUnit,
 } from "@codemirror/language";
 import {
+  acceptCompletion,
   autocompletion,
   completionKeymap,
   closeBrackets,
@@ -24,13 +29,85 @@ import {
 } from "@codemirror/autocomplete";
 import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { setDiagnostics } from "@codemirror/lint";
-import { typstCompletions } from "./typst-complete.js";
-import { typstLanguage, typstHighlightStyle, typstWysiwygPlugin } from "./typst-language.js";
+import { continueList, toggleHeading, toggleList, toggleWrap } from "./editing.js";
+import {
+  typstFolding,
+  typstLanguage,
+  typstHighlightStyle,
+  typstWysiwygPlugin,
+} from "./typst-language.js";
 
-// Compartments let us swap individual extensions at runtime (e.g. toggling
-// line numbers, changing tab size) without rebuilding the whole state.
-const lineNumbersCompartment = new Compartment();
-const tabSizeCompartment = new Compartment();
+// What the settings change. It's in a compartment, so it can be swapped at
+// runtime without rebuilding the whole state.
+const preferences = new Compartment();
+
+// The settings a state was given last, to tell whether it's up to date: files
+// that aren't showing keep the ones from when they were.
+const preferencesKey = Facet.define({ combine: (values) => values[0] ?? "" });
+
+/** The settings the editor depends on, with what they are when left out. */
+const PREFERENCES = {
+  lineNumbers: true,
+  tabSize: 2,
+  wordWrap: true,
+  activeLine: true,
+  folding: true,
+  closeBrackets: true,
+  continueLists: true,
+  suggestWhileTyping: true,
+  scrollPastEnd: true,
+};
+
+function keyOf(settings) {
+  return JSON.stringify(Object.keys(PREFERENCES).map((k) => settings[k] ?? PREFERENCES[k]));
+}
+
+/** A key binding's `run` for a command from editing.js, which makes a transaction. */
+const running = (command) => (view) => {
+  const tr = command(view.state);
+  if (tr) view.dispatch(tr);
+  return Boolean(tr);
+};
+
+function preferenceExtensions(settings) {
+  const s = { ...PREFERENCES, ...settings };
+  return [
+    preferencesKey.of(keyOf(settings)),
+    s.lineNumbers ? lineNumbers() : [],
+    s.folding ? foldGutter({ openText: "", closedText: "" }) : [],
+    s.activeLine ? [highlightActiveLine(), highlightActiveLineGutter()] : [],
+    EditorState.tabSize.of(s.tabSize),
+    indentUnit.of(" ".repeat(s.tabSize)),
+    s.wordWrap ? EditorView.lineWrapping : [],
+    s.closeBrackets ? [closeBrackets(), wrapOnType] : [],
+    // Before the default Enter, but after picking a completion with it.
+    s.continueLists ? keymap.of([{ key: "Enter", run: running(continueList) }]) : [],
+    s.scrollPastEnd ? scrollPastEnd() : [],
+    autocompletion({
+      activateOnTyping: s.suggestWhileTyping,
+      defaultKeymap: false, // see the keymap in buildExtensions
+      closeOnBlur: true,
+      icons: true,
+    }),
+  ];
+}
+
+// Typing one of these with text selected puts it around the text.
+const WRAPS = new Set(["*", "_", "`", "$"]);
+const wrapOnType = EditorView.inputHandler.of((view, _from, _to, text) => {
+  if (!WRAPS.has(text) || view.state.selection.ranges.some((range) => range.empty)) return false;
+  view.dispatch(
+    view.state.changeByRange((range) => ({
+      changes: [
+        { from: range.from, insert: text },
+        { from: range.to, insert: text },
+      ],
+      range: EditorSelection.range(range.anchor + 1, range.head + 1),
+    })),
+    { userEvent: "input.type" },
+  );
+  return true;
+});
 
 // Theme uses CSS variables so the page-level color-scheme switcher
 // (theme-midnight / -carbon / -mariana / -monokai / -slate / -paper / -solar)
@@ -114,6 +191,29 @@ const themedEditor = EditorView.theme(
       opacity: "0.85",
       width: "1.2em",
       paddingRight: "0.4em",
+    },
+    ".cm-foldGutter .cm-gutterElement": {
+      width: "14px",
+      padding: "0",
+      cursor: "pointer",
+    },
+    ".cm-foldGutter span": {
+      display: "block",
+      height: "1lh",
+      background: "currentColor",
+      mask: "var(--fold-icon) center / 12px no-repeat",
+      opacity: "0",
+      transition: "opacity 0.12s ease",
+    },
+    ".cm-foldGutter span[title='Unfold line']": { opacity: "1", rotate: "-90deg" },
+    ".cm-gutters:hover .cm-foldGutter span": { opacity: "1" },
+    ".cm-foldPlaceholder": {
+      margin: "0 4px",
+      padding: "0 6px",
+      border: "none",
+      borderRadius: "var(--r-sm)",
+      backgroundColor: "var(--chip)",
+      color: "var(--fg-dim)",
     },
     ".cm-scroller": {
       // line-height comes from --ed-line via styles.css
@@ -214,6 +314,34 @@ const themedEditor = EditorView.theme(
     ".cm-panel.cm-search [name=close]:hover": {
       color: "var(--fg)",
     },
+    // What the thing under the pointer is (see language.js).
+    ".cm-tooltip.cm-tooltip-hover, .cm-tooltip.cm-completionInfo": {
+      backgroundColor: "var(--bg-elev)",
+      border: "1px solid var(--line)",
+      borderRadius: "var(--r-lg)",
+      boxShadow: "var(--shadow-pop)",
+      color: "var(--fg)",
+    },
+    ".cm-tooltip.cm-completionInfo": {
+      padding: "8px 11px",
+      maxWidth: "340px",
+      fontFamily: "var(--font-ui)",
+      fontSize: "12.5px",
+      lineHeight: "1.5",
+      color: "var(--fg-dim)",
+    },
+    ".cm-info": {
+      padding: "7px 11px",
+      maxWidth: "460px",
+      maxHeight: "240px",
+      overflow: "auto",
+      fontFamily: "var(--font-ui)",
+      fontSize: "12.5px",
+      lineHeight: "1.5",
+      whiteSpace: "pre-wrap",
+      overflowWrap: "anywhere",
+    },
+    ".cm-info.is-code": { fontFamily: "var(--ed-font)", fontSize: "12px" },
     // Compile errors and warnings (see showDiagnostics).
     ".cm-lintRange-error, .cm-lintRange-warning": {
       backgroundImage: "none",
@@ -246,42 +374,43 @@ const themedEditor = EditorView.theme(
   { dark: true },
 );
 
+// CodeMirror's keys for what are Galley's own commands (see commands.js), so that
+// a command whose shortcut is changed doesn't keep its old one here.
+const OWN_KEYS = new Set([
+  ...["Mod-f", "Mod-d", "Mod-/", "Mod-i", "Shift-Mod-k"],
+  ...["Alt-ArrowUp", "Alt-ArrowDown", "Shift-Alt-ArrowDown"],
+]);
+const notOurs = (bindings) => bindings.filter(({ key }) => !OWN_KEYS.has(key));
+
 function buildExtensions(onChange, opts) {
-  const showLineNumbers = opts.lineNumbers !== false;
-  const tabSize = opts.tabSize || 2;
   return [
-    lineNumbersCompartment.of(showLineNumbers ? lineNumbers() : []),
-    highlightActiveLine(),
-    highlightActiveLineGutter(),
+    // Completions get Enter, Tab and the arrows first while they show.
+    Prec.highest(keymap.of([...completionKeymap, { key: "Tab", run: acceptCompletion }])),
+    preferences.of(preferenceExtensions(opts.settings ?? {})),
     drawSelection(),
     dropCursor(),
     rectangularSelection(),
     history(),
     bracketMatching(),
-    closeBrackets(),
     indentOnInput(),
-    tabSizeCompartment.of([EditorState.tabSize.of(tabSize), indentUnit.of(" ".repeat(tabSize))]),
     typstLanguage,
+    typstFolding,
+    opts.complete ? EditorState.languageData.of(() => [{ autocomplete: opts.complete }]) : [],
+    opts.extensions ?? [],
+    codeFolding({ placeholderText: "⋯" }),
     typstWysiwygPlugin,
     syntaxHighlighting(typstHighlightStyle),
-    autocompletion({
-      override: [typstCompletions],
-      activateOnTyping: true,
-      defaultKeymap: true,
-      closeOnBlur: true,
-      icons: true,
-    }),
     search({ top: true }),
     keymap.of([
       ...closeBracketsKeymap,
-      ...searchKeymap,
-      ...defaultKeymap,
+      ...notOurs(searchKeymap),
+      ...notOurs(defaultKeymap),
       ...historyKeymap,
-      ...completionKeymap,
+      ...foldKeymap,
+      { key: "Mod-Shift-z", run: redo }, // on Windows, where it's only Ctrl+Y
       indentWithTab,
     ]),
     themedEditor,
-    EditorView.lineWrapping,
     opts.domHandlers ? EditorView.domEventHandlers(opts.domHandlers) : [],
     EditorView.updateListener.of((update) => {
       if (update.docChanged) onChange(update);
@@ -310,51 +439,26 @@ export function showDiagnostics(view, diagnostics) {
   view.dispatch(setDiagnostics(view.state, diagnostics));
 }
 
-export function setLineNumbers(view, on) {
-  view.dispatch({
-    effects: lineNumbersCompartment.reconfigure(on ? lineNumbers() : []),
-  });
+/** Brings the editor in line with the settings; cheap when it is already. */
+export function applyPreferences(view, settings) {
+  if (view.state.facet(preferencesKey) === keyOf(settings)) return;
+  view.dispatch({ effects: preferences.reconfigure(preferenceExtensions(settings)) });
 }
 
-export function setTabSize(view, n) {
-  view.dispatch({
-    effects: tabSizeCompartment.reconfigure([
-      EditorState.tabSize.of(n),
-      indentUnit.of(" ".repeat(n)),
-    ]),
-  });
-}
-
-export function wrapSelection(view, prefix, suffix) {
-  view.dispatch(
-    view.state.changeByRange((range) => ({
-      changes: [
-        { from: range.from, insert: prefix },
-        { from: range.to, insert: suffix },
-      ],
-      range: EditorSelection.range(range.from + prefix.length, range.to + prefix.length),
-    })),
-  );
+function runAndFocus(view, tr) {
+  if (tr) view.dispatch(tr);
   view.focus();
 }
 
-export function prefixLines(view, prefix) {
-  const { state } = view;
-  const changes = [];
-  const seen = new Set();
-  for (const range of state.selection.ranges) {
-    const startLine = state.doc.lineAt(range.from).number;
-    const endLine = state.doc.lineAt(range.to).number;
-    for (let i = startLine; i <= endLine; i++) {
-      if (seen.has(i)) continue;
-      seen.add(i);
-      const line = state.doc.line(i);
-      changes.push({ from: line.from, insert: prefix });
-    }
-  }
-  if (changes.length) view.dispatch({ changes });
-  view.focus();
-}
+/** Puts markup around the selection (or the word at the cursor), or takes it off. */
+export const wrapSelection = (view, prefix, suffix) =>
+  runAndFocus(view, toggleWrap(view.state, prefix, suffix));
+
+/** Makes the selected lines headings of `level`, or plain again. */
+export const setHeading = (view, level) => runAndFocus(view, toggleHeading(view.state, level));
+
+/** Makes the selected lines items of a list with `marker`, or plain again. */
+export const setList = (view, marker) => runAndFocus(view, toggleList(view.state, marker));
 
 export function insertSnippet(view, snippet) {
   // `$|` marks the desired final cursor position. Optional.

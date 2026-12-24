@@ -39,35 +39,33 @@ const ACTIONS = [
     id: "home-new",
     title: "New project",
     detail: "From a template",
-    keys: "Ctrl N",
+    command: "file.newProject",
     icon: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   },
   {
     id: "home-open-folder",
     title: "Open folder",
     detail: "A project on disk",
-    keys: "Ctrl Shift O",
+    command: "file.openFolder",
     icon: ICONS.folder,
   },
   {
     id: "home-open-file",
     title: "Open file",
     detail: "A single .typ file",
-    keys: "Ctrl O",
+    command: "file.open",
     icon: ICONS.file,
   },
   {
     id: "home-clone",
     title: "Clone",
     detail: "A Git repository",
-    keys: "",
     icon: '<svg viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
   },
   {
     id: "home-scratch",
     title: "Scratch document",
     detail: "Try something out",
-    keys: "",
     icon: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>',
   },
 ];
@@ -93,7 +91,7 @@ function buildHome() {
           <button id="${a.id}" class="home-action">
             <span class="home-action-icon">${a.icon}</span>
             <span class="home-action-text"><b>${a.title}</b><small>${a.detail}</small></span>
-            ${a.keys ? `<kbd>${a.keys}</kbd>` : ""}
+            ${a.command ? `<kbd data-shortcut="${a.command}"></kbd>` : ""}
           </button>`,
         ).join("")}
       </div>

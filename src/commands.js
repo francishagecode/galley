@@ -1,0 +1,180 @@
+// Everything Galley can be told to do by name: from a keyboard shortcut, or
+// from the command palette. COMMANDS is the one list of them, which the
+// palette, the shortcuts in the settings and the tooltips all read. What each
+// one does is filled in by `bind` (see main.js).
+//
+// Shortcuts are looked up here before the editor sees the key, so what's
+// listed is what happens, whatever CodeMirror's own keymap says.
+
+import { eventKeys } from "./keys.js";
+
+// Where a command makes sense:
+//   anywhere   even over a dialog
+//   app        whenever no dialog is open, the projects screen included
+//   workspace  with a project showing
+//   text       likewise, but the keyboard belongs to a text field that has it
+const COMMAND_ROWS = [
+  ["app.commands", "Show All Commands", "General", "app", "Mod+Shift+P"],
+  ["app.settings", "Settings", "General", "anywhere", "Mod+,"],
+  ["app.shortcuts", "Keyboard Shortcuts", "General", "app"],
+  ["app.projects", "Projects", "General", "workspace"],
+  ["app.recent", "Open Recent Project…", "General", "app", "Mod+R"],
+  ["app.theme", "Change Theme…", "General", "app"],
+
+  ["file.newProject", "New Project…", "File", "app", "Mod+N"],
+  ["file.open", "Open File…", "File", "app", "Mod+O"],
+  ["file.openFolder", "Open Folder…", "File", "app", "Mod+Shift+O"],
+  ["file.goTo", "Go to File…", "File", "workspace", "Mod+P"],
+  ["file.new", "New File…", "File", "workspace"],
+  ["file.save", "Save", "File", "workspace", "Mod+S"],
+  ["file.saveAs", "Save As…", "File", "workspace", "Mod+Shift+S"],
+  ["file.export", "Export…", "File", "workspace", "Mod+E"],
+
+  ["edit.undo", "Undo", "Edit", "workspace"],
+  ["edit.redo", "Redo", "Edit", "workspace"],
+  ["edit.find", "Find and Replace", "Edit", "workspace", "Mod+F"],
+  ["edit.definition", "Go to Definition", "Go", "workspace", "F12"],
+  ["edit.back", "Go Back", "Go", "workspace", "Alt+ArrowLeft"],
+  ["edit.forward", "Go Forward", "Go", "workspace", "Alt+ArrowRight"],
+  ["edit.comment", "Toggle Comment", "Edit", "text", "Mod+/"],
+  ["edit.nextMatch", "Select Next Occurrence", "Edit", "text", "Mod+D"],
+  ["edit.lineUp", "Move Line Up", "Edit", "text", "Alt+ArrowUp"],
+  ["edit.lineDown", "Move Line Down", "Edit", "text", "Alt+ArrowDown"],
+  ["edit.copyLine", "Duplicate Line", "Edit", "text", "Alt+Shift+ArrowDown"],
+  ["edit.deleteLine", "Delete Line", "Edit", "text", "Mod+Shift+K"],
+
+  ["format.bold", "Bold", "Format", "text", "Mod+B"],
+  ["format.italic", "Italic", "Format", "text", "Mod+I"],
+  ["format.underline", "Underline", "Format", "text"],
+  ["format.strike", "Strikethrough", "Format", "text"],
+  ["format.h1", "Heading 1", "Format", "text", "Mod+Alt+1"],
+  ["format.h2", "Heading 2", "Format", "text", "Mod+Alt+2"],
+  ["format.h3", "Heading 3", "Format", "text", "Mod+Alt+3"],
+  ["format.list", "Bullet List", "Format", "text"],
+  ["format.numbered", "Numbered List", "Format", "text"],
+  ["format.quote", "Quote", "Format", "text"],
+  ["format.code", "Inline Code", "Format", "text"],
+  ["format.codeBlock", "Code Block", "Format", "text"],
+  ["format.math", "Inline Math", "Format", "text"],
+  ["format.mathBlock", "Display Math", "Format", "text"],
+  ["format.link", "Link", "Format", "text"],
+  ["format.image", "Image", "Format", "text"],
+  ["format.table", "Table", "Format", "text"],
+  ["format.rule", "Horizontal Rule", "Format", "text"],
+
+  ["view.sidebar", "Toggle Sidebar", "View", "workspace", "Mod+\\"],
+  ["view.outline", "Show Outline", "View", "workspace"],
+  ["view.images", "Show Images", "View", "workspace"],
+  ["view.git", "Show Git", "View", "workspace", "Mod+Shift+G"],
+  ["view.editor", "Editor Only", "View", "workspace"],
+  ["view.both", "Editor and Preview", "View", "workspace"],
+  ["view.preview", "Preview Only", "View", "workspace"],
+  ["view.zoomIn", "Zoom Preview In", "View", "workspace", "Mod+=", "Mod++"],
+  ["view.zoomOut", "Zoom Preview Out", "View", "workspace", "Mod+-"],
+  ["view.zoomReset", "Preview at Actual Size", "View", "workspace", "Mod+0"],
+  ["view.zoomFit", "Fit Preview to Width", "View", "workspace"],
+  ["view.single", "Single Pages", "View", "workspace"],
+  ["view.spread", "Spreads, Page 1 on Its Own", "View", "workspace"],
+  ["view.pairs", "Spreads from Page 1", "View", "workspace"],
+];
+
+export const COMMANDS = COMMAND_ROWS.map(([id, title, group, where, ...keys]) => ({
+  id,
+  title,
+  group,
+  where,
+  keys,
+}));
+
+const BY_ID = new Map(COMMANDS.map((command) => [command.id, command]));
+
+const same = (a, b) => a.length === b.length && a.every((keys, i) => keys === b[i]);
+
+/**
+ * Runs commands and keeps their shortcuts. `overrides` (`{ id: [keys] }`)
+ * holds the shortcuts that were changed, and is edited in place; `changed` is
+ * called after. `available(where)` says whether commands of that kind can run
+ * now, and `typing()` whether a text field other than the editor has the keyboard.
+ */
+export function createCommands({ overrides, changed, available, typing, mac = false }) {
+  const actions = new Map();
+  let byKeys = null;
+  let recorder = null;
+
+  const keysFor = (id) => overrides[id] ?? BY_ID.get(id)?.keys ?? [];
+
+  /** The command for `keys`. */
+  function find(keys) {
+    if (!byKeys) {
+      byKeys = new Map();
+      for (const { id } of COMMANDS) {
+        for (const k of keysFor(id)) if (!byKeys.has(k)) byKeys.set(k, id);
+      }
+    }
+    return byKeys.get(keys);
+  }
+
+  function canRun(id) {
+    const action = actions.get(id);
+    return Boolean(action && available(BY_ID.get(id).where) && (action.enabled?.() ?? true));
+  }
+
+  function run(id) {
+    if (canRun(id)) actions.get(id).run();
+  }
+
+  function setKeys(id, keys) {
+    if (same(keys, BY_ID.get(id).keys)) delete overrides[id];
+    else overrides[id] = keys;
+    byKeys = null;
+    changed();
+  }
+
+  return {
+    /** Fills in what commands do: `{ id: run }`, or `{ id: { run, enabled } }`. */
+    bind(table) {
+      for (const [id, action] of Object.entries(table)) {
+        if (!BY_ID.has(id)) throw new Error(`unknown command: ${id}`);
+        actions.set(id, typeof action === "function" ? { run: action } : action);
+      }
+    },
+    run,
+    canRun,
+    keysFor,
+    find,
+    setKeys,
+    defaultKeys: (id) => BY_ID.get(id).keys,
+    isChanged: (id) => id in overrides,
+    reset: (id) => setKeys(id, BY_ID.get(id).keys),
+    /** Hands every shortcut pressed to `callback` instead of running it; null to stop. */
+    record: (callback) => (recorder = callback),
+    /** The commands that do something. */
+    all: () => COMMANDS.filter(({ id }) => actions.has(id)),
+    /** Runs the command a keydown event is the shortcut of, if there's one. */
+    onKeyDown(e) {
+      if (e.defaultPrevented || e.isComposing) return;
+      const keys = eventKeys(e, { mac });
+      if (recorder) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (keys) recorder(keys);
+        return;
+      }
+      const id = keys && find(keys);
+      if (!id || !actions.has(id)) return;
+      const { where } = BY_ID.get(id);
+      if (!available(where) || (where === "text" && typing())) return;
+      // Ours even when there's nothing to do just now, so it never falls
+      // through to what the browser or CodeMirror would do instead.
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat || REPEATS.has(id)) run(id);
+    },
+  };
+}
+
+// Commands that go on while their key is held down.
+const REPEATS = new Set([
+  ...["edit.lineUp", "edit.lineDown", "edit.copyLine", "edit.deleteLine", "edit.nextMatch"],
+  ...["view.zoomIn", "view.zoomOut"],
+]);

@@ -93,11 +93,20 @@ export function fuzzyScore(query, text) {
 let closeOpenPick = null;
 
 /**
- * A palette: a search box over `items` (`{ label, detail, value }`), filtered
- * as you type. Resolves to the chosen item's value, or undefined if dismissed.
- * `match` names the text to match against (defaults to label + detail).
+ * A palette: a search box over `items` (`{ label, detail, keys, value }`, `keys`
+ * being a shortcut to show), filtered as you type. Resolves to the chosen
+ * item's value, or undefined if dismissed. `match` names the text to match
+ * against (defaults to label + detail). `selected` is the value to start on, and
+ * `onSelect` gets each value as it's selected, to show what choosing it does.
  */
-export function quickPick({ placeholder, items, empty = "No matches", match }) {
+export function quickPick({
+  placeholder,
+  items,
+  empty = "No matches",
+  match,
+  selected: start,
+  onSelect,
+}) {
   closeOpenPick?.();
   return new Promise((resolve) => {
     const scrim = document.createElement("div");
@@ -121,7 +130,10 @@ export function quickPick({ placeholder, items, empty = "No matches", match }) {
 
     const text = match ?? ((item) => `${item.label} ${item.detail ?? ""}`);
     let shown = [];
-    let selected = 0;
+    let selected = Math.max(
+      0,
+      items.findIndex((item) => start !== undefined && item.value === start),
+    );
 
     function render() {
       const query = input.value.trim();
@@ -157,6 +169,11 @@ export function quickPick({ placeholder, items, empty = "No matches", match }) {
           detail.textContent = item.detail;
           row.appendChild(detail);
         }
+        if (item.keys) {
+          const keys = document.createElement("kbd");
+          keys.textContent = item.keys;
+          row.appendChild(keys);
+        }
         row.addEventListener("pointermove", () => {
           if (selected !== i) {
             selected = i;
@@ -173,6 +190,7 @@ export function quickPick({ placeholder, items, empty = "No matches", match }) {
         row.setAttribute("aria-selected", String(i === selected)),
       );
       list.children[selected]?.scrollIntoView({ block: "nearest" });
+      onSelect?.(shown[selected]?.value);
     }
 
     function finish(value) {
@@ -185,6 +203,7 @@ export function quickPick({ placeholder, items, empty = "No matches", match }) {
     input.addEventListener("input", () => {
       selected = 0;
       render();
+      if (shown.length) onSelect?.(shown[0].value);
     });
     input.addEventListener("keydown", (e) => {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -205,6 +224,7 @@ export function quickPick({ placeholder, items, empty = "No matches", match }) {
     });
     closeOpenPick = () => finish(undefined);
     render();
+    list.children[selected]?.scrollIntoView({ block: "center" });
   });
 }
 

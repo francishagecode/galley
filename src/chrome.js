@@ -1,21 +1,28 @@
 // Window chrome that doesn't belong to the editor itself: the native title-bar
-// buttons' colours, platform-specific shortcut labels and the sidebar shortcut.
+// buttons' colours, and the shortcuts shown on buttons.
 
-const isMac = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform);
+import { formatKeys } from "./keys.js";
 
-/** "⌘⇧O" on macOS, "Ctrl+Shift+O" elsewhere. */
-export function shortcutLabel(text) {
-  if (isMac) return text;
-  return text.replace(/⌘/g, "Ctrl+").replace(/⇧/g, "Shift+").replace(/⌥/g, "Alt+");
-}
+export const isMac = /Mac|iPhone|iPad/.test(
+  navigator.userAgentData?.platform || navigator.platform,
+);
 
-function localizeShortcuts(root = document) {
-  if (isMac) return;
-  for (const el of root.querySelectorAll("[data-tip]")) {
-    el.dataset.tip = shortcutLabel(el.dataset.tip);
-  }
-  for (const el of root.querySelectorAll(".kbd")) {
-    el.textContent = shortcutLabel(el.textContent);
+/** A command's shortcut as it's shown ("Ctrl+S", or "⌘S" on a Mac), or "". */
+export const shortcutLabel = (commands, id) => formatKeys(commands.keysFor(id)[0], { mac: isMac });
+
+/**
+ * Shows each command's shortcut where it's named: at the end of the tooltip of
+ * a button that runs it (`data-command`, or `data-shortcut` for a button that
+ * does so on its own), and in `<kbd data-shortcut>`.
+ */
+export function showShortcuts(commands) {
+  for (const el of document.querySelectorAll("[data-command], [data-shortcut]")) {
+    const keys = shortcutLabel(commands, el.dataset.command ?? el.dataset.shortcut);
+    if (el.matches("kbd, .kbd")) el.textContent = keys;
+    else if (el.dataset.tip) {
+      el.dataset.tipText ??= el.dataset.tip;
+      el.dataset.tip = keys ? `${el.dataset.tipText}  ${keys}` : el.dataset.tipText;
+    }
   }
 }
 
@@ -28,22 +35,8 @@ function syncTitleBar() {
   if (color) window.galley?.setTitleBarColors?.({ color, symbolColor });
 }
 
-localizeShortcuts();
 syncTitleBar();
 new MutationObserver(syncTitleBar).observe(document.body, {
   attributes: true,
   attributeFilter: ["class"],
-});
-
-// The empty file tree's "Open folder" button does what the sidebar row does.
-document.getElementById("empty-open-folder")?.addEventListener("click", () => {
-  document.getElementById("btn-open-folder")?.click();
-});
-
-// Ctrl/⌘+\ toggles the sidebar.
-window.addEventListener("keydown", (e) => {
-  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "\\") {
-    e.preventDefault();
-    document.getElementById("btn-sidebar")?.click();
-  }
 });

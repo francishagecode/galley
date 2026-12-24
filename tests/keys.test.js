@@ -1,0 +1,130 @@
+// Keyboard shortcuts: reading them from events, and showing them.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { COMMANDS, createCommands } from "../src/commands.js";
+import { eventKeys, formatKeys, isShortcut, splitKeys } from "../src/keys.js";
+
+/** A keydown event for `key`, with modifiers as letters: "cs" is Ctrl+Shift. */
+function press(key, modifiers = "", code = "") {
+  const calls = [];
+  return {
+    key,
+    code,
+    ctrlKey: modifiers.includes("c"),
+    shiftKey: modifiers.includes("s"),
+    altKey: modifiers.includes("a"),
+    metaKey: modifiers.includes("m"),
+    getModifierState: (name) => name === "AltGraph" && modifiers.includes("g"),
+    preventDefault: () => calls.push("prevented"),
+    stopPropagation: () => {},
+    calls,
+  };
+}
+
+describe("reading shortcuts from events", () => {
+  it("names letters, digits and named keys, with Shift", () => {
+    assert.equal(eventKeys(press("s", "c")), "Mod+S");
+    assert.equal(eventKeys(press("P", "cs", "KeyP")), "Mod+Shift+P");
+    assert.equal(eventKeys(press("!", "cs", "Digit1")), "Mod+Shift+1");
+    assert.equal(eventKeys(press("ArrowUp", "a")), "Alt+ArrowUp");
+    assert.equal(eventKeys(press("F5")), "F5");
+  });
+
+  it("takes other characters as what they type", () => {
+    assert.equal(eventKeys(press("+", "cs", "Equal")), "Mod++");
+    assert.equal(eventKeys(press("=", "c", "Equal")), "Mod+=");
+    assert.equal(eventKeys(press("\\", "c")), "Mod+\\");
+  });
+
+  it("finds Latin letters in other layouts", () => {
+    assert.equal(eventKeys(press("ы", "c", "KeyS")), "Mod+S");
+  });
+
+  it("ignores modifiers on their own, and AltGr typing a character", () => {
+    assert.equal(eventKeys(press("Control", "c")), null);
+    assert.equal(eventKeys(press("@", "cag", "KeyQ")), null);
+  });
+
+  it("tells ⌘ from Ctrl on a Mac", () => {
+    assert.equal(eventKeys(press("s", "m"), { mac: true }), "Mod+S");
+    assert.equal(eventKeys(press("s", "c"), { mac: true }), "Ctrl+S");
+  });
+});
+
+describe("showing shortcuts", () => {
+  it("splits off the key, even when it's a plus", () => {
+    assert.deepEqual(splitKeys("Mod++"), { modifiers: ["Mod"], key: "+" });
+    assert.deepEqual(splitKeys("Mod+Shift+P"), { modifiers: ["Mod", "Shift"], key: "P" });
+  });
+
+  it("writes them as each platform does", () => {
+    assert.equal(formatKeys("Mod+Shift+P"), "Ctrl+Shift+P");
+    assert.equal(formatKeys("Mod+Shift+P", { mac: true }), "⇧⌘P");
+    assert.equal(formatKeys("Mod++"), "Ctrl++");
+    assert.equal(formatKeys(undefined), "");
+  });
+
+  it("wants a modifier, unless it's a function key", () => {
+    assert.ok(isShortcut("Mod+K"));
+    assert.ok(isShortcut("F5"));
+    assert.ok(!isShortcut("K"));
+    assert.ok(!isShortcut("Shift+K"));
+  });
+});
+
+describe("commands", () => {
+  const make = (overrides = {}, options = {}) => {
+    const ran = [];
+    const commands = createCommands({
+      overrides,
+      changed: () => {},
+      available: () => true,
+      typing: () => false,
+      ...options,
+    });
+    commands.bind(Object.fromEntries(COMMANDS.map(({ id }) => [id, () => ran.push(id)])));
+    return { commands, ran };
+  };
+
+  it("have ids and default shortcuts of their own", () => {
+    const ids = COMMANDS.map((c) => c.id);
+    assert.equal(new Set(ids).size, ids.length);
+    const keys = COMMANDS.flatMap((c) => c.keys);
+    assert.deepEqual(
+      keys.filter((k, i) => keys.indexOf(k) !== i),
+      [],
+    );
+    assert.deepEqual(
+      keys.filter((k) => !isShortcut(k)),
+      [],
+    );
+  });
+
+  it("run from their shortcut, which can be changed and reset", () => {
+    const overrides = {};
+    const { commands, ran } = make(overrides);
+    commands.onKeyDown(press("s", "c"));
+    assert.deepEqual(ran, ["file.save"]);
+
+    commands.setKeys("file.save", ["Mod+K"]);
+    const old = press("s", "c");
+    commands.onKeyDown(old);
+    commands.onKeyDown(press("k", "c"));
+    assert.deepEqual(ran, ["file.save", "file.save"]);
+    assert.deepEqual(old.calls, []);
+    assert.deepEqual(overrides, { "file.save": ["Mod+K"] });
+
+    commands.reset("file.save");
+    assert.deepEqual(overrides, {});
+    assert.equal(commands.find("Mod+S"), "file.save");
+  });
+
+  it("leave the keys of text commands to the field being typed in", () => {
+    const { commands, ran } = make({}, { typing: () => true });
+    const bold = press("b", "c");
+    commands.onKeyDown(bold);
+    commands.onKeyDown(press("s", "c"));
+    assert.deepEqual(ran, ["file.save"]);
+    assert.deepEqual(bold.calls, []);
+  });
+});

@@ -1,4 +1,10 @@
-import { StreamLanguage, HighlightStyle, syntaxTree } from "@codemirror/language";
+import {
+  StreamLanguage,
+  HighlightStyle,
+  foldService,
+  matchBrackets,
+  syntaxTree,
+} from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 import { ViewPlugin, Decoration } from "@codemirror/view";
 import { RangeSetBuilder } from "@codemirror/state";
@@ -492,9 +498,9 @@ function mathToken(stream, state) {
   const id = stream.match(MATH_IDENT);
   if (id) {
     // Single letters are variables, even before `(`: `f(x)`, `n(n+1)`.
-    if (id[0].length === 1 && !stream.match(/^\.\p{L}/u, false)) return "variable";
+    if (id[0].length === 1 && !stream.match(/^\.\p{L}/u, false)) return "variable.math";
     stream.match(/^(?:\.\p{L}[\p{L}\p{N}]*)+/u);
-    return stream.peek() === "(" ? "function" : "mathSymbol";
+    return stream.peek() === "(" ? "function.math" : "mathSymbol";
   }
   if (stream.match(/^\d+(?:\.\d+)?/)) return "number";
   if (stream.match(MATH_OPERATOR)) return "operator";
@@ -573,9 +579,12 @@ const typstStream = {
 
   languageData: {
     commentTokens: { line: "//", block: { open: "/*", close: "*/" } },
+    // Not `'`, which in prose is an apostrophe.
+    closeBrackets: { brackets: ["(", "[", "{", '"', "$"] },
   },
 
   tokenTable: {
+    math: (tag) => tag, // the same colors as in code; see modeAt
     headingMark: t.special(t.heading),
     heading: t.heading,
     listMark: t.list,
@@ -684,6 +693,70 @@ export const typstWysiwygPlugin = ViewPlugin.fromClass(
   },
   { decorations: (v) => v.decorations },
 );
+
+// CodeMirror calls "variable" and "property" by these names.
+const CODE_TOKENS = new Set([
+  ...["variableName", "propertyName", "function", "keyword", "constant", "punctuation"],
+]);
+
+/**
+ * What's being written just before `pos`: "code", "math", "string", "comment",
+ * "raw" or "markup", which is also the answer between two words of code.
+ */
+export function modeAt(state, pos) {
+  const { name, from, to } = syntaxTree(state).resolveInner(pos, -1);
+  if (name === "string") {
+    const closed = to === pos && to - from > 1 && state.sliceDoc(pos - 1, pos) === '"';
+    return closed ? "code" : "string";
+  }
+  if (name === "comment") return "comment";
+  if (name.startsWith("raw")) return "raw";
+  if (name === "mathSymbol" || name.endsWith(".math")) return "math";
+  return CODE_TOKENS.has(name) ? "code" : "markup";
+}
+
+/** Whether what's at `pos` is defined somewhere: a name, a reference or an imported file. */
+export function isName(state, pos) {
+  const tree = syntaxTree(state);
+  return [-1, 1].some((side) => {
+    const { name, from, to } = tree.resolveInner(pos, side);
+    if (name === "string") return /^"(@|.*\.typ"$)/.test(state.sliceDoc(from, to));
+    return /^(variable|function|ref|mathSymbol)/.test(name);
+  });
+}
+
+/** The level of the heading that starts on `line`, or 0. */
+function headingLevel(state, line) {
+  const indent = /^\s*/.exec(line.text)[0].length;
+  const mark = /^=+(?=\s|$)/.exec(line.text.slice(indent))?.[0];
+  if (!mark) return 0;
+  const tree = syntaxTree(state);
+  if (tree.length < line.to) return mark.length; // not parsed this far yet
+  const node = tree.resolveInner(line.from + indent, 1);
+  return node.name === "headingMark" ? node.to - node.from : 0;
+}
+
+// What folds: a section, up to the next heading of its level or above, and a
+// bracket left open at the end of a line, up to the one that closes it.
+export const typstFolding = foldService.of((state, from, to) => {
+  const line = state.doc.lineAt(from);
+  const level = headingLevel(state, line);
+  if (level) {
+    let last = line;
+    for (let n = line.number + 1; n <= state.doc.lines; n++) {
+      const next = state.doc.line(n);
+      const other = headingLevel(state, next);
+      if (other && other <= level) break;
+      if (next.text.trim()) last = next;
+    }
+    return last.to > to ? { from: to, to: last.to } : null;
+  }
+  const open = /[([{]\s*$/.exec(line.text);
+  if (!open) return null;
+  const match = matchBrackets(state, line.from + open.index, 1, { maxScanDistance: 20000 });
+  if (!match?.matched || match.end.from <= to) return null;
+  return { from: line.from + open.index + 1, to: match.end.from };
+});
 
 // Exposed for tests: run the tokenizer over a document without an editor.
 export const typstStreamSpec = typstStream;

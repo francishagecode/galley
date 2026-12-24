@@ -1,0 +1,98 @@
+// Editing commands, on text with the selection marked: "|" is the cursor, and
+// "«" and "»" are around a selection.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { EditorSelection, EditorState } from "@codemirror/state";
+import { continueList, toggleHeading, toggleList, toggleWrap } from "../src/editing.js";
+import { typstLanguage } from "../src/typst-language.js";
+
+function stateOf(marked) {
+  const at = marked.indexOf("|");
+  const from = marked.indexOf("«");
+  const doc = marked.replace(/[|«»]/g, "");
+  const selection =
+    from >= 0
+      ? EditorSelection.range(from, marked.indexOf("»") - 1)
+      : EditorSelection.cursor(Math.max(0, at));
+  return EditorState.create({ doc, selection, extensions: [typstLanguage] });
+}
+
+function textOf(state) {
+  const { from, to, empty } = state.selection.main;
+  const doc = state.doc.toString();
+  if (empty) return `${doc.slice(0, from)}|${doc.slice(from)}`;
+  return `${doc.slice(0, from)}«${doc.slice(from, to)}»${doc.slice(to)}`;
+}
+
+function run(marked, command, ...args) {
+  const tr = command(stateOf(marked), ...args);
+  return tr && textOf(tr.state);
+}
+
+/** `command` turns `a` into `b`, and `b` back into `a`. */
+function toggles(a, b, command, ...args) {
+  assert.equal(run(a, command, ...args), b);
+  assert.equal(run(b, command, ...args), a);
+}
+
+describe("bold, italic and the like", () => {
+  it("go around the selection, and off again", () => {
+    toggles("one «two» three", "one *«two»* three", toggleWrap, "*", "*");
+    toggles("one «two» three", "one #strike[«two»] three", toggleWrap, "#strike[", "]");
+  });
+
+  it("come off when the selection includes them", () => {
+    assert.equal(run("one «*two*» three", toggleWrap, "*", "*"), "one «two» three");
+  });
+
+  it("take the word at the cursor when nothing is selected", () => {
+    toggles("one tw|o three", "one *tw|o* three", toggleWrap, "*", "*");
+    toggles("one tw|o three", "one _tw|o_ three", toggleWrap, "_", "_");
+  });
+
+  it("leave the cursor inside when there's no word", () => {
+    toggles("one | three", "one *|* three", toggleWrap, "*", "*");
+  });
+});
+
+describe("headings", () => {
+  it("go on, change level and come off", () => {
+    toggles("Ti|tle", "== Ti|tle", toggleHeading, 2);
+    assert.equal(run("= Ti|tle", toggleHeading, 3), "=== Ti|tle");
+  });
+
+  it("start on an empty line", () => {
+    assert.equal(run("|", toggleHeading, 1), "= |");
+  });
+});
+
+describe("lists", () => {
+  it("go on every selected line but the blank ones", () => {
+    assert.equal(run("«a\n\n  b»", toggleList, "-"), "- «a\n\n  - b»");
+    assert.equal(run("«- a\n- b»", toggleList, "+"), "«+ a\n+ b»");
+  });
+
+  it("come off when every line has them", () => {
+    assert.equal(run("- a|", toggleList, "-"), "a|");
+  });
+
+  it("carry on with Enter", () => {
+    assert.equal(run("- a|", continueList), "- a\n- |");
+    assert.equal(run("  + a| b", continueList), "  + a\n  + |b");
+    assert.equal(run("9. a|", continueList), "9. a\n10. |");
+    assert.equal(run("/ Term: a|", continueList), "/ Term: a\n/ |");
+  });
+
+  it("end with Enter in an empty item", () => {
+    assert.equal(run("- a\n- |", continueList), "- a\n|");
+    assert.equal(run("- a\n  - |", continueList), "- a\n- |");
+    assert.equal(run("1. a\n   - b\n   - |", continueList), "1. a\n   - b\n2. |");
+  });
+
+  it("leave Enter alone elsewhere", () => {
+    assert.equal(run("text|", continueList), null);
+    assert.equal(run("|- a", continueList), null);
+    assert.equal(run("```\n- a|\n```", continueList), null);
+    assert.equal(run("#let x = 1\n- «a»", continueList), null);
+  });
+});

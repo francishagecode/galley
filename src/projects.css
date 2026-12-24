@@ -611,6 +611,10 @@ body.home-visible #app {
   background: var(--pressed);
 }
 
+.quickpick-item kbd {
+  margin-left: auto;
+}
+
 .quickpick-label {
   font-size: 13px;
   color: var(--fg);

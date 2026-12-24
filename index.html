@@ -20,7 +20,7 @@
         </div>
 
         <div class="sidebar-actions">
-          <button id="btn-home" class="nav-row" aria-label="Projects">
+          <button id="btn-home" data-command="app.projects" class="nav-row" aria-label="Projects">
             <svg viewBox="0 0 24 24">
               <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" />
               <path
@@ -29,22 +29,27 @@
             </svg>
             <span class="nav-label">Projects</span>
           </button>
-          <button id="btn-open-folder" class="nav-row" aria-label="Open folder">
+          <button
+            id="btn-open-folder"
+            data-command="file.openFolder"
+            class="nav-row"
+            aria-label="Open folder"
+          >
             <svg viewBox="0 0 24 24">
               <path
                 d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"
               />
             </svg>
             <span class="nav-label">Open folder</span>
-            <span class="kbd">⌘⇧O</span>
+            <span class="kbd" data-shortcut="file.openFolder"></span>
           </button>
-          <button id="btn-open" class="nav-row" aria-label="Open file">
+          <button id="btn-open" data-command="file.open" class="nav-row" aria-label="Open file">
             <svg viewBox="0 0 24 24">
               <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
               <path d="M14 2v4a2 2 0 0 0 2 2h4" />
             </svg>
             <span class="nav-label">Open file</span>
-            <span class="kbd">⌘O</span>
+            <span class="kbd" data-shortcut="file.open"></span>
           </button>
         </div>
 
@@ -60,6 +65,7 @@
             <span class="sidebar-title" id="project-name">No project</span>
             <button
               id="btn-new-file"
+              data-command="file.new"
               class="icon-btn sm"
               data-tip="New file"
               data-tip-pos="left"
@@ -72,7 +78,9 @@
           <nav id="file-tree" class="file-tree"></nav>
           <div class="sidebar-empty" id="file-tree-empty">
             <p>Open a folder to browse and switch between its Typst files.</p>
-            <button id="empty-open-folder" class="btn-outline sm">Open folder</button>
+            <button id="empty-open-folder" data-command="file.openFolder" class="btn-outline sm">
+              Open folder
+            </button>
           </div>
         </section>
 
@@ -141,8 +149,9 @@
         <header class="topbar">
           <button
             id="btn-sidebar"
+            data-command="view.sidebar"
             class="icon-btn is-active"
-            data-tip="Toggle sidebar  ⌘\"
+            data-tip="Toggle sidebar"
             data-tip-pos="right"
             aria-label="Toggle sidebar"
           >
@@ -174,7 +183,12 @@
           <span id="status" class="status" role="status">Ready</span>
 
           <div class="seg seg-icons" id="view-mode-seg" role="tablist" aria-label="Layout">
-            <button data-mode="editor" data-tip="Editor only" aria-label="Editor only">
+            <button
+              data-mode="editor"
+              data-command="view.editor"
+              data-tip="Editor only"
+              aria-label="Editor only"
+            >
               <svg viewBox="0 0 24 24">
                 <path d="m18 16 4-4-4-4" />
                 <path d="m6 8-4 4 4 4" />
@@ -183,6 +197,7 @@
             </button>
             <button
               data-mode="both"
+              data-command="view.both"
               class="is-active"
               data-tip="Split view"
               aria-label="Split view"
@@ -192,7 +207,12 @@
                 <path d="M12 3v18" />
               </svg>
             </button>
-            <button data-mode="preview" data-tip="Preview only" aria-label="Preview only">
+            <button
+              data-mode="preview"
+              data-command="view.preview"
+              data-tip="Preview only"
+              aria-label="Preview only"
+            >
               <svg viewBox="0 0 24 24">
                 <path
                   d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"
@@ -204,7 +224,13 @@
 
           <div class="topbar-sep"></div>
 
-          <button id="btn-save" class="icon-btn" data-tip="Save  ⌘S" aria-label="Save">
+          <button
+            id="btn-save"
+            data-command="file.save"
+            class="icon-btn"
+            data-tip="Save"
+            aria-label="Save"
+          >
             <svg viewBox="0 0 24 24">
               <path
                 d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"
@@ -215,8 +241,9 @@
           </button>
           <button
             id="btn-export"
+            data-shortcut="file.export"
             class="btn-outline"
-            data-tip="Export  ⌘E"
+            data-tip="Export"
             data-tip-pos="left"
             aria-label="Export"
           >
@@ -229,8 +256,9 @@
           </button>
           <button
             id="btn-settings"
+            data-command="app.settings"
             class="icon-btn"
-            data-tip="Settings  ⌘,"
+            data-tip="Settings"
             data-tip-pos="left"
             aria-label="Settings"
           >
@@ -285,6 +313,7 @@
                 <div class="tool-group">
                   <button
                     id="btn-h1"
+                    data-command="format.h1"
                     class="icon-btn"
                     data-tip="Heading 1"
                     data-tip-pos="right"
@@ -295,13 +324,25 @@
                       <path d="m17 12 3-2v8" />
                     </svg>
                   </button>
-                  <button id="btn-h2" class="icon-btn" data-tip="Heading 2" aria-label="Heading 2">
+                  <button
+                    id="btn-h2"
+                    data-command="format.h2"
+                    class="icon-btn"
+                    data-tip="Heading 2"
+                    aria-label="Heading 2"
+                  >
                     <svg viewBox="0 0 24 24">
                       <path d="M4 12h8M4 18V6M12 18V6" />
                       <path d="M21 18h-4c0-4 4-3 4-6 0-1.5-2-2.5-4-1" />
                     </svg>
                   </button>
-                  <button id="btn-h3" class="icon-btn" data-tip="Heading 3" aria-label="Heading 3">
+                  <button
+                    id="btn-h3"
+                    data-command="format.h3"
+                    class="icon-btn"
+                    data-tip="Heading 3"
+                    aria-label="Heading 3"
+                  >
                     <svg viewBox="0 0 24 24">
                       <path d="M4 12h8M4 18V6M12 18V6" />
                       <path d="M17.5 10.5c1.7-1 3.5 0 3.5 1.5a2 2 0 0 1-2 2" />
@@ -311,7 +352,13 @@
                 </div>
                 <div class="tool-sep"></div>
                 <div class="tool-group">
-                  <button id="btn-bold" class="icon-btn" data-tip="Bold  ⌘B" aria-label="Bold">
+                  <button
+                    id="btn-bold"
+                    data-command="format.bold"
+                    class="icon-btn"
+                    data-tip="Bold"
+                    aria-label="Bold"
+                  >
                     <svg viewBox="0 0 24 24">
                       <path
                         d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"
@@ -320,14 +367,16 @@
                   </button>
                   <button
                     id="btn-italic"
+                    data-command="format.italic"
                     class="icon-btn"
-                    data-tip="Italic  ⌘I"
+                    data-tip="Italic"
                     aria-label="Italic"
                   >
                     <svg viewBox="0 0 24 24"><path d="M19 4h-9M14 20H5M15 4 9 20" /></svg>
                   </button>
                   <button
                     id="btn-strike"
+                    data-command="format.strike"
                     class="icon-btn"
                     data-tip="Strikethrough"
                     aria-label="Strikethrough"
@@ -340,6 +389,7 @@
                   </button>
                   <button
                     id="btn-underline"
+                    data-command="format.underline"
                     class="icon-btn"
                     data-tip="Underline"
                     aria-label="Underline"
@@ -354,6 +404,7 @@
                 <div class="tool-group">
                   <button
                     id="btn-list"
+                    data-command="format.list"
                     class="icon-btn"
                     data-tip="Bullet list"
                     aria-label="Bullet list"
@@ -364,6 +415,7 @@
                   </button>
                   <button
                     id="btn-numlist"
+                    data-command="format.numbered"
                     class="icon-btn"
                     data-tip="Numbered list"
                     aria-label="Numbered list"
@@ -374,7 +426,13 @@
                       <path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1" />
                     </svg>
                   </button>
-                  <button id="btn-quote" class="icon-btn" data-tip="Quote block" aria-label="Quote">
+                  <button
+                    id="btn-quote"
+                    data-command="format.quote"
+                    class="icon-btn"
+                    data-tip="Quote block"
+                    aria-label="Quote"
+                  >
                     <svg viewBox="0 0 24 24">
                       <path d="M17 6H3M21 12H8M21 18H8M3 12v6" />
                     </svg>
@@ -384,6 +442,7 @@
                 <div class="tool-group">
                   <button
                     id="btn-code"
+                    data-command="format.code"
                     class="icon-btn"
                     data-tip="Inline code"
                     aria-label="Inline code"
@@ -392,6 +451,7 @@
                   </button>
                   <button
                     id="btn-codeblock"
+                    data-command="format.codeBlock"
                     class="icon-btn"
                     data-tip="Code block"
                     aria-label="Code block"
@@ -403,6 +463,7 @@
                   </button>
                   <button
                     id="btn-math-inline"
+                    data-command="format.math"
                     class="icon-btn text-glyph"
                     data-tip="Inline math"
                     aria-label="Inline math"
@@ -411,6 +472,7 @@
                   </button>
                   <button
                     id="btn-math-block"
+                    data-command="format.mathBlock"
                     class="icon-btn"
                     data-tip="Display math"
                     aria-label="Display math"
@@ -424,26 +486,50 @@
                 </div>
                 <div class="tool-sep"></div>
                 <div class="tool-group">
-                  <button id="btn-link" class="icon-btn" data-tip="Link" aria-label="Link">
+                  <button
+                    id="btn-link"
+                    data-command="format.link"
+                    class="icon-btn"
+                    data-tip="Link"
+                    aria-label="Link"
+                  >
                     <svg viewBox="0 0 24 24">
                       <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
                       <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
                     </svg>
                   </button>
-                  <button id="btn-image" class="icon-btn" data-tip="Image" aria-label="Image">
+                  <button
+                    id="btn-image"
+                    data-command="format.image"
+                    class="icon-btn"
+                    data-tip="Image"
+                    aria-label="Image"
+                  >
                     <svg viewBox="0 0 24 24">
                       <rect x="3" y="3" width="18" height="18" rx="2" />
                       <circle cx="9" cy="9" r="2" />
                       <path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21" />
                     </svg>
                   </button>
-                  <button id="btn-table" class="icon-btn" data-tip="Table" aria-label="Table">
+                  <button
+                    id="btn-table"
+                    data-command="format.table"
+                    class="icon-btn"
+                    data-tip="Table"
+                    aria-label="Table"
+                  >
                     <svg viewBox="0 0 24 24">
                       <rect x="3" y="3" width="18" height="18" rx="2" />
                       <path d="M12 3v18M3 9h18M3 15h18" />
                     </svg>
                   </button>
-                  <button id="btn-hr" class="icon-btn" data-tip="Horizontal rule" aria-label="Rule">
+                  <button
+                    id="btn-hr"
+                    data-command="format.rule"
+                    class="icon-btn"
+                    data-tip="Horizontal rule"
+                    aria-label="Rule"
+                  >
                     <svg viewBox="0 0 24 24"><path d="M3 12h18" /></svg>
                   </button>
                 </div>
@@ -464,6 +550,7 @@
                 >
                   <button
                     data-layout="single"
+                    data-command="view.single"
                     class="is-active"
                     data-tip="Single pages"
                     aria-label="Single pages"
@@ -475,6 +562,7 @@
                   </button>
                   <button
                     data-layout="spread"
+                    data-command="view.spread"
                     data-tip="Spreads, page 1 on its own like a book's cover"
                     data-tip-pos="left"
                     aria-label="Spreads, page 1 on its own"
@@ -487,6 +575,7 @@
                   </button>
                   <button
                     data-layout="pairs"
+                    data-command="view.pairs"
                     data-tip="Spreads from page 1: pages 1–2, 3–4, …"
                     data-tip-pos="left"
                     aria-label="Spreads from page 1"
@@ -501,8 +590,9 @@
                 <div class="zoom-group">
                   <button
                     id="btn-zoom-out"
+                    data-command="view.zoomOut"
                     class="icon-btn sm"
-                    data-tip="Zoom out  ⌘−"
+                    data-tip="Zoom out"
                     aria-label="Zoom out"
                   >
                     <svg viewBox="0 0 24 24"><path d="M5 12h14" /></svg>
@@ -510,8 +600,9 @@
                   <span id="zoom-level" class="zoom-level">100%</span>
                   <button
                     id="btn-zoom-in"
+                    data-command="view.zoomIn"
                     class="icon-btn sm"
-                    data-tip="Zoom in  ⌘+"
+                    data-tip="Zoom in"
                     aria-label="Zoom in"
                   >
                     <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
@@ -519,8 +610,9 @@
                 </div>
                 <button
                   id="btn-zoom-reset"
+                  data-command="view.zoomReset"
                   class="btn-ghost sm"
-                  data-tip="Actual size  ⌘0"
+                  data-tip="Actual size"
                   data-tip-pos="left"
                   aria-label="Reset zoom"
                 >
@@ -528,6 +620,7 @@
                 </button>
                 <button
                   id="btn-zoom-fit"
+                  data-command="view.zoomFit"
                   class="btn-ghost sm"
                   data-tip="Fit to width"
                   data-tip-pos="left"
