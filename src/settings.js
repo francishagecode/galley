@@ -2,6 +2,7 @@
 // T3 Code's (sections on the left, grouped rows on the right). PAGES describes
 // what's in it; every change applies and is saved right away.
 
+import { h } from "./dom.js";
 import { ask } from "./platform.js";
 
 /** Themes by the name of their class in styles.css (`theme-<name>`). */
@@ -31,6 +32,7 @@ const ICONS = {
   editor: '<svg viewBox="0 0 24 24"><path d="m18 16 4-4-4-4M6 8l-4 4 4 4M14.5 4l-5 16"/></svg>',
   appearance:
     '<svg viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 1 10-10c0 2.8-2.2 4-4 4h-2.3a1.7 1.7 0 0 0-1.3 2.8c.9 1.1.2 3.2-2.4 3.2Z"/><path d="M13.5 6.5h.01M17.5 10.5h.01M8.5 7.5h.01M6.5 12.5h.01"/></svg>',
+  git: '<svg viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
   chevron: '<svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
   undo: '<svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
@@ -42,7 +44,8 @@ const ICONS = {
 
 // Each row changes the setting named `key`. Numbers show as `value / scale`,
 // with `min`, `max` and `step` as shown. A row whose `needs` setting is off is
-// disabled.
+// disabled. A row with `git` instead of a `key` isn't a setting of Galley's: it
+// shows something kept elsewhere (see GIT_CONTROLS).
 const PAGES = [
   {
     id: "general",
@@ -146,9 +149,64 @@ const PAGES = [
       },
     ],
   },
+  {
+    id: "git",
+    label: "Git",
+    sections: [
+      {
+        title: "New projects",
+        rows: [
+          {
+            key: "gitNewProjects",
+            title: "Keep versions with Git",
+            description:
+              "Track projects made in Galley from the start. You can still choose each time.",
+            control: "switch",
+          },
+          {
+            key: "gitMedia",
+            title: "Images and other media",
+            description:
+              "With the text is simplest. Git LFS is for large files. Not in Git keeps them on this computer only. For a project you have, change it in its repository settings.",
+            control: "select",
+            options: { git: "With the text", lfs: "In Git LFS", local: "Not in Git" },
+          },
+        ],
+      },
+      {
+        title: "You",
+        rows: [
+          {
+            git: "identity",
+            title: "Your name on commits",
+            description: "Kept in Git's own settings, for all your projects.",
+          },
+          {
+            git: "accounts",
+            title: "Signed in to",
+            description: "Galley asks when a server needs it. Your computer's keychain keeps it.",
+          },
+        ],
+      },
+      {
+        title: "Server",
+        rows: [
+          {
+            key: "gitAutoFetch",
+            title: "Look for new commits",
+            description:
+              "Every ten minutes, for projects you've synced before. Nothing is changed or sent on its own.",
+            control: "switch",
+          },
+        ],
+      },
+    ],
+  },
 ];
 
-const ROWS = PAGES.flatMap((page) => page.sections.flatMap((section) => section.rows));
+const ROWS = PAGES.flatMap((page) => page.sections.flatMap((section) => section.rows)).filter(
+  (row) => row.key,
+);
 
 function element(tag, className, props = {}) {
   return Object.assign(document.createElement(tag), { className, ...props });
@@ -254,12 +312,57 @@ const CONTROLS = {
   },
 };
 
+// What the rows with `git` show. Each takes its element and `git` (`call`, which
+// asks the main process, and `askIdentity`), and fills it in; again after a change.
+const GIT_CONTROLS = {
+  async identity(el, git) {
+    const show = () => GIT_CONTROLS.identity(el, git);
+    const { name, email } = await git.call("identity");
+    const change = h(
+      "button",
+      { type: "button", class: "btn-outline sm" },
+      name ? "Change…" : "Set…",
+    );
+    change.addEventListener("click", async () => {
+      if (await git.askIdentity()) show();
+    });
+    const text = name || email ? [name, email].filter(Boolean).join(" · ") : "Not set yet";
+    el.replaceChildren(h("span", { class: "settings-value" }, text), change);
+  },
+
+  async accounts(el, git) {
+    const accounts = await git.call("signedIn");
+    if (!accounts.length) {
+      el.replaceChildren(h("span", { class: "settings-value" }, "Nowhere yet"));
+      return;
+    }
+    const out = async (host) => {
+      await git.call("signOut", { host });
+      GIT_CONTROLS.accounts(el, git);
+    };
+    el.replaceChildren(
+      ...accounts.map(({ host, username }) =>
+        h(
+          "div",
+          { class: "settings-account" },
+          h("span", { class: "settings-value" }, `${host} · ${username}`),
+          h(
+            "button",
+            { type: "button", class: "btn-outline sm", on: { click: () => out(host) } },
+            "Sign Out",
+          ),
+        ),
+      ),
+    );
+  },
+};
+
 /**
  * Builds the settings screen over `settings`, which it changes in place:
  * `onChange(key)` is called after each change. `defaults` has the values the
- * reset buttons go back to.
+ * reset buttons go back to. `git` is for the rows about Git (see GIT_CONTROLS).
  */
-export function createSettingsMenu({ settings, defaults, onChange }) {
+export function createSettingsMenu({ settings, defaults, onChange, git }) {
   const dialog = element("dialog", "settings");
   dialog.setAttribute("aria-label", "Settings");
   dialog.innerHTML = `
@@ -299,7 +402,23 @@ export function createSettingsMenu({ settings, defaults, onChange }) {
     reflect();
   }
 
+  function buildGitRow(row) {
+    const control = element("div", "settings-git");
+    reflectors.push(() => {
+      GIT_CONTROLS[row.git](control, git).catch((e) => {
+        control.replaceChildren(h("span", { class: "settings-value" }, e.message));
+      });
+    });
+    return h(
+      "div",
+      { class: "settings-row" },
+      h("div", { class: "settings-row-text" }, h("h3", {}, row.title), h("p", {}, row.description)),
+      control,
+    );
+  }
+
   function buildRow(row) {
+    if (row.git) return buildGitRow(row);
     const el = element("div", "settings-row");
     const text = element("div", "settings-row-text");
     const title = element("h3", "", { textContent: row.title });
@@ -383,7 +502,7 @@ export function createSettingsMenu({ settings, defaults, onChange }) {
 
   function open() {
     // Not over another dialog or palette, which would still get its keys.
-    if (dialog.open || document.querySelector(".modal-scrim, .quickpick-scrim")) return;
+    if (document.querySelector("dialog[open], .modal-scrim, .quickpick-scrim")) return;
     reflect();
     dialog.showModal();
   }

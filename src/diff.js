@@ -1,0 +1,149 @@
+// Showing what changed in a text file: a unified diff with the changed words
+// marked, since a line of a Typst document is often a whole paragraph. And
+// taking apart files with Git's conflict markers in them.
+
+import { h } from "./dom.js";
+
+/** `patch` (hunks as Git prints them) as `[{ oldStart, newStart, lines }]`. */
+export function parsePatch(patch) {
+  const hunks = [];
+  let hunk = null;
+  for (const line of patch.split("\n")) {
+    const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (header) {
+      hunk = { oldStart: Number(header[1]), newStart: Number(header[2]), lines: [] };
+      hunks.push(hunk);
+    } else if (hunk && /^[ +-]/.test(line)) {
+      hunk.lines.push({ type: line[0], text: line.slice(1).replace(/\r$/, "") });
+    }
+  }
+  return hunks;
+}
+
+const MAX_WORDS = 600;
+
+/**
+ * The words of two versions of a line, each `{ text, changed }`, or null when
+ * they have too little in common for marking words to help.
+ */
+export function diffWords(a, b) {
+  const split = (text) => text.match(/[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu) ?? [];
+  const [x, y] = [split(a), split(b)];
+  if (x.length > MAX_WORDS || y.length > MAX_WORDS) return null;
+  // Longest common subsequence, from the ends so it can be walked forwards.
+  const width = y.length + 1;
+  const table = new Uint16Array((x.length + 1) * width);
+  for (let i = x.length - 1; i >= 0; i--) {
+    for (let j = y.length - 1; j >= 0; j--) {
+      table[i * width + j] =
+        x[i] === y[j]
+          ? table[(i + 1) * width + j + 1] + 1
+          : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+    }
+  }
+  const [before, after] = [[], []];
+  const push = (list, text, changed) => {
+    const last = list.at(-1);
+    if (last?.changed === changed) last.text += text;
+    else list.push({ text, changed });
+  };
+  let same = 0;
+  let i = 0;
+  let j = 0;
+  while (i < x.length || j < y.length) {
+    if (i < x.length && j < y.length && x[i] === y[j]) {
+      if (/\S/.test(x[i])) same += x[i].length;
+      push(before, x[i++], false);
+      push(after, y[j++], false);
+    } else if (
+      j >= y.length ||
+      (i < x.length && table[(i + 1) * width + j] >= table[i * width + j + 1])
+    ) {
+      push(before, x[i++], true);
+    } else {
+      push(after, y[j++], true);
+    }
+  }
+  const letters = Math.max(a.replace(/\s/g, "").length, b.replace(/\s/g, "").length);
+  return same >= letters * 0.3 ? { before, after } : null;
+}
+
+const words = (parts) => parts.map((part) => (part.changed ? h("mark", {}, part.text) : part.text));
+
+/** Pairs each run of removed lines with the added lines after it, to mark words. */
+function markWords(lines) {
+  for (let i = 0; i < lines.length; ) {
+    if (lines[i].type !== "-") {
+      i++;
+      continue;
+    }
+    let removed = i;
+    while (lines[removed]?.type === "-") removed++;
+    let added = removed;
+    while (lines[added]?.type === "+") added++;
+    for (let k = 0; i + k < removed && removed + k < added; k++) {
+      const marked = diffWords(lines[i + k].text, lines[removed + k].text);
+      if (!marked) continue;
+      lines[i + k].parts = marked.before;
+      lines[removed + k].parts = marked.after;
+    }
+    i = added;
+  }
+}
+
+/** A diff as a table: line numbers, then the text. */
+export function renderPatch(patch) {
+  const body = h("tbody");
+  const hunks = parsePatch(patch);
+  hunks.forEach((hunk, index) => {
+    if (index) body.append(h("tr", { class: "diff-gap" }, h("td", { colSpan: 3 }, "⋯")));
+    markWords(hunk.lines);
+    let [before, after] = [hunk.oldStart, hunk.newStart];
+    for (const { type, text, parts } of hunk.lines) {
+      const kind = { "+": "is-added", "-": "is-removed", " ": "" }[type];
+      body.append(
+        h(
+          "tr",
+          { class: kind },
+          h("td", { class: "diff-number" }, type === "+" ? "" : before++),
+          h("td", { class: "diff-number" }, type === "-" ? "" : after++),
+          h("td", { class: "diff-text" }, parts ? words(parts) : text),
+        ),
+      );
+    }
+  });
+  return h("table", { class: "diff" }, body);
+}
+
+/**
+ * A file with conflict markers, taken apart: text that's settled as strings,
+ * and conflicts as `{ ours, theirs }` (texts, each with its line breaks).
+ */
+export function parseConflicts(text) {
+  const parts = [];
+  let settled = "";
+  let conflict = null;
+  let side = null;
+  for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    if (!conflict && /^<{7}( |\r?\n|$)/.test(line)) {
+      if (settled) parts.push(settled);
+      settled = "";
+      conflict = { ours: "", theirs: "" };
+      side = "ours";
+    } else if (conflict && side === "ours" && /^\|{7}( |\r?\n|$)/.test(line)) {
+      side = "base"; // what both started from, with some settings: not shown
+    } else if (conflict && side !== "theirs" && /^={7}\r?\n?$/.test(line)) {
+      side = "theirs";
+    } else if (conflict && side === "theirs" && /^>{7}( |\r?\n|$)/.test(line)) {
+      parts.push(conflict);
+      conflict = null;
+    } else if (!conflict) {
+      settled += line;
+    } else if (side !== "base") {
+      conflict[side] += line;
+    }
+  }
+  if (conflict) return null; // markers that don't match up
+  if (settled) parts.push(settled);
+  return parts;
+}

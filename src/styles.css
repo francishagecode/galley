@@ -1289,7 +1289,7 @@ body.sidebar-hidden .topbar {
 }
 
 /* the settings screen's too */
-:is(.popover, .settings) select {
+:is(.popover, .settings, .modal) select {
   appearance: none;
   min-width: 0;
   height: 28px;
@@ -1311,11 +1311,11 @@ body.sidebar-hidden .topbar {
   max-width: 170px;
 }
 
-:is(.popover, .settings) select:hover {
+:is(.popover, .settings, .modal) select:hover {
   border-color: var(--line-strong);
 }
 
-:is(.popover, .settings) select option {
+:is(.popover, .settings, .modal) select option {
   background: var(--bg-elev);
   color: var(--fg);
 }

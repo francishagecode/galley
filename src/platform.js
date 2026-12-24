@@ -75,3 +75,24 @@ export const pathForFile = (file) => window.galley.pathForFile(file);
  */
 export const assetThumbUrl = (path, size, version = 0) =>
   `galley-asset://localhost/thumb?path=${encodeURIComponent(path)}&size=${size}&v=${version}`;
+
+/**
+ * Git, for the project in `root` (see electron/git.js for what each method takes
+ * and gives). Rejects with an Error whose `code` says what kind of problem it
+ * is, and whose `detail` is Git's own output.
+ */
+export async function git(method, ...args) {
+  const { value, error } = await window.galley.git(method, ...args);
+  if (error) throw Object.assign(new Error(error.message), error);
+  return value;
+}
+
+/** Calls back with `{ label, percent }` while a clone, fetch or push runs. */
+export const onGitProgress = (callback) => window.galley.onGitProgress(callback);
+
+/** Calls back when Git was used on the open project, here or in another program. */
+export const onGitChanged = (callback) => window.galley.onGitChanged(callback);
+
+/** URL of a thumbnail of `path` (from the repository's top) in the version `rev`. */
+export const versionThumbUrl = (rev, path, size) =>
+  `galley-asset://localhost/version?rev=${encodeURIComponent(rev)}&path=${encodeURIComponent(path)}&size=${size}`;

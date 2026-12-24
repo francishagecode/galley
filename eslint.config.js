@@ -26,8 +26,8 @@ export default [
     rules,
   },
   {
-    // The Electron main process, build scripts and config files.
-    files: ["electron/**/*.js", "scripts/**/*.js", "*.js"],
+    // The Electron main process, build scripts, tests and config files.
+    files: ["electron/**/*.js", "scripts/**/*.js", "tests/**/*.js", "*.js"],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: "module",

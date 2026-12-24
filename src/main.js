@@ -1,10 +1,12 @@
 import "./projects.css";
 import "./images.css";
 import "./settings.css";
+import "./git.css";
 import "./chrome.js";
 import {
   ask,
   closeWindow,
+  git as gitCall,
   invoke,
   onCloseRequested,
   onFilesChanged,
@@ -34,6 +36,9 @@ import {
   openFind,
   showDiagnostics,
 } from "./editor.js";
+import { dialogOpen } from "./dom.js";
+import { createGit } from "./git.js";
+import { askClone, askIdentity } from "./git-dialogs.js";
 import { createHome } from "./home.js";
 import { createSettingsMenu, THEMES } from "./settings.js";
 import { quickPick, showContextMenu } from "./ui.js";
@@ -79,8 +84,11 @@ const DEFAULT_SETTINGS = {
   sidebarVisible: true,
   autosave: true,
   autosaveDelay: 1000, // ms of idle before autosave fires
-  sidebarTab: "outline", // the sidebar's lower section: "outline" or "images"
+  sidebarTab: "outline", // the sidebar's lower section: "outline", "images" or "git"
   thumbSize: "m", // the images' thumbnails: "s", "m" or "l"
+  gitNewProjects: true, // track new projects with Git
+  gitMedia: "git", // how they keep media: "git", "lfs" or "local"
+  gitAutoFetch: true, // look for new commits on the server now and then
   uiVersion: UI_VERSION,
 };
 
@@ -137,6 +145,7 @@ const project = {
   files: [], // list of DirEntryInfo from the engine
   collapsed: new Set(), // collapsed folder rel-paths in the tree
   entry: null, // the main file the preview compiles ("folder" only)
+  missingEntry: null, // the main file, while the branch that's out hasn't got it
 };
 
 // Files the main file read (imports, includes) when it last compiled, or null
@@ -293,10 +302,12 @@ applySettings();
 const settingsMenu = createSettingsMenu({
   settings,
   defaults: DEFAULT_SETTINGS,
+  git: { call: gitCall, askIdentity },
   onChange(key) {
     applySettings();
     applyEditorSettings();
     saveSettings(settings);
+    if (key === "gitAutoFetch") git.refreshSoon();
     if (key !== "autosave") return;
     // Turning autosave on saves what's unsaved already.
     if (!settings.autosave) cancelAutosave();
@@ -613,7 +624,8 @@ async function compile() {
     lastCompileStatus =
       `${n} page${n === 1 ? "" : "s"} · ${t ? t.total_ms : "?"} ms` +
       (warnings ? ` · ${warnings} warning${warnings === 1 ? "" : "s"}` : "");
-    statusEl.textContent = lastCompileStatus;
+    // A passing message stays for its moment, and then this shows.
+    if (!flashStatus.timer) statusEl.textContent = lastCompileStatus;
     updatePreviewTarget();
     if (entryCompiled || project.kind === "file") noteThumbnail(result.pages);
   } else {
@@ -941,7 +953,9 @@ const home = createHome({
   openFolder: () => openFolder(),
   openFile: () => openFile(),
   openScratch: () => openScratch(),
+  cloneProject: () => cloneProject(),
   goBack: () => goBack(),
+  settings,
 });
 
 /** Opens a recents record; the project that's already open is just shown again. */
@@ -1020,6 +1034,7 @@ function resetWorkspace() {
     files: [],
     collapsed: new Set(),
     entry: null,
+    missingEntry: null,
   });
   Object.assign(thumb, { latest: null, saved: null, at: 0 });
   view.setState(newEditorState(""));
@@ -1036,6 +1051,7 @@ function showWorkspace() {
   updatePreviewTarget();
   renderOutline();
   triggerCompile();
+  git.projectChanged();
 }
 
 function showHome() {
@@ -1127,6 +1143,16 @@ async function openFolderProject(root, preferredActive = null, { quiet = false }
   showWorkspace();
   saveProjectState();
   return true;
+}
+
+/** Copies a repository from a server, and opens it. */
+async function cloneProject() {
+  try {
+    const root = await askClone();
+    if (typeof root === "string") await openFolderProject(root);
+  } catch (e) {
+    alertError("Couldn't clone the repository.", e.message ?? e);
+  }
 }
 
 async function openFile() {
@@ -1552,6 +1578,7 @@ async function applyOutsideChanges({ paths, restructured }) {
   // Open files compile from the editor (reloading them already did), but any
   // other file may be something the document imports.
   if (paths.some((p) => !buffers.has(p))) triggerCompile();
+  git.refreshSoon();
 }
 
 // One batch at a time, so a question about one file can't interleave with the
@@ -1562,6 +1589,113 @@ onFilesChanged((change) => {
     .then(() => applyOutsideChanges(change))
     .catch((e) => console.warn("applying outside changes failed:", e));
 });
+
+/** Saves every open file with unsaved edits; resolves to whether all are saved. */
+async function saveAll() {
+  if (activePath && buffers.has(activePath)) buffers.get(activePath).state = view.state;
+  cancelAutosave();
+  const isDirty = (path) => (path === activePath ? dirty : buffers.get(path)?.dirty);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    // One that's being written already is written again after that if it needs it.
+    while (autosaveInFlight.size) await new Promise((resolve) => setTimeout(resolve, 10));
+    const unsaved = [...buffers.keys()].filter(isDirty);
+    if (!unsaved.length) return true;
+    await Promise.all(unsaved.map((path) => saveBuffer(path)));
+  }
+  return ![...buffers.keys()].some(isDirty);
+}
+
+/**
+ * Runs `fn`, which changes the project's files (switching branches, say), with
+ * everything saved before it and the editor held still, so nothing typed in
+ * the meantime ends up in the wrong version. Then shows the files as they are.
+ */
+async function holdProject(fn) {
+  const focused = document.activeElement;
+  const inert = !splitEl.inert;
+  splitEl.inert = true;
+  try {
+    if (!(await saveAll()))
+      throw new Error("Some files couldn't be saved, so nothing was changed.");
+    return await fn();
+  } finally {
+    outsideChanges = outsideChanges
+      .then(rereadProject)
+      .catch((e) => console.warn("rereading the project failed:", e));
+    await outsideChanges;
+    if (inert) splitEl.inert = false;
+    if (inert && splitEl.contains(focused) && !dialogOpen()) focused.focus();
+  }
+}
+
+/**
+ * After another program moved the project to another commit or branch: files
+ * that were open may not be in this one. (`onFilesChanged` sees to the rest.)
+ */
+function projectMoved() {
+  outsideChanges = outsideChanges
+    .then(async () => {
+      if (project.kind !== "folder") return;
+      await refreshProjectFiles();
+      const there = new Set(project.files.map((f) => f.path));
+      const missing = (path) => isInside(path, project.root) && !there.has(path);
+      if (there.has(project.missingEntry) || [...buffers.keys()].some(missing)) {
+        await rereadProject();
+      }
+    })
+    .catch((e) => console.warn("rereading the project failed:", e));
+}
+
+/** Brings the open files and the file tree in line with what's on disk. */
+async function rereadProject() {
+  if (project.kind !== "folder") return;
+  await refreshProjectFiles();
+  const gone = [];
+  for (const path of [...buffers.keys()]) {
+    const there = await invoke("read_file_text", { path }).then(
+      () => true,
+      () => false,
+    );
+    if (there) await reloadBuffer(path);
+    else if (!(path === activePath ? dirty : buffers.get(path)?.dirty)) gone.push(path);
+  }
+
+  // The main file may only be on some branches. Another one stands in for it
+  // until it's back.
+  const has = (path) => path && project.files.some((f) => f.path === path && !f.is_dir);
+  let back = false;
+  if (project.missingEntry && has(project.missingEntry)) {
+    back = activePath === project.entry;
+    project.entry = project.missingEntry;
+    project.missingEntry = null;
+  } else if (project.entry && !has(project.entry)) {
+    const other = pickInitialFile(project.files);
+    if (other) {
+      project.missingEntry ??= project.entry;
+      project.entry = other;
+    }
+  }
+  entrySources = null;
+
+  const next = pickInitialFile(project.files) && project.entry;
+  // With no Typst file left at all, the last one stays in the editor.
+  if (next) {
+    for (const path of gone) {
+      buffers.delete(path);
+      syncByFile.delete(path);
+      if (path === activePath) {
+        activePath = null;
+        dirty = false;
+      }
+    }
+    if (gone.length) restartSync();
+    if (!activePath || back) await loadFileIntoView(next);
+  }
+  renderFileTree();
+  updateStatus();
+  scheduleOutline();
+  triggerCompile();
+}
 
 async function newProjectFile() {
   if (project.kind !== "folder") return;
@@ -1583,6 +1717,7 @@ async function newProjectFile() {
 function setEntry(path) {
   if (project.kind !== "folder" || path === project.entry) return;
   project.entry = path;
+  project.missingEntry = null;
   entrySources = null;
   projects.update(project.id, { entry: path });
   thumb.saved = null;
@@ -1973,8 +2108,8 @@ window.addEventListener("keydown", (e) => {
     else openSettings();
     return;
   }
-  // The rest act on what's behind the settings.
-  if (settingsMenu.visible) return;
+  // The rest act on what's behind the settings, or another dialog.
+  if (dialogOpen()) return;
   if (k === "o") {
     e.preventDefault();
     if (e.shiftKey) openFolder();
@@ -1993,7 +2128,11 @@ window.addEventListener("keydown", (e) => {
   }
   if (!project.kind || home.visible) return;
 
-  if (k === "p" && !e.shiftKey) {
+  if (k === "g" && e.shiftKey) {
+    e.preventDefault();
+    showGit();
+    git.focus();
+  } else if (k === "p" && !e.shiftKey) {
     e.preventDefault();
     pickFile();
   } else if (k === "s") {
@@ -2146,6 +2285,16 @@ function fileRow(path, name, depth) {
     dot.title = "Unsaved changes";
     row.appendChild(dot);
   }
+  const kind = git.kindOf(path);
+  if (kind) {
+    const mark = document.createElement("span");
+    mark.className = `git-kind is-${kind}`;
+    mark.textContent = { new: "N", conflict: "!" }[kind] ?? "E";
+    mark.title =
+      { new: "New, not committed yet", conflict: "Changed on both sides" }[kind] ??
+      "Changed since the last commit";
+    row.appendChild(mark);
+  }
   return row;
 }
 
@@ -2235,6 +2384,11 @@ fileTreeEl.addEventListener("contextmenu", (e) => {
             label: isEntry ? "Main File" : "Set as Main File",
             action: () => setEntry(path),
             disabled: isEntry,
+          },
+          {
+            label: "Versions of This File…",
+            action: () => git.fileVersions(path),
+            disabled: !git.tracked,
           },
         ]
       : []),
@@ -2357,13 +2511,15 @@ applySidebarVisibility();
    Images: the sidebar's images panel, and arranging them in the preview
    --------------------------------------------------------------------- */
 
-// The sidebar's lower section shows the outline or the project's images.
+// The sidebar's lower section shows the outline, the project's images, or Git.
 const sidebarTabsEl = document.querySelector(".sidebar-tabs");
 const outlinePanelEl = document.getElementById("outline-panel");
 const resourcesPanelEl = document.getElementById("resources-panel");
+const gitPanelEl = document.getElementById("git-panel");
+const SIDEBAR_TABS = ["outline", "images", "git"];
 
 function applySidebarTab() {
-  const tab = settings.sidebarTab === "images" ? "images" : "outline";
+  const tab = SIDEBAR_TABS.includes(settings.sidebarTab) ? settings.sidebarTab : "outline";
   for (const button of sidebarTabsEl.querySelectorAll(".sidebar-tab")) {
     const on = button.dataset.tab === tab;
     button.classList.toggle("is-active", on);
@@ -2372,6 +2528,7 @@ function applySidebarTab() {
   }
   outlinePanelEl.hidden = tab !== "outline";
   resourcesPanelEl.hidden = tab !== "images";
+  gitPanelEl.hidden = tab !== "git";
 }
 
 function setSidebarTab(tab) {
@@ -2387,7 +2544,9 @@ sidebarTabsEl.addEventListener("click", (e) => {
 sidebarTabsEl.addEventListener("keydown", (e) => {
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
   e.preventDefault();
-  setSidebarTab(settings.sidebarTab === "images" ? "outline" : "images");
+  const step = e.key === "ArrowRight" ? 1 : SIDEBAR_TABS.length - 1;
+  const at = Math.max(0, SIDEBAR_TABS.indexOf(settings.sidebarTab));
+  setSidebarTab(SIDEBAR_TABS[(at + step) % SIDEBAR_TABS.length]);
   sidebarTabsEl.querySelector(".sidebar-tab.is-active")?.focus();
 });
 
@@ -2397,7 +2556,10 @@ applySidebarTab();
 function flashStatus(message) {
   updateStatus(message);
   clearTimeout(flashStatus.timer);
-  flashStatus.timer = setTimeout(() => updateStatus(), 3000);
+  flashStatus.timer = setTimeout(() => {
+    flashStatus.timer = null;
+    updateStatus();
+  }, 3000);
 }
 
 // Images the document showed when it last compiled.
@@ -2839,6 +3001,35 @@ const resources = createResources(resourcesPanelEl, {
     settings.thumbSize = size;
     saveSettings(settings);
   },
+});
+
+/* =====================================================================
+   Git
+   --------------------------------------------------------------------- */
+
+/** Brings up the sidebar's Git panel. */
+function showGit() {
+  if (!settings.sidebarVisible) sidebarToggleBtn.click();
+  setSidebarTab("git");
+}
+
+const git = createGit({
+  panelEl: gitPanelEl,
+  chipEl: document.getElementById("git-chip"),
+  badgeEl: document.getElementById("git-badge"),
+  project: () =>
+    project.kind === "folder"
+      ? { root: project.root, name: fileName(project.root), files: project.files }
+      : null,
+  saveAll,
+  hold: holdProject,
+  openFile: (path) => loadFileIntoView(path),
+  flash: flashStatus,
+  show: showGit,
+  changed: renderFileTree,
+  moved: projectMoved,
+  isMedia: (name) => IMAGE_FILE.test(name),
+  settings,
 });
 
 /* =====================================================================

@@ -30,7 +30,9 @@ export function showContextMenu(event, items) {
     });
     menu.appendChild(button);
   }
-  document.body.appendChild(menu);
+  // A dialog is drawn over everything outside it.
+  const dialogs = document.querySelectorAll("dialog[open]");
+  (dialogs[dialogs.length - 1] ?? document.body).appendChild(menu);
 
   // Keep it on screen.
   const { innerWidth, innerHeight } = window;

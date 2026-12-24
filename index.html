@@ -101,6 +101,15 @@
             >
               Images
             </button>
+            <button
+              id="tab-git"
+              class="sidebar-tab"
+              role="tab"
+              data-tab="git"
+              aria-controls="git-panel"
+            >
+              Git<span id="git-badge" class="tab-badge"></span>
+            </button>
           </div>
           <div
             id="outline-panel"
@@ -118,6 +127,13 @@
             class="sidebar-panel"
             role="tabpanel"
             aria-labelledby="tab-images"
+            hidden
+          ></div>
+          <div
+            id="git-panel"
+            class="sidebar-panel"
+            role="tabpanel"
+            aria-labelledby="tab-git"
             hidden
           ></div>
         </section>
@@ -149,6 +165,14 @@
             <span class="crumb crumb-file" id="crumb-file">Untitled</span>
             <span class="crumb-dirty" title="Unsaved changes"></span>
           </nav>
+
+          <button
+            id="git-chip"
+            class="git-chip"
+            data-tip-pos="right"
+            aria-label="Git"
+            hidden
+          ></button>
 
           <div class="topbar-spacer"></div>
 
