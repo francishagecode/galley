@@ -780,3 +780,149 @@ fn thumbnails_of_every_kind_of_image() {
         .asset_png_blocking(&project.path("missing.png"), 64)
         .is_none());
 }
+
+/// Compiles `text` as an untitled document and cuts out what's at each of
+/// `parts`, given as text that's in it once.
+fn cut(engine: &Engine, text: &str, parts: &[(&str, bool)]) -> Value {
+    let r = call(
+        engine,
+        "compile_typst",
+        json!({ "session": 1, "root": null, "entry": null, "files": [{ "path": null, "fullSource": text }] }),
+    );
+    assert_eq!(r["success"], true, "{r}");
+    let items: Vec<Value> = parts
+        .iter()
+        .map(|(part, inline)| {
+            assert_eq!(text.matches(part).count(), 1, "{part}");
+            let from = utf16_offset(text, part);
+            let to = from + part.encode_utf16().count() as u32;
+            json!({ "from": from, "to": to, "inline": inline })
+        })
+        .collect();
+    call(engine, "fragments", json!({ "path": null, "items": items }))
+}
+
+fn texts(fragments: &Value) -> Vec<String> {
+    fragments["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["text"].as_str().unwrap_or("nothing").trim().to_owned())
+        .collect()
+}
+
+#[test]
+fn cuts_out_what_equations_and_elements_look_like() {
+    let engine = Engine::new("galley-test");
+    let text = "#set page(width: 12cm, height: auto)\n#set heading(numbering: \"1.\")\n\
+                #set math.equation(numbering: \"(1)\")\n\
+                = Start <start>\nSee @start and $a + b$ here, or @eq.\n\n\
+                $ E = m c^2 $ <eq>\n\n#figure(rect[Box], caption: [Words])\n\n\
+                #table(columns: 2, [A], [B], [C], [D])\n\nEnd#footnote[Note] of it.\n";
+    let r = cut(
+        &engine,
+        text,
+        &[
+            ("@start", true),
+            ("$a + b$", true),
+            ("@eq", true),
+            ("$ E = m c^2 $", false),
+            ("#figure(rect[Box], caption: [Words])", false),
+            ("#table(columns: 2, [A], [B], [C], [D])", false),
+            ("#footnote[Note]", true),
+        ],
+    );
+    let t = texts(&r);
+    assert_eq!(t[0].replace('\u{a0}', " "), "Section 1");
+    assert_eq!(t[1], "𝑎+𝑏");
+    assert_eq!(t[2].replace('\u{a0}', " "), "Equation 1");
+    assert!(
+        t[3].starts_with("𝐸=𝑚𝑐2") && t[3].ends_with("(1)"),
+        "{}",
+        t[3]
+    );
+    assert!(
+        t[4].starts_with("Box") && t[4].ends_with("Words"),
+        "{}",
+        t[4]
+    );
+    assert_eq!(t[5], "ABCD");
+    assert_eq!(t[6], "1");
+    assert_eq!(r["size"], 11.0);
+    let inline = &r["items"][1];
+    assert!(inline["svg"].as_str().unwrap().starts_with("<svg"));
+    let (height, baseline) = (
+        inline["height"].as_f64().unwrap(),
+        inline["baseline"].as_f64().unwrap(),
+    );
+    assert!(
+        height < 11.0 && baseline > 5.0 && baseline <= height,
+        "{inline}"
+    );
+
+    // What the editor has already isn't sent again.
+    let from = utf16_offset(text, "$a + b$");
+    let again = call(
+        &engine,
+        "fragments",
+        json!({ "path": null, "items": [
+            { "from": from, "to": from + 7, "inline": true, "hash": inline["hash"] }
+        ] }),
+    );
+    assert_eq!(again["items"][0]["svg"], Value::Null);
+    assert_eq!(again["items"][0]["hash"], inline["hash"]);
+}
+
+#[test]
+fn cuts_out_what_the_documents_own_functions_make() {
+    let engine = Engine::new("galley-test");
+    let text = "#let stamp = [OK]\n#let note(body) = block(stroke: 1pt, inset: 4pt)[*Note:* #body]\n\
+                #let empty(x) = none\n\
+                Before it. #stamp And after.\n\n#note[Mind the gap.]\n\nNext #empty(1) one.\n\n#note[Last]\n";
+    let r = cut(
+        &engine,
+        text,
+        &[
+            ("#stamp", true),
+            ("#note[Mind the gap.]", false),
+            ("#empty(1)", true),
+            ("#note[Last]", false),
+        ],
+    );
+    let t = texts(&r);
+    assert_eq!(t[0], "OK");
+    assert_eq!(t[1], "Note: Mind the gap.");
+    assert_eq!(t[2], "nothing");
+    assert_eq!(t[3], "Note: Last");
+    // The box around it is there too.
+    let width = r["items"][1]["width"].as_f64().unwrap();
+    let text_width = r["items"][3]["width"].as_f64().unwrap();
+    assert!(width > text_width, "{r}");
+}
+
+#[test]
+fn finds_the_baseline_wherever_an_equation_is_in_its_line() {
+    let engine = Engine::new("galley-test");
+    let parts = ["$tau$", "$sigma$", "$rho$", "$1/2$", "$1/3$"].map(|part| (part, true));
+    let text = "$tau$ first\n\nThen $sigma$\n\n$rho$\n\nA $1/2$ b\n\n$1/3$ b\n";
+    let r = cut(&engine, text, &parts);
+    for (i, (part, _)) in parts.iter().enumerate() {
+        let f = &r["items"][i];
+        let ratio = f["baseline"].as_f64().unwrap() / f["height"].as_f64().unwrap();
+        // A fraction goes well below the baseline, and letters hardly do.
+        let wanted = if i < 3 { 0.6..1.01 } else { 0.5..0.8 };
+        assert!(wanted.contains(&ratio), "{part}: {ratio}");
+    }
+}
+
+#[test]
+fn joins_what_was_broken_over_lines() {
+    let engine = Engine::new("galley-test");
+    let text = "#set page(width: 6cm, margin: 1cm)\n\
+                Some words before $a + b + c + d + e + f + g + h$ and after.\n";
+    let r = cut(&engine, text, &[("$a + b + c + d + e + f + g + h$", true)]);
+    let f = &r["items"][0];
+    assert_eq!(texts(&r)[0].replace(' ', ""), "𝑎+𝑏+𝑐+𝑑+𝑒+𝑓+𝑔+ℎ");
+    assert!(f["height"].as_f64().unwrap() < 14.0, "{f}");
+    assert!(f["width"].as_f64().unwrap() > 110.0, "{f}");
+}

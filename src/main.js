@@ -3,6 +3,7 @@ import "./projects.css";
 import "./images.css";
 import "./settings.css";
 import "./git.css";
+import "./visual/visual.css";
 import "./chrome.js";
 import {
   ask,
@@ -31,9 +32,8 @@ import {
   prefixLines,
   insertSnippet,
   getDocText,
-  gotoOffset,
-  setLineNumbers,
-  setTabSize,
+  gotoOffset as gotoSource,
+  applyOptions,
   openFind,
   showDiagnostics,
 } from "./editor.js";
@@ -45,6 +45,8 @@ import { createSettingsMenu, THEMES } from "./settings.js";
 import { quickPick, showContextMenu } from "./ui.js";
 import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
 import { createArrange, defaultWidth } from "./arrange.js";
+import { actionStates, goTo, labelsIn, runAction } from "./visual/actions.js";
+import { refreshVisual } from "./visual/index.js";
 
 const DEFAULT_DOC = `= Hello, Typst!
 
@@ -83,6 +85,7 @@ const DEFAULT_SETTINGS = {
   tabSize: 2,
   theme: "midnight",
   lineNumbers: true,
+  editorMode: "visual", // or "source", the Typst as it's written
   sidebarVisible: true,
   autosave: true,
   autosaveDelay: 1000, // ms of idle before autosave fires
@@ -267,11 +270,68 @@ function handleEdit(update) {
   if (!reload) scheduleAutosave();
 }
 
+function onCursorMoved() {
+  scheduleCursorSync();
+  scheduleToolbar();
+}
+
+// What the visual editor asks of the app; see visual/state.js.
+const visualHost = {
+  structure: (text) => invoke("structure", { text }),
+
+  async fragments(state, items) {
+    const sync = syncByFile.get(syncKey());
+    if (!project.kind || !sync?.hash || !previewCurrent) return null;
+    // The engine has the text without what was typed since the last compile.
+    const back = sync.pending.invertedDesc;
+    if (back.length !== state.doc.length) return null;
+    const { hash } = sync;
+    try {
+      return await invoke("fragments", {
+        path: activePath,
+        hash,
+        items: items.map((item) => ({
+          ...item,
+          from: back.mapPos(item.from, 1),
+          to: back.mapPos(item.to, -1),
+        })),
+      });
+    } catch (e) {
+      // Compiled again meanwhile, and asked again after that.
+      if (!String(e?.message ?? e).includes("stale")) throw e;
+      return null;
+    }
+  },
+
+  open({ link, file }) {
+    if (link) window.open(link, "_blank");
+    else if (file) openIncluded(file);
+  },
+
+  labels: () => labelsIn(view.state),
+  onCell: () => onCursorMoved(),
+};
+
+/** Opens a file that the open one includes. */
+async function openIncluded(file) {
+  if (project.kind !== "folder") return;
+  const from = file.startsWith("/") ? project.root : dirName(activePath);
+  const parts = [];
+  for (const part of `${from}/${file}`.split(/[\\/]+/)) {
+    if (part === "..") parts.pop();
+    else if (part !== ".") parts.push(part);
+  }
+  const same = (f) => f.path.split(/[\\/]+/).join("/") === parts.join("/");
+  const known = project.files.find(same);
+  if (known) await loadFileIntoView(known.path);
+}
+
 function editorOptions() {
   return {
     lineNumbers: settings.lineNumbers,
     tabSize: settings.tabSize,
-    onCursor: scheduleCursorSync,
+    visual: settings.editorMode === "visual" ? visualHost : null,
+    onCursor: onCursorMoved,
     domHandlers: { dragover: onEditorDragOver, drop: onEditorDrop, paste: onEditorPaste },
   };
 }
@@ -285,8 +345,8 @@ const view = createEditor(document.getElementById("editor"), "", handleEdit, edi
 // A buffer's state keeps the settings it was created with; bring it up to date
 // when it's shown.
 function applyEditorSettings() {
-  setLineNumbers(view, settings.lineNumbers);
-  setTabSize(view, settings.tabSize);
+  applyOptions(view, editorOptions());
+  scheduleToolbar();
 }
 
 /* =====================================================================
@@ -317,6 +377,7 @@ const settingsMenu = createSettingsMenu({
   onChange(key) {
     applySettings();
     applyEditorSettings();
+    showEditorMode();
     saveSettings(settings);
     if (key === "gitAutoFetch") git.refreshSoon();
     if (key !== "autosave") return;
@@ -458,7 +519,7 @@ async function goToDiagnostic(d) {
   if (!d.untitled && d.path !== activePath) {
     if (!(await loadFileIntoView(d.path))) return;
   }
-  gotoOffset(view, fromEngine(syncKey(), d.from));
+  gotoOffset(fromEngine(syncKey(), d.from));
 }
 
 // Live compiling hits half-typed markup constantly, so only surface a compile
@@ -622,6 +683,7 @@ async function compile() {
       arrange.compiled();
     });
     noteUsedImages(result.sources);
+    if (isVisual()) refreshVisual(view);
     clearError();
     setDiagnostics(result.diagnostics);
     const n = result.pages.length;
@@ -1919,26 +1981,173 @@ exportGo.addEventListener("click", runExport);
    Toolbar actions
    --------------------------------------------------------------------- */
 
-bindClick("btn-h1", () => prefixLines(view, "= "));
-bindClick("btn-h2", () => prefixLines(view, "== "));
-bindClick("btn-h3", () => prefixLines(view, "=== "));
-bindClick("btn-bold", () => wrapSelection(view, "*", "*"));
-bindClick("btn-italic", () => wrapSelection(view, "_", "_"));
-bindClick("btn-strike", () => wrapSelection(view, "#strike[", "]"));
-bindClick("btn-underline", () => wrapSelection(view, "#underline[", "]"));
-bindClick("btn-list", () => prefixLines(view, "- "));
-bindClick("btn-numlist", () => prefixLines(view, "+ "));
-bindClick("btn-quote", () => wrapSelection(view, "#quote(block: true)[", "]"));
-bindClick("btn-code", () => wrapSelection(view, "`", "`"));
-bindClick("btn-codeblock", () => insertSnippet(view, "\n```\n$|\n```\n"));
-bindClick("btn-math-inline", () => wrapSelection(view, "$", "$"));
-bindClick("btn-math-block", () => insertSnippet(view, "\n$ $| $\n"));
-bindClick("btn-link", () => wrapSelection(view, '#link("https://")[', "]"));
-bindClick("btn-image", () => insertSnippet(view, '#image("$|")'));
-bindClick("btn-table", () =>
-  insertSnippet(view, "\n#table(\n  columns: 2,\n  [*Header 1*], [*Header 2*],\n  [$|], [],\n)\n"),
-);
-bindClick("btn-hr", () => insertSnippet(view, "\n#line(length: 100%)\n"));
+const isVisual = () => settings.editorMode === "visual";
+
+// Each button's action in the visual editor, and what it does to the source.
+const FORMATS = {
+  "btn-text": ["text", () => {}],
+  "btn-h1": ["h1", () => prefixLines(view, "= ")],
+  "btn-h2": ["h2", () => prefixLines(view, "== ")],
+  "btn-h3": ["h3", () => prefixLines(view, "=== ")],
+  "btn-bold": ["bold", () => wrapSelection(view, "*", "*")],
+  "btn-italic": ["italic", () => wrapSelection(view, "_", "_")],
+  "btn-underline": ["underline", () => wrapSelection(view, "#underline[", "]")],
+  "btn-strike": ["strike", () => wrapSelection(view, "#strike[", "]")],
+  "btn-highlight": ["highlight", () => wrapSelection(view, "#highlight[", "]")],
+  "btn-super": ["super", () => wrapSelection(view, "#super[", "]")],
+  "btn-sub": ["sub", () => wrapSelection(view, "#sub[", "]")],
+  "btn-smallcaps": ["smallcaps", () => wrapSelection(view, "#smallcaps[", "]")],
+  "btn-list": ["list", () => prefixLines(view, "- ")],
+  "btn-numlist": ["numlist", () => prefixLines(view, "+ ")],
+  "btn-quote": ["quote", () => wrapSelection(view, "#quote(block: true)[", "]")],
+  "btn-code": ["code", () => wrapSelection(view, "`", "`")],
+  "btn-codeblock": ["codeBlock", () => insertSnippet(view, "\n```\n$|\n```\n")],
+  "btn-math-inline": ["mathInline", () => wrapSelection(view, "$", "$")],
+  "btn-math-block": ["mathBlock", () => insertSnippet(view, "\n$ $| $\n")],
+  "btn-link": ["link", () => wrapSelection(view, '#link("https://")[', "]")],
+  "btn-image": ["image", () => insertSnippet(view, '#image("$|")')],
+  "btn-table": [
+    "table",
+    () =>
+      insertSnippet(
+        view,
+        "\n#table(\n  columns: 2,\n  [*Header 1*], [*Header 2*],\n  [$|], [],\n)\n",
+      ),
+  ],
+  "btn-footnote": ["footnote", () => insertSnippet(view, "#footnote[$|]")],
+  "btn-ref": ["reference", () => insertSnippet(view, "@")],
+  "btn-hr": ["rule", () => insertSnippet(view, "\n#line(length: 100%)\n")],
+  "btn-pagebreak": ["pagebreak", () => insertSnippet(view, "\n#pagebreak()\n")],
+  "btn-outline": ["outline", () => insertSnippet(view, "\n#outline()\n")],
+  "btn-comment": ["comment", () => insertSnippet(view, "\n// $|\n")],
+};
+
+function format(id) {
+  const [action, source] = FORMATS[id];
+  if (isVisual()) runAction(view, action);
+  else source();
+}
+
+for (const id of Object.keys(FORMATS)) {
+  const button = document.getElementById(id);
+  // The text keeps the cursor.
+  button.addEventListener("mousedown", (e) => e.preventDefault());
+  button.addEventListener("click", () => {
+    closeFormatMenus();
+    format(id);
+  });
+}
+
+function setAlignment(side) {
+  if (isVisual()) runAction(view, "align", side);
+  else wrapSelection(view, `#align(${side})[`, "]");
+}
+
+function setColor(color) {
+  if (isVisual()) runAction(view, "color", color);
+  else if (color) wrapSelection(view, `#text(fill: ${color})[`, "]");
+}
+
+const formatMenus = ["block", "style", "align", "insert"].map((name) => {
+  const button = document.getElementById(`btn-menu-${name}`);
+  const panel = document.getElementById(`menu-${name}`);
+  const toggle = makePopover(panel, button, {
+    onOpen() {
+      for (const other of formatMenus) if (other.panel !== panel) other.toggle(false);
+      // Under its button, inside the pane.
+      const pane = panel.offsetParent.getBoundingClientRect();
+      const at = button.getBoundingClientRect();
+      const left = Math.min(at.left - pane.left, pane.width - panel.offsetWidth - 8);
+      panel.style.left = `${Math.max(8, left)}px`;
+      panel.style.top = `${at.bottom - pane.top + 6}px`;
+    },
+  });
+  button.addEventListener("mousedown", (e) => e.preventDefault());
+  panel.addEventListener("mousedown", (e) => e.preventDefault());
+  return { panel, toggle };
+});
+
+function closeFormatMenus() {
+  for (const { panel, toggle } of formatMenus) if (!panel.hidden) toggle(false);
+}
+
+for (const button of document.querySelectorAll("#menu-align [data-align]")) {
+  button.addEventListener("click", () => {
+    closeFormatMenus();
+    setAlignment(button.dataset.align);
+  });
+}
+for (const button of document.querySelectorAll("#menu-style [data-color]")) {
+  button.addEventListener("click", () => {
+    closeFormatMenus();
+    setColor(button.dataset.color || null);
+  });
+}
+
+let toolbarFrame = null;
+
+/** Shows which styles the selection has, once the page is next drawn. */
+function scheduleToolbar() {
+  toolbarFrame ??= requestAnimationFrame(() => {
+    toolbarFrame = null;
+    const states = isVisual() ? actionStates(view) : {};
+    for (const [id, [action]] of Object.entries(FORMATS)) {
+      const button = document.getElementById(id);
+      button.classList.toggle("is-active", Boolean(states[action]));
+      if (action in states) button.setAttribute("aria-pressed", String(Boolean(states[action])));
+      else button.removeAttribute("aria-pressed");
+    }
+    for (const button of document.querySelectorAll("#menu-align [data-align]")) {
+      button.classList.toggle("is-active", (states.align || "") === button.dataset.align);
+    }
+    const inMenu = ["code", "strike", "highlight", "super", "sub", "smallcaps"];
+    const styled = inMenu.some((name) => states[name]);
+    document.getElementById("btn-menu-style").classList.toggle("is-on", styled);
+    // The menu's button shows which kind of paragraph this is.
+    const level = [1, 2, 3].find((n) => states[`h${n}`]);
+    const kind = document.getElementById(level ? `btn-h${level}` : "btn-text");
+    const now = document.querySelector("#btn-menu-block .now");
+    if (now.dataset.kind !== kind.id) {
+      now.dataset.kind = kind.id;
+      now.replaceChildren(kind.querySelector("svg").cloneNode(true));
+    }
+  });
+}
+
+/* ----- Visual or source ----- */
+
+const editorModeSeg = document.getElementById("editor-mode-seg");
+
+function showEditorMode() {
+  for (const button of editorModeSeg.querySelectorAll("button")) {
+    const on = button.dataset.mode === settings.editorMode;
+    button.classList.toggle("is-active", on);
+    button.setAttribute("aria-pressed", String(on));
+  }
+}
+
+function setEditorMode(mode) {
+  if (mode === settings.editorMode) return;
+  // The same text stays in view.
+  const top = view.lineBlockAtHeight(view.scrollDOM.scrollTop).from;
+  settings.editorMode = mode;
+  saveSettings(settings);
+  showEditorMode();
+  applyEditorSettings();
+  view.dispatch({ effects: EditorView.scrollIntoView(top, { y: "start" }) });
+  view.focus();
+}
+
+for (const button of editorModeSeg.querySelectorAll("button")) {
+  button.addEventListener("click", () => setEditorMode(button.dataset.mode));
+}
+showEditorMode();
+
+/** Puts the cursor at `offset`, in the middle of the pane. */
+function gotoOffset(offset) {
+  if (isVisual()) goTo(view, offset);
+  else gotoSource(view, offset);
+}
 
 /* =====================================================================
    View-mode segmented control
@@ -2107,6 +2316,16 @@ bindClick("btn-zoom-fit", fitZoom);
    Keyboard shortcuts
    --------------------------------------------------------------------- */
 
+const KEY_FORMATS = { b: "btn-bold", i: "btn-italic", u: "btn-underline", k: "btn-link" };
+const SHIFT_FORMATS = {
+  Digit7: "btn-numlist",
+  Digit8: "btn-list",
+  Digit9: "btn-quote",
+  KeyX: "btn-strike",
+  KeyH: "btn-highlight",
+  KeyM: "btn-math-inline",
+};
+
 window.addEventListener("keydown", (e) => {
   const mod = e.metaKey || e.ctrlKey;
   if (!mod || e.defaultPrevented) return;
@@ -2150,12 +2369,18 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (e.shiftKey) saveFileAs();
     else saveFile();
-  } else if (k === "b") {
+  } else if (e.altKey && /^Digit[0-3]$/.test(e.code)) {
     e.preventDefault();
-    wrapSelection(view, "*", "*");
-  } else if (k === "i") {
+    format(e.code === "Digit0" ? "btn-text" : `btn-h${e.code.at(-1)}`);
+  } else if (e.shiftKey && e.code in SHIFT_FORMATS) {
     e.preventDefault();
-    wrapSelection(view, "_", "_");
+    format(SHIFT_FORMATS[e.code]);
+  } else if (k in KEY_FORMATS && !e.shiftKey && !e.altKey) {
+    e.preventDefault();
+    format(KEY_FORMATS[k]);
+  } else if (k === "e" && e.shiftKey) {
+    e.preventDefault();
+    setEditorMode(isVisual() ? "source" : "visual");
   } else if (k === "=" || k === "+") {
     e.preventDefault();
     setZoom(zoomPercent + 10);
@@ -2220,7 +2445,7 @@ previewEl.addEventListener("click", async (e) => {
   if (!result.untitled && result.path && result.path !== activePath) {
     if (!(await loadFileIntoView(result.path))) return;
   }
-  gotoOffset(view, fromEngine(syncKey(), result.offset_utf16));
+  gotoOffset(fromEngine(syncKey(), result.offset_utf16));
 });
 
 /* =====================================================================
@@ -2494,7 +2719,7 @@ sidebarListEl.addEventListener("click", (e) => {
   const target = e.target.closest("[data-offset]");
   if (!target) return;
   e.preventDefault();
-  gotoOffset(view, +target.dataset.offset);
+  gotoOffset(+target.dataset.offset);
 });
 
 sidebarListEl.addEventListener("keydown", (e) => {
@@ -2502,7 +2727,7 @@ sidebarListEl.addEventListener("keydown", (e) => {
   const target = e.target.closest("[data-offset]");
   if (!target) return;
   e.preventDefault();
-  gotoOffset(view, +target.dataset.offset);
+  gotoOffset(+target.dataset.offset);
 });
 
 function applySidebarVisibility() {

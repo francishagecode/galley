@@ -8,6 +8,9 @@
 //!   and the last compiled document, and handles compiles, jumps and export
 //!   setup in the order they arrive. Nothing else touches that state, so it
 //!   needs no locks, and nothing can block a compile halfway.
+//! - a **structure thread** parses text for the visual editor. It's apart from
+//!   the compile thread because the editor waits for it on every keystroke,
+//!   and a long document can take a while to compile.
 //! - a **render pool** rasterizes preview pages, so loading page images never
 //!   delays the next compile.
 //! - exports and folder listings get a thread each: they're rare, and a
@@ -20,7 +23,9 @@
 mod assets;
 mod compiler;
 mod export;
+mod fragments;
 mod raster;
+mod structure;
 mod typst_world;
 mod visual;
 
@@ -55,6 +60,7 @@ struct Job {
 
 pub struct Engine {
     jobs: mpsc::Sender<Job>,
+    structures: mpsc::Sender<Job>,
     render: rayon::ThreadPool,
     thumbnails: rayon::ThreadPool,
     shared: Arc<Shared>,
@@ -105,6 +111,19 @@ impl Engine {
             })
             .expect("failed to start the compile thread");
 
+        let (structures, queue) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("galley-structure".into())
+            .stack_size(32 << 20)
+            .spawn(move || {
+                for job in queue {
+                    let result = catch_unwind(AssertUnwindSafe(|| describe(&job.args)))
+                        .unwrap_or_else(|_| Err(crashed()));
+                    (job.reply)(result);
+                }
+            })
+            .expect("failed to start the structure thread");
+
         // Leave a core for the compile thread and one for the app itself.
         let threads = std::thread::available_parallelism()
             .map_or(2, |n| n.get())
@@ -125,6 +144,7 @@ impl Engine {
 
         Self {
             jobs,
+            structures,
             render,
             thumbnails,
             shared,
@@ -144,12 +164,17 @@ impl Engine {
             });
             return;
         }
-        if let Err(mpsc::SendError(job)) = self.jobs.send(Job {
+        let thread = if command == "structure" {
+            &self.structures
+        } else {
+            &self.jobs
+        };
+        if let Err(mpsc::SendError(job)) = thread.send(Job {
             command,
             args,
             reply,
         }) {
-            (job.reply)(Err("the compile thread has stopped".into()));
+            (job.reply)(Err("the engine has stopped".into()));
         }
     }
 
@@ -224,6 +249,16 @@ fn crashed() -> String {
     "The Typst compiler crashed. This is a bug in Typst or Galley; \
      editing the document will try again."
         .into()
+}
+
+/// The `structure` command: what the markup in `text` is made of.
+fn describe(args: &str) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct Args {
+        text: String,
+    }
+    let args: Args = serde_json::from_str(args).map_err(|e| e.to_string())?;
+    serde_json::to_string(&structure::structure(&args.text)).map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]

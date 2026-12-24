@@ -1,0 +1,806 @@
+/* =====================================================================
+   The visual editor: text the way it reads, in the app's own type. The
+   pages beside it show how it's set.
+   --------------------------------------------------------------------- */
+
+.cm-visual {
+  --v-font: calc(var(--ed-size) * 1.107); /* 15.5px beside 14px code */
+  --v-edge: 0px;
+  --v-step: 1.7em;
+  --v-soft: color-mix(in srgb, var(--fg) 5%, transparent);
+  --v-line: color-mix(in srgb, var(--fg) 13%, transparent);
+  --v-pick: color-mix(in srgb, var(--accent) 38%, transparent);
+}
+
+.cm-editor.cm-visual {
+  font-family: var(--font-ui);
+  font-size: var(--v-font);
+}
+
+.cm-editor.cm-visual > .cm-scroller {
+  line-height: 1.62;
+  font-variant-ligatures: normal;
+}
+
+.cm-editor.cm-visual > .cm-scroller > .cm-content {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: calc(var(--v-font) * 47);
+  margin: 0 auto;
+  padding: 30px clamp(20px, 6%, 52px) 40vh;
+}
+
+/* Until the document's structure is known, a moment after it opens. */
+.cm-visual.is-loading > .cm-scroller > .cm-content {
+  opacity: 0;
+}
+
+.cm-visual .cm-line {
+  padding: 0 0 0 var(--v-edge);
+}
+
+/* ----- Paragraphs ----- */
+
+.cm-visual .cm-v-p {
+  padding-bottom: 0.72em;
+}
+
+.cm-visual .cm-line.cm-v-continued {
+  padding-bottom: 0;
+}
+
+.cm-visual .cm-v-title {
+  padding: 0.1em 0 0.5em;
+  font-size: 1.95em;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.022em;
+}
+
+.cm-visual .cm-v-h {
+  padding: 1.05em 0 0.38em;
+  font-weight: 650;
+  line-height: 1.28;
+  letter-spacing: -0.012em;
+  color: var(--fg);
+}
+
+.cm-visual .cm-line.cm-v-h:first-child {
+  padding-top: 0;
+}
+
+.cm-visual .cm-v-h1 {
+  font-size: 1.62em;
+  letter-spacing: -0.02em;
+}
+
+.cm-visual .cm-v-h2 {
+  font-size: 1.32em;
+}
+
+.cm-visual .cm-v-h3 {
+  font-size: 1.13em;
+}
+
+.cm-visual .cm-v-h4,
+.cm-visual .cm-v-h5,
+.cm-visual .cm-v-h6 {
+  font-size: 1em;
+}
+
+.cm-visual .cm-v-h5,
+.cm-visual .cm-v-h6 {
+  color: var(--fg-dim);
+}
+
+.cm-v-number {
+  margin-right: 0.55em;
+  color: var(--accent-text, var(--fg-dim));
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.cm-visual .cm-v-in-li {
+  padding-bottom: 0.28em;
+}
+
+.cm-visual .cm-v-in-li + .cm-v-p:not(.cm-v-in-li, .cm-v-h) {
+  padding-top: 0.45em;
+}
+
+.cm-v-bullet {
+  display: inline-block;
+  box-sizing: border-box;
+  width: var(--v-step);
+  margin-left: calc(var(--v-step) * -1);
+  padding-right: 0.55em;
+  text-align: right;
+  color: var(--accent-text, var(--fg-dim));
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.cm-visual .cm-v-term-name {
+  font-weight: 650;
+}
+
+.cm-visual .cm-v-quote {
+  --v-edge: 18px;
+
+  box-shadow: inset 2px 0 0 var(--v-line);
+  color: var(--fg-dim);
+}
+
+.cm-visual .cm-v-attribution {
+  display: inline-block;
+  width: 100%;
+  font-size: 0.92em;
+  color: var(--fg-faint);
+}
+
+.cm-visual .cm-v-align-center {
+  text-align: center;
+}
+
+.cm-visual .cm-v-align-right {
+  text-align: right;
+}
+
+.cm-visual .cm-v-align-left {
+  text-align: left;
+}
+
+.cm-visual .cm-v-figure {
+  text-align: center;
+}
+
+.cm-visual :is(.cm-v-caption, .cm-v-figure-label) {
+  font-size: 0.9em;
+  color: var(--fg-dim);
+}
+
+.cm-visual .cm-v-figure-label {
+  color: var(--fg-faint);
+}
+
+.cm-visual .cm-v-box {
+  background: var(--v-soft);
+}
+
+.cm-v-placeholder {
+  color: color-mix(in srgb, var(--fg-faint) 75%, transparent);
+  pointer-events: none;
+}
+
+.cm-v-gap {
+  display: inline-block;
+  width: 0.8em;
+}
+
+/* ----- Text ----- */
+
+.cm-visual .cm-v-strong {
+  font-weight: 680;
+}
+
+.cm-visual .cm-v-emph {
+  font-style: italic;
+}
+
+.cm-visual .cm-v-underline {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.cm-visual .cm-v-strike {
+  text-decoration: line-through;
+}
+
+.cm-visual .cm-v-underline .cm-v-strike,
+.cm-visual .cm-v-strike .cm-v-underline {
+  text-decoration: underline line-through;
+}
+
+.cm-visual .cm-v-overline {
+  text-decoration: overline;
+}
+
+.cm-visual .cm-v-sub,
+.cm-visual .cm-v-super {
+  font-size: 0.72em;
+  line-height: 0;
+}
+
+.cm-visual .cm-v-sub {
+  vertical-align: sub;
+}
+
+.cm-visual .cm-v-super {
+  vertical-align: super;
+}
+
+.cm-visual .cm-v-smallcaps {
+  font-variant-caps: small-caps;
+  letter-spacing: 0.02em;
+}
+
+.cm-visual .cm-v-highlight {
+  border-radius: 2px;
+  background: #f2e35c;
+  color: #16161a;
+}
+
+.cm-visual .cm-v-link {
+  color: var(--accent-text, var(--accent));
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentcolor 40%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+.cm-visual .cm-v-code {
+  padding: 0.12em 0.34em;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  font-family: var(--ed-font);
+  font-size: 0.875em;
+  font-variant-ligatures: var(--ed-ligatures);
+}
+
+.cm-visual .cm-v-nbsp {
+  background: linear-gradient(var(--v-line), var(--v-line)) center 85% / 60% 1px no-repeat;
+}
+
+/* ----- Code ----- */
+
+.cm-visual :is(.cm-v-code-line, .cm-v-source-line) {
+  position: relative;
+  padding-inline: 14px;
+  font-family: var(--ed-font);
+  font-size: calc(var(--ed-size) * 0.965);
+  font-variant-ligatures: var(--ed-ligatures);
+  line-height: 1.6;
+}
+
+.cm-visual :is(.cm-v-code-line, .cm-v-source-line)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: var(--v-soft);
+}
+
+.cm-visual .cm-v-source-line::before {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.cm-visual :is(.cm-v-code-line, .cm-v-source-line).is-first {
+  padding-top: 9px;
+}
+
+.cm-visual :is(.cm-v-code-line, .cm-v-source-line).is-first::before {
+  border-top-left-radius: var(--r-lg);
+  border-top-right-radius: var(--r-lg);
+}
+
+.cm-visual :is(.cm-v-code-line, .cm-v-source-line).is-last {
+  padding-bottom: 21px;
+}
+
+.cm-visual :is(.cm-v-code-line, .cm-v-source-line).is-last::before {
+  bottom: 12px;
+  border-bottom-left-radius: var(--r-lg);
+  border-bottom-right-radius: var(--r-lg);
+}
+
+.cm-visual .cm-v-source-inline {
+  padding: 0.1em 0.25em;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  font-family: var(--ed-font);
+  font-size: 0.88em;
+  font-weight: 400;
+  font-style: normal;
+  letter-spacing: 0;
+}
+
+.cm-v-lang {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  height: 20px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-faint);
+  font: 500 11px/20px var(--font-ui);
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.cm-v-lang:hover {
+  background: var(--hover);
+  color: var(--fg);
+  opacity: 1;
+}
+
+input.cm-v-lang {
+  width: 110px;
+  border: 1px solid var(--field-line);
+  background: var(--bg);
+  color: var(--fg);
+  cursor: text;
+  opacity: 1;
+  outline: none;
+}
+
+/* ----- What stands for something ----- */
+
+.cm-v-render,
+.cm-v-chip,
+.cm-v-table {
+  user-select: none;
+}
+
+.cm-v-render {
+  position: relative;
+  cursor: pointer;
+}
+
+.cm-v-render.is-inline {
+  border-radius: 3px;
+}
+
+/* Inline, or there'd be an empty line after it. */
+.cm-v-render.is-block {
+  display: inline-flex;
+  box-sizing: border-box;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0.35em 0;
+  border-radius: var(--r-lg);
+  line-height: 0;
+}
+
+.cm-v-render:hover {
+  background: var(--v-soft);
+}
+
+.cm-v-render.is-selected,
+.cm-v-render.is-selected:hover {
+  background: var(--v-pick);
+}
+
+.cm-v-ink {
+  display: inline-block;
+  max-width: 100%;
+  background: currentcolor;
+  mask-repeat: no-repeat;
+  mask-size: 100% 100%;
+}
+
+.cm-v-paper {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+}
+
+/* Colours made for paper are shown on paper. */
+.cm-v-render.is-block .cm-v-paper {
+  box-sizing: content-box;
+  max-width: calc(100% - 20px);
+  padding: 10px;
+  border-radius: var(--r-md);
+  background: #fff;
+}
+
+.cm-v-render.is-inline .cm-v-paper {
+  border-radius: 2px;
+  background: #fff;
+}
+
+.cm-v-render.is-source code {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0.12em 0.4em;
+  border-radius: 4px;
+  background: var(--v-soft);
+  color: var(--fg-dim);
+  font: 0.84em/1.6 var(--ed-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-v-as-text {
+  color: var(--accent-text, var(--accent));
+}
+
+.cm-v-as-text.is-footnote {
+  font-size: 0.72em;
+  vertical-align: super;
+  line-height: 0;
+}
+
+.cm-v-tag {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--bg-elev-2);
+  color: var(--fg-faint);
+  font: 11px/18px var(--ed-font);
+}
+
+.cm-v-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--v-soft);
+  color: var(--fg-dim);
+  font: 12px/24px var(--font-ui);
+  letter-spacing: 0;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.cm-v-chip:hover {
+  color: var(--fg);
+}
+
+.cm-v-chip.is-selected {
+  background: var(--v-pick);
+  color: var(--fg);
+}
+
+.cm-v-chip svg,
+.cm-v-bar svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cm-v-chip b {
+  font-weight: 550;
+}
+
+.cm-v-chip > span {
+  overflow: hidden;
+  color: var(--fg-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cm-v-chip-setup > span {
+  font-family: var(--ed-font);
+  font-size: 11px;
+}
+
+.cm-v-chip-comment {
+  background: none;
+  padding-inline: 2px;
+}
+
+.cm-v-chip-label,
+.cm-v-chip-space {
+  margin-left: 6px;
+  padding: 0 6px;
+  font: 11px/18px var(--ed-font);
+}
+
+.cm-v-chip-break {
+  width: 100%;
+  gap: 12px;
+  padding: 0;
+  background: none;
+  color: var(--fg-faint);
+  font-size: 11.5px;
+}
+
+.cm-v-chip-break i {
+  flex: 1;
+  border-top: 1px dashed var(--v-line);
+}
+
+.cm-v-chip-open {
+  height: 18px;
+  margin-right: -3px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--fg);
+  font: 500 11px/18px var(--font-ui);
+  cursor: pointer;
+}
+
+/* ----- Tables ----- */
+
+.cm-v-table {
+  position: relative;
+  display: inline-block;
+  width: 100%;
+  vertical-align: top;
+  padding: 0.3em 0 0.5em;
+  text-align: center;
+}
+
+.cm-v-table-scroll {
+  display: block;
+  overflow-x: auto;
+}
+
+.cm-v-table table {
+  margin: 0 auto;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.cm-v-table td {
+  min-width: 56px;
+  padding: 0;
+  border: 1px solid var(--v-line);
+  vertical-align: top;
+}
+
+.cm-v-table .is-head td {
+  background: var(--v-soft);
+}
+
+.cm-v-table.is-selected td {
+  background: var(--v-pick);
+}
+
+.cm-v-table td:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.cm-v-table .cm-editor.cm-visual {
+  height: auto;
+  background: none;
+  font-size: 0.94em;
+}
+
+.cm-v-table .cm-editor.cm-visual > .cm-scroller {
+  line-height: 1.5;
+}
+
+.cm-v-table .cm-editor.cm-visual > .cm-scroller > .cm-content {
+  max-width: none;
+  padding: 5px 10px;
+}
+
+.cm-v-table .cm-line.cm-line {
+  padding-bottom: 0;
+}
+
+/* ----- Bars ----- */
+
+.cm-v-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-pop);
+  font: 12px/1 var(--font-ui);
+}
+
+.cm-v-bar i {
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--line);
+}
+
+.cm-v-bar button {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-dim);
+  font: 500 12px/1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cm-v-bar button:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.cm-v-bar button.is-on {
+  background: var(--pressed);
+  color: var(--fg);
+}
+
+.cm-v-bar :is(input, select) {
+  height: 24px;
+  width: 210px;
+  box-sizing: border-box;
+  padding: 0 7px;
+  border: 1px solid var(--field-line);
+  border-radius: 5px;
+  background: var(--field);
+  color: var(--fg);
+  font: 12px/1 var(--font-ui);
+  outline: none;
+}
+
+.cm-v-bar :is(input, select):focus {
+  border-color: var(--accent);
+}
+
+.cm-v-bar select option {
+  background: var(--bg-elev);
+}
+
+.cm-v-table-bar {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(100% - 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  visibility: hidden;
+}
+
+.cm-v-table.is-editing .cm-v-table-bar {
+  visibility: visible;
+}
+
+.cm-visual .cm-tooltip:has(> .cm-v-float, > .cm-v-preview),
+.cm-visual .cm-tooltip:is(.cm-v-float, .cm-v-preview) {
+  z-index: 20;
+}
+
+.cm-visual .cm-tooltip.cm-v-float {
+  margin-bottom: 5px;
+  border: 1px solid var(--line);
+  background: var(--bg-elev);
+}
+
+.cm-visual .cm-tooltip.cm-v-preview {
+  margin-top: 6px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-pop);
+  color: var(--fg);
+  line-height: 0;
+  pointer-events: none;
+}
+
+.cm-visual .cm-tooltip.cm-v-preview:empty {
+  display: none;
+}
+
+/* ----- The toolbar's menus ----- */
+
+.editor-pane {
+  position: relative;
+}
+
+.icon-btn.has-caret {
+  width: 36px;
+  gap: 0;
+}
+
+.icon-btn.has-caret .now {
+  display: flex;
+}
+
+.icon-btn.has-caret .caret {
+  width: 11px;
+  height: 11px;
+  margin-left: 1px;
+  opacity: 0.6;
+}
+
+.icon-btn.is-on {
+  color: var(--fg);
+  background: var(--pressed);
+}
+
+.popover.format-menu {
+  right: auto;
+  width: max-content;
+  min-width: 200px;
+  padding: 5px;
+  transform-origin: top left;
+}
+
+.format-menu button:not([data-color]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg);
+  font: 13px/1 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.format-menu button:not([data-color]):hover {
+  background: var(--hover);
+}
+
+.format-menu button.is-active {
+  background: var(--pressed);
+}
+
+.format-menu svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--fg-dim);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.format-menu span {
+  flex: 1;
+}
+
+.format-menu kbd {
+  margin-left: 18px;
+  color: var(--fg-faint);
+  font: 11.5px/1 var(--font-ui);
+}
+
+.format-menu .swatches {
+  display: flex;
+  gap: 4px;
+  margin-top: 5px;
+  padding: 8px 6px 4px;
+  border-top: 1px solid var(--line);
+}
+
+.swatches button {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--swatch);
+  cursor: pointer;
+}
+
+.swatches button:hover {
+  outline: 2px solid var(--fg-dim);
+  outline-offset: 1px;
+}
+
+.swatches .is-none {
+  background: linear-gradient(135deg, transparent 47%, var(--error) 47% 53%, transparent 53%);
+}
+
+@container (max-width: 680px) {
+  .icon-btn.has-caret,
+  .format-bar .icon-btn.has-caret {
+    width: 32px;
+  }
+}

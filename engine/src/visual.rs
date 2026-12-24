@@ -1285,16 +1285,16 @@ fn join_len(base: &str, value: f64, unit: Unit) -> String {
 // Pages.
 
 #[derive(Clone, Copy, Debug)]
-struct Rect {
-    x0: f64,
-    y0: f64,
-    x1: f64,
-    y1: f64,
+pub(crate) struct Rect {
+    pub x0: f64,
+    pub y0: f64,
+    pub x1: f64,
+    pub y1: f64,
 }
 
 impl Rect {
     /// The bounds of the box at `pos` of `size`, transformed by `ts`.
-    fn new(ts: Transform, pos: Point, size: Size) -> Self {
+    pub fn new(ts: Transform, pos: Point, size: Size) -> Self {
         let corners = [
             Point::zero(),
             Point::with_x(size.x),
@@ -1312,7 +1312,7 @@ impl Rect {
         }
     }
 
-    fn intersect(self, other: Rect) -> Option<Rect> {
+    pub fn intersect(self, other: Rect) -> Option<Rect> {
         let r = Rect {
             x0: self.x0.max(other.x0),
             y0: self.y0.max(other.y0),
@@ -1322,7 +1322,16 @@ impl Rect {
         (r.x1 > r.x0 && r.y1 > r.y0).then_some(r)
     }
 
-    fn union(self, other: Rect) -> Rect {
+    pub fn shifted(self, (dx, dy): (f64, f64)) -> Rect {
+        Rect {
+            x0: self.x0 + dx,
+            y0: self.y0 + dy,
+            x1: self.x1 + dx,
+            y1: self.y1 + dy,
+        }
+    }
+
+    pub fn union(self, other: Rect) -> Rect {
         Rect {
             x0: self.x0.min(other.x0),
             y0: self.y0.min(other.y0),
@@ -1477,7 +1486,7 @@ fn project_source(world: &EditorWorld, span: Span) -> Option<(FileId, Source)> {
     world.source(id).ok().map(|source| (id, source))
 }
 
-fn target_id(world: &EditorWorld, path: Option<&str>) -> Result<FileId, String> {
+pub(crate) fn target_id(world: &EditorWorld, path: Option<&str>) -> Result<FileId, String> {
     match path {
         None => Ok(untitled_id()),
         Some(path) => world

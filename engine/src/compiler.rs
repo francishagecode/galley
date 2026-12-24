@@ -20,7 +20,7 @@ use typst_layout::PagedDocument;
 
 use crate::typst_world::{untitled_id, EditorWorld, SharedAssets};
 use crate::visual::{self, ImageOp, Target};
-use crate::{export, Shared};
+use crate::{export, fragments, Shared};
 
 /// Work the compile thread hands off to another thread, so a long export
 /// doesn't hold up the live preview.
@@ -170,6 +170,8 @@ pub struct Compiler {
     world: Option<EditorWorld>,
     world_root: Option<PathBuf>,
     document: Option<Arc<PagedDocument>>,
+    /// The document is of the files' text as it is now: the last compile worked.
+    current: bool,
 }
 
 const UNTITLED_KEY: &str = "";
@@ -184,6 +186,7 @@ impl Compiler {
             world: None,
             world_root: None,
             document: None,
+            current: false,
         }
     }
 
@@ -193,6 +196,7 @@ impl Compiler {
         self.world = None;
         self.world_root = None;
         self.document = None;
+        self.current = false;
     }
 
     pub fn handle(&mut self, command: &str, args: &str) -> Outcome {
@@ -219,6 +223,13 @@ impl Compiler {
         #[serde(rename_all = "camelCase")]
         struct PageArgs {
             page_index: usize,
+        }
+        #[derive(Deserialize)]
+        struct FragmentArgs {
+            path: Option<String>,
+            /// The engine's hash of the text that the offsets are in.
+            hash: Option<String>,
+            items: Vec<fragments::Request>,
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -263,6 +274,20 @@ impl Compiler {
             "page_layout" => parse(args).and_then(|a: PageArgs| {
                 let (world, doc) = self.compiled()?;
                 json(visual::page_layout(world, doc, a.page_index)?)
+            }),
+            "fragments" => parse(args).and_then(|a: FragmentArgs| {
+                let (world, doc) = self.compiled()?;
+                let sync = self.files.get(a.path.as_deref().unwrap_or_default());
+                let hash = sync.map(|s| format!("{:016x}", s.hash));
+                if !self.current || a.hash.is_some_and(|h| Some(h) != hash) {
+                    return Err("stale".into());
+                }
+                json(fragments::fragments(
+                    world,
+                    doc,
+                    a.path.as_deref(),
+                    &a.items,
+                )?)
             }),
             "find_image" => parse(args).and_then(|target: Target| {
                 let (world, doc) = self.compiled()?;
@@ -390,6 +415,7 @@ impl Compiler {
         };
         world.set_main(main);
         world.reset();
+        self.current = false;
 
         // ---- Compile.
         let t_compile = Instant::now();
@@ -437,6 +463,7 @@ impl Compiler {
                 self.shared.pages.lock().replace(store);
                 pages_ms = t_pages.elapsed().as_millis() as u64;
                 self.document = Some(Arc::new(doc));
+                self.current = true;
                 result.success = true;
             }
             Err(errors) => {

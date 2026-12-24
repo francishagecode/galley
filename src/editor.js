@@ -26,11 +26,11 @@ import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { setDiagnostics } from "@codemirror/lint";
 import { typstCompletions } from "./typst-complete.js";
 import { typstLanguage, typstHighlightStyle, typstWysiwygPlugin } from "./typst-language.js";
+import { visualMode } from "./visual/index.js";
 
-// Compartments let us swap individual extensions at runtime (e.g. toggling
-// line numbers, changing tab size) without rebuilding the whole state.
-const lineNumbersCompartment = new Compartment();
-const tabSizeCompartment = new Compartment();
+// Holds what depends on the settings, to swap it at runtime without rebuilding
+// the whole state.
+const settingsCompartment = new Compartment();
 
 // Theme uses CSS variables so the page-level color-scheme switcher
 // (theme-midnight / -carbon / -mariana / -monokai / -slate / -paper / -solar)
@@ -246,41 +246,66 @@ const themedEditor = EditorView.theme(
   { dark: true },
 );
 
-function buildExtensions(onChange, opts) {
-  const showLineNumbers = opts.lineNumbers !== false;
+// Ctrl+I and Ctrl+U are for italic and underlined text.
+const commandKeys = [...defaultKeymap, ...historyKeymap].filter(
+  ({ key }) => key !== "Mod-i" && key !== "Mod-u",
+);
+
+/** What the editor of a table's cell has in common with the main one. */
+const shared = [
+  drawSelection(),
+  closeBrackets(),
+  typstLanguage,
+  autocompletion({
+    override: [typstCompletions],
+    activateOnTyping: true,
+    defaultKeymap: true,
+    closeOnBlur: true,
+    icons: true,
+  }),
+  themedEditor,
+];
+
+const cellExtensions = [shared, keymap.of([...closeBracketsKeymap, ...commandKeys])];
+
+/**
+ * What the settings decide. `opts.visual` is the visual editor's host (see
+ * visual/state.js) to show the text the way it reads, or null for its source.
+ */
+function settingsExtensions(opts) {
   const tabSize = opts.tabSize || 2;
   return [
-    lineNumbersCompartment.of(showLineNumbers ? lineNumbers() : []),
-    highlightActiveLine(),
-    highlightActiveLineGutter(),
-    drawSelection(),
+    EditorState.tabSize.of(tabSize),
+    indentUnit.of(" ".repeat(tabSize)),
+    opts.visual
+      ? visualMode({ ...opts.visual, cellExtensions })
+      : [
+          opts.lineNumbers !== false ? lineNumbers() : [],
+          highlightActiveLine(),
+          highlightActiveLineGutter(),
+          bracketMatching(),
+          indentOnInput(),
+          typstWysiwygPlugin,
+          syntaxHighlighting(typstHighlightStyle),
+        ],
+  ];
+}
+
+function buildExtensions(onChange, opts) {
+  return [
+    settingsCompartment.of(settingsExtensions(opts)),
     dropCursor(),
     rectangularSelection(),
     history(),
-    bracketMatching(),
-    closeBrackets(),
-    indentOnInput(),
-    tabSizeCompartment.of([EditorState.tabSize.of(tabSize), indentUnit.of(" ".repeat(tabSize))]),
-    typstLanguage,
-    typstWysiwygPlugin,
-    syntaxHighlighting(typstHighlightStyle),
-    autocompletion({
-      override: [typstCompletions],
-      activateOnTyping: true,
-      defaultKeymap: true,
-      closeOnBlur: true,
-      icons: true,
-    }),
+    shared,
     search({ top: true }),
     keymap.of([
       ...closeBracketsKeymap,
       ...searchKeymap,
-      ...defaultKeymap,
-      ...historyKeymap,
+      ...commandKeys,
       ...completionKeymap,
       indentWithTab,
     ]),
-    themedEditor,
     EditorView.lineWrapping,
     opts.domHandlers ? EditorView.domEventHandlers(opts.domHandlers) : [],
     EditorView.updateListener.of((update) => {
@@ -310,19 +335,9 @@ export function showDiagnostics(view, diagnostics) {
   view.dispatch(setDiagnostics(view.state, diagnostics));
 }
 
-export function setLineNumbers(view, on) {
-  view.dispatch({
-    effects: lineNumbersCompartment.reconfigure(on ? lineNumbers() : []),
-  });
-}
-
-export function setTabSize(view, n) {
-  view.dispatch({
-    effects: tabSizeCompartment.reconfigure([
-      EditorState.tabSize.of(n),
-      indentUnit.of(" ".repeat(n)),
-    ]),
-  });
+/** Brings an editor up to date with the settings, as in `createEditorState`. */
+export function applyOptions(view, opts) {
+  view.dispatch({ effects: settingsCompartment.reconfigure(settingsExtensions(opts)) });
 }
 
 export function wrapSelection(view, prefix, suffix) {
