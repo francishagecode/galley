@@ -51,11 +51,14 @@ import { createCommands } from "./commands.js";
 import { dialogOpen } from "./dom.js";
 import { createGit } from "./git.js";
 import { askClone, askIdentity } from "./git-dialogs.js";
+import { createFileActions, isText, isTypst, markupFor } from "./file-actions.js";
+import { createFileTree, treeRows } from "./file-tree.js";
 import { createHome } from "./home.js";
 import { createLanguage } from "./language.js";
 import { createSettingsMenu, THEMES } from "./settings.js";
 import { quickPick, showContextMenu } from "./ui.js";
 import { createPlaces } from "./places.js";
+import { movedPath } from "./references.js";
 import { isName } from "./typst-language.js";
 import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
 import { createArrange, defaultWidth } from "./arrange.js";
@@ -102,6 +105,7 @@ const DEFAULT_SETTINGS = {
   autosaveDelay: 1000, // ms of idle before autosave fires
   sidebarTab: "outline", // the sidebar's lower section: "outline", "images" or "git"
   hoverInfo: true, // say what the thing under the pointer is
+  showTextFiles: true, // list bibliographies, data and notes with the Typst files
   thumbSize: "m", // the images' thumbnails: "s", "m" or "l"
   gitNewProjects: true, // track new projects with Git
   gitMedia: "git", // how they keep media: "git", "lfs" or "local"
@@ -167,6 +171,7 @@ const project = {
   root: null, // the folder in the file tree ("folder" only)
   files: [], // list of DirEntryInfo from the engine
   collapsed: new Set(), // collapsed folder rel-paths in the tree
+  cursors: {}, // where the cursor was in files opened before, by path
   entry: null, // the main file the preview compiles ("folder" only)
   missingEntry: null, // the main file, while the branch that's out hasn't got it
 };
@@ -313,8 +318,10 @@ const ctrlClick = EditorView.domEventHandlers({
   },
 });
 
-function newEditorState(text) {
-  return createEditorState(text, handleEdit, editorOptions());
+/** An editor state with the text of the file at `path` (null: the untitled document). */
+function newEditorState(text, path = null) {
+  const plain = path !== null && !isTypst(path);
+  return createEditorState(text, handleEdit, { ...editorOptions(), plain });
 }
 
 const view = createEditor(document.getElementById("editor"), "", handleEdit, editorOptions());
@@ -592,7 +599,7 @@ function compileRoot() {
 // place; a file the main file doesn't include previews on its own.
 function previewTarget() {
   if (project.kind !== "folder" || !project.entry) return activePath;
-  if (!activePath || activePath === project.entry) return project.entry;
+  if (!activePath || activePath === project.entry || !isTypst(activePath)) return project.entry;
   if (entrySources === null || entrySources.has(activePath)) return project.entry;
   return activePath;
 }
@@ -672,7 +679,7 @@ async function compile() {
     entrySources = new Set(result.sources);
     // The open file turned out not to be part of the main file: preview it
     // on its own instead.
-    if (activePath && !entrySources.has(activePath)) scheduleCompile();
+    if (previewTarget() !== target) scheduleCompile();
   }
 
   if (result.success) {
@@ -940,7 +947,8 @@ for (const type of ["wheel", "pointerdown", "touchstart", "keydown"]) {
 }
 
 async function syncPreviewToCursor() {
-  if (!project.kind || splitEl.classList.contains("view-editor")) {
+  const shown = !splitEl.classList.contains("view-editor");
+  if (!project.kind || !shown || (activePath && !isTypst(activePath))) {
     cursorSyncPending = false;
     return;
   }
@@ -1045,6 +1053,19 @@ function saveProjectState() {
   stateTimer = setTimeout(flushProjectState, 300);
 }
 
+const MAX_CURSORS = 100;
+
+/** Where the cursor is in each open file, and was in the ones opened before. */
+function cursorPlaces() {
+  const places = new Map(Object.entries(project.cursors));
+  for (const [path, buf] of buffers) {
+    const { head } = (path === activePath ? view.state : buf.state).selection.main;
+    places.delete(path); // to put it last, as the most recent
+    if (head) places.set(path, head);
+  }
+  return Object.fromEntries([...places].slice(-MAX_CURSORS));
+}
+
 function flushProjectState() {
   clearTimeout(stateTimer);
   if (!project.id) return;
@@ -1053,6 +1074,7 @@ function flushProjectState() {
       state: {
         activePath,
         collapsed: Array.from(project.collapsed),
+        cursors: cursorPlaces(),
         zoom: zooms.single,
         spreadZoom: zooms.spread,
         pageLayout,
@@ -1106,6 +1128,7 @@ function resetWorkspace() {
     root: null,
     files: [],
     collapsed: new Set(),
+    cursors: {},
     entry: null,
     missingEntry: null,
   });
@@ -1206,6 +1229,7 @@ async function openFolderProject(root, preferredActive = null, { quiet = false }
   project.root = root;
   project.files = files;
   project.collapsed = new Set(record.state?.collapsed ?? []);
+  project.cursors = record.state?.cursors ?? {};
   project.entry = has(record.entry) ? record.entry : pickInitialFile(files);
   restoreViewState(record.state);
   watch(root);
@@ -1251,11 +1275,11 @@ async function openLoneFile(path, { quiet = false } = {}) {
   resetWorkspace();
   project.kind = "file";
   project.id = path;
-  const buf = { state: newEditorState(content), dirty: false, diskText: content };
-  buffers.set(path, buf);
-  trackSync(path, buf.state.doc.length);
+  project.cursors = record.state?.cursors ?? {};
+  const buf = addBuffer(path, content);
   view.setState(buf.state);
   applyEditorSettings();
+  view.dispatch({ effects: scrollToCursor(buf.state) });
   activePath = path;
   restoreViewState(record.state);
   // A lone file's imports resolve from its folder, so that's what to watch.
@@ -1349,14 +1373,30 @@ async function settleUnsaved() {
   });
 }
 
+/** Opens the file at `path`, holding `content`, with the cursor where it was last time. */
+function addBuffer(path, content) {
+  let state = newEditorState(content, path);
+  const cursor = project.cursors[path];
+  if (cursor) {
+    state = state.update({ selection: { anchor: Math.min(cursor, state.doc.length) } }).state;
+  }
+  const buf = { state, dirty: false, diskText: content };
+  buffers.set(path, buf);
+  trackSync(path, buf.state.doc.length);
+  return buf;
+}
+
+function scrollToCursor(state) {
+  const { head } = state.selection.main;
+  // The margin is for the space above the first line.
+  return EditorView.scrollIntoView(head, head ? { y: "center" } : { y: "start", yMargin: 60 });
+}
+
 async function ensureBuffer(path) {
   if (buffers.has(path)) return buffers.get(path);
   const content = await invoke("read_file_text", { path });
   if (buffers.has(path)) return buffers.get(path); // loaded meanwhile
-  const buf = { state: newEditorState(content), dirty: false, diskText: content };
-  buffers.set(path, buf);
-  trackSync(path, buf.state.doc.length);
-  return buf;
+  return addBuffer(path, content);
 }
 
 let loadToken = 0;
@@ -1365,9 +1405,7 @@ let loadToken = 0;
 async function loadFileIntoView(path, opts = {}) {
   const token = ++loadToken;
   const previousPath = activePath;
-  if (activePath && buffers.has(activePath)) {
-    buffers.get(activePath).state = view.state;
-  }
+  if (activePath && buffers.has(activePath)) buffers.get(activePath).state = view.state;
   // Flush the debounce timer and persist the previous file before switching —
   // otherwise the pending timer would fire against the new activePath.
   cancelAutosave();
@@ -1380,11 +1418,13 @@ async function loadFileIntoView(path, opts = {}) {
     return false;
   }
   if (token !== loadToken) return false; // another file was picked meanwhile
-  if (activePath && activePath !== previousPath && buffers.has(activePath)) {
-    buffers.get(activePath).state = view.state;
+  if (activePath && buffers.has(activePath)) {
+    Object.assign(buffers.get(activePath), { state: view.state, scroll: view.scrollSnapshot() });
   }
   view.setState(buf.state);
   applyEditorSettings();
+  // Where it was, or else at the cursor: not where the file before it was.
+  view.dispatch({ effects: buf.scroll ?? scrollToCursor(buf.state) });
   activePath = path;
   dirty = buf.dirty;
   refreshEditorDiagnostics();
@@ -1770,22 +1810,6 @@ async function rereadProject() {
   triggerCompile();
 }
 
-async function newProjectFile() {
-  if (project.kind !== "folder") return;
-  const path = await save({
-    defaultPath: `${project.root}/untitled.typ`,
-    filters: [{ name: "Typst", extensions: ["typ"] }],
-  });
-  if (!path) return;
-  try {
-    await invoke("write_file_text", { path, content: "" });
-    await refreshProjectFiles();
-    await loadFileIntoView(path);
-  } catch (e) {
-    setError("Create failed: " + e);
-  }
-}
-
 /** Makes `path` the file the preview compiles, and remembers it for the project. */
 function setEntry(path) {
   if (project.kind !== "folder" || path === project.entry) return;
@@ -1804,7 +1828,7 @@ function setEntry(path) {
 
 async function pickFile() {
   if (project.kind !== "folder") return;
-  const files = project.files.filter((f) => !f.is_dir && f.name.endsWith(".typ"));
+  const files = project.files.filter((f) => !f.is_dir && isVisibleFile(f.name));
   const path = await quickPick({
     placeholder: "Go to file…",
     items: files.map((f) => ({
@@ -1813,7 +1837,7 @@ async function pickFile() {
       value: f.path,
     })),
     match: (item) => (item.detail ? `${item.detail}/${item.label}` : item.label),
-    empty: "No Typst file matches",
+    empty: "No file matches",
   });
   if (path) loadFileIntoView(path);
 }
@@ -2182,180 +2206,137 @@ const fileTreeEmptyEl = document.getElementById("file-tree-empty");
 const projectNameEl = document.getElementById("project-name");
 const newFileBtn = document.getElementById("btn-new-file");
 
-// Build a nested tree from the flat list returned by the backend. Walk emits
-// entries in pre-order (dirs first within each level, then alphabetical), so
-// the children list for each node ends up in the same order.
-function buildTreeNodes(files) {
-  const root = { rel: "", children: new Map(), entries: [] };
-  const dirNodes = new Map();
-  dirNodes.set("", root);
-  for (const f of files) {
-    if (f.rel_path === "") continue;
-    const parts = f.rel_path.split("/").filter(Boolean);
-    const parentRel = parts.slice(0, -1).join("/");
-    const parent = dirNodes.get(parentRel) || root;
-    parent.entries.push(f);
-    if (f.is_dir) {
-      const child = { rel: f.rel_path, children: new Map(), entries: [] };
-      parent.children.set(parts[parts.length - 1], child);
-      dirNodes.set(f.rel_path, child);
-    }
-  }
-  return root;
-}
+/** Whether the tree shows a file: those with text in them, not images and such. */
+const isVisibleFile = (name) => isTypst(name) || (settings.showTextFiles && isText(name));
 
-function isVisibleFile(name) {
-  return name.endsWith(".typ");
-}
-
-// Returns true if this node has at least one visible file in its subtree.
-function nodeHasVisible(node) {
-  for (const entry of node.entries) {
-    if (!entry.is_dir && isVisibleFile(entry.name)) return true;
-    if (entry.is_dir) {
-      const child = node.children.get(entry.name);
-      if (child && nodeHasVisible(child)) return true;
-    }
-  }
-  return false;
-}
-
-function fileRow(path, name, depth) {
-  const row = document.createElement("div");
-  row.className = "tree-row tree-file";
-  row.style.setProperty("--indent", depth);
-  row.dataset.path = path;
-  if (path === activePath) row.classList.add("is-active");
-  const buf = buffers.get(path);
-  const isDirty = path === activePath ? dirty : buf?.dirty;
-  if (isDirty) row.classList.add("is-dirty");
-  const label = document.createElement("span");
-  label.className = "tree-name";
-  label.textContent = name;
-  row.appendChild(label);
-  if (project.kind === "folder" && path === project.entry) {
-    const badge = document.createElement("span");
-    badge.className = "tree-badge";
-    badge.textContent = "main";
-    badge.title = "The main file: the preview shows the document it makes";
-    row.appendChild(badge);
-  }
-  if (isDirty) {
-    const dot = document.createElement("span");
-    dot.className = "tree-dot";
-    dot.title = "Unsaved changes";
-    row.appendChild(dot);
-  }
-  const kind = git.kindOf(path);
-  if (kind) {
-    const mark = document.createElement("span");
-    mark.className = `git-kind is-${kind}`;
-    mark.textContent = { new: "N", conflict: "!" }[kind] ?? "E";
-    mark.title =
-      { new: "New, not committed yet", conflict: "Changed on both sides" }[kind] ??
-      "Changed since the last commit";
-    row.appendChild(mark);
-  }
-  return row;
-}
-
-function renderFileTree() {
-  newFileBtn.hidden = project.kind !== "folder";
-  if (project.kind === "file") {
-    // A lone file: just that file.
-    fileTreeEmptyEl.hidden = true;
-    projectNameEl.textContent = fileName(dirName(project.id));
-    fileTreeEl.replaceChildren(fileRow(activePath, fileName(activePath), 0));
-    return;
-  }
-  if (project.kind !== "folder") {
-    fileTreeEl.replaceChildren();
-    fileTreeEmptyEl.hidden = false;
-    projectNameEl.textContent = project.kind === "scratch" ? "Scratch" : "No project";
-    return;
-  }
-  fileTreeEmptyEl.hidden = true;
-  projectNameEl.textContent = fileName(project.root) || project.root;
-
-  const tree = buildTreeNodes(project.files);
-  const frag = document.createDocumentFragment();
-
-  const renderNode = (node, depth) => {
-    for (const entry of node.entries) {
-      if (entry.is_dir) {
-        const child = node.children.get(entry.name);
-        if (!child || !nodeHasVisible(child)) continue;
-        const collapsed = project.collapsed.has(entry.rel_path);
-        const row = document.createElement("div");
-        row.className = "tree-row tree-folder";
-        row.classList.toggle("is-collapsed", collapsed);
-        row.style.setProperty("--indent", depth);
-        row.dataset.relPath = entry.rel_path;
-        row.dataset.path = entry.path;
-        const chev = document.createElement("span");
-        chev.className = "tree-chev";
-        chev.textContent = collapsed ? "▸" : "▾";
-        const name = document.createElement("span");
-        name.className = "tree-name";
-        name.textContent = entry.name;
-        row.append(chev, name);
-        frag.appendChild(row);
-        if (!collapsed) renderNode(child, depth + 1);
-      } else if (isVisibleFile(entry.name)) {
-        frag.appendChild(fileRow(entry.path, entry.name, depth));
-      }
-    }
-  };
-
-  renderNode(tree, 0);
-  fileTreeEl.replaceChildren(frag);
-}
-
-fileTreeEl.addEventListener("click", (e) => {
-  const folder = e.target.closest(".tree-folder");
-  if (folder) {
-    const rel = folder.dataset.relPath;
+const fileTree = createFileTree(fileTreeEl, {
+  open: ({ path }) => path !== activePath && loadFileIntoView(path),
+  toggle({ rel }) {
     if (project.collapsed.has(rel)) project.collapsed.delete(rel);
     else project.collapsed.add(rel);
     renderFileTree();
     saveProjectState();
-    return;
-  }
-  const file = e.target.closest(".tree-file");
-  if (file) {
-    const path = file.dataset.path;
-    if (path && path !== activePath) loadFileIntoView(path);
-  }
+  },
+  menu: showFileMenu,
+  rename: ({ path }) => fileActions.rename(path),
+  remove: ({ path }) => fileActions.remove(path),
 });
 
-fileTreeEl.addEventListener("contextmenu", (e) => {
-  const row = e.target.closest(".tree-row");
-  if (!row?.dataset.path) return;
-  const path = row.dataset.path;
-  if (row.classList.contains("tree-folder")) {
-    showContextMenu(e, [{ label: "Show in File Manager", action: () => reveal(path) }]);
-    return;
+function renderFileTree() {
+  newFileBtn.hidden = project.kind !== "folder";
+  fileTreeEmptyEl.hidden = project.kind === "folder" || project.kind === "file";
+  let rows = [];
+  if (project.kind === "folder") {
+    projectNameEl.textContent = fileName(project.root) || project.root;
+    rows = treeRows(project.files, { visible: isVisibleFile, collapsed: project.collapsed });
+  } else if (project.kind === "file") {
+    // A lone file: just that file.
+    projectNameEl.textContent = fileName(dirName(project.id));
+    const name = fileName(activePath);
+    rows = [{ path: activePath, rel: name, name, folder: false, depth: 0 }];
+  } else {
+    projectNameEl.textContent = project.kind === "scratch" ? "Scratch" : "No project";
+  }
+  fileTree.show(
+    rows.map((row) => {
+      if (row.folder) return row;
+      const active = row.path === activePath;
+      return {
+        ...row,
+        active,
+        dirty: Boolean(active ? dirty : buffers.get(row.path)?.dirty),
+        main: project.kind === "folder" && row.path === project.entry,
+        git: git.kindOf(row.path) || null,
+      };
+    }),
+  );
+}
+
+function showFileMenu(e, { path, rel, folder }) {
+  const show = { label: "Show in File Manager", action: () => reveal(path) };
+  if (project.kind !== "folder") return showContextMenu(e, [show]);
+  const change = [
+    "-",
+    { label: "Rename or Move…", action: () => fileActions.rename(path) },
+    ...(folder ? [] : [{ label: "Duplicate", action: () => fileActions.duplicate(path) }]),
+    { label: "Move to Trash…", action: () => fileActions.remove(path) },
+    "-",
+    show,
+  ];
+  if (folder) {
+    return showContextMenu(e, [
+      { label: "New File Here…", action: () => fileActions.create(rel) },
+      ...change,
+    ]);
   }
   const isEntry = path === project.entry;
   showContextMenu(e, [
     { label: "Open", action: () => loadFileIntoView(path), disabled: path === activePath },
-    ...(project.kind === "folder"
-      ? [
-          {
-            label: isEntry ? "Main File" : "Set as Main File",
-            action: () => setEntry(path),
-            disabled: isEntry,
-          },
-          {
-            label: "Versions of This File…",
-            action: () => git.fileVersions(path),
-            disabled: !git.tracked,
-          },
-        ]
-      : []),
-    "-",
-    { label: "Show in File Manager", action: () => reveal(path) },
+    {
+      label: "Insert at Cursor",
+      action: () => fileActions.insert(path, activePath),
+      disabled: path === activePath || !isTypst(activePath ?? "") || !markupFor(rel),
+    },
+    {
+      label: isEntry ? "Main File" : "Set as Main File",
+      action: () => setEntry(path),
+      disabled: isEntry || !isTypst(path),
+    },
+    {
+      label: "Versions of This File…",
+      action: () => git.fileVersions(path),
+      disabled: !git.tracked,
+    },
+    ...change,
   ]);
+}
+
+/** After a file or folder moved (both relative to the project), files that are open go along. */
+async function filesMoved(from, to) {
+  const relOf = new Map(project.files.map((f) => [f.path, f.rel_path]));
+  await refreshProjectFiles();
+  const pathOf = new Map(project.files.map((f) => [f.rel_path, f.path]));
+  const now = (path) => pathOf.get(movedPath(relOf.get(path) ?? "", from, to)) ?? path;
+  if (activePath && buffers.has(activePath)) buffers.get(activePath).state = view.state;
+  for (const [path, buf] of [...buffers]) {
+    const next = now(path);
+    if (next === path) continue;
+    buffers.delete(path);
+    syncByFile.delete(path);
+    buffers.set(next, buf);
+    trackSync(next, buf.state.doc.length);
+  }
+  activePath &&= now(activePath);
+  if (project.entry && now(project.entry) !== project.entry) {
+    project.entry = now(project.entry);
+    projects.update(project.id, { entry: project.entry });
+  }
+  project.collapsed = new Set([...project.collapsed].map((rel) => movedPath(rel, from, to)));
+  entrySources = null;
+  previewedPath = undefined;
+  diagnosticsByKey = new Map();
+  places.clear();
+  restartSync();
+  saveProjectState();
+  return now;
+}
+
+const fileActions = createFileActions({
+  invoke,
+  project: () => (project.kind === "folder" ? project : null),
+  hold: holdProject,
+  read: (path) => invoke("read_file_text", { path }),
+  moved: filesMoved,
+  async edit(byPath) {
+    if (!(await changeFiles(byPath))) return;
+    await Promise.all([...byPath.keys()].map((path) => saveBuffer(path)));
+  },
+  uses: (path) => Boolean(entrySources?.has(path)),
+  refresh: refreshProjectFiles,
+  saveAll,
+  open: loadFileIntoView,
+  insert: (markup) => insertSnippet(view, `${markup}\n`),
+  flash: flashStatus,
 });
 
 /* =====================================================================
@@ -2403,7 +2384,8 @@ function buildOutline(text) {
 }
 
 function renderOutline() {
-  const items = project.kind ? buildOutline(getDocText(view)) : [];
+  const typst = project.kind && (!activePath || isTypst(activePath));
+  const items = typst ? buildOutline(getDocText(view)) : [];
   sidebarListEl.replaceChildren();
   if (items.length === 0) {
     sidebarEmptyEl.hidden = false;
@@ -2795,6 +2777,40 @@ async function engineReady(timeout = 4000) {
 }
 
 /**
+ * Makes edits in files (path, or UNTITLED, to `{ from, to, insert }`s in their
+ * text as it is now), like typing, so each file can undo its own. Files that
+ * aren't open are opened for it. Resolves to whether they were made.
+ */
+async function changeFiles(byFile, { userEvent = "input.replace", selection } = {}) {
+  try {
+    for (const key of byFile.keys()) if (key !== UNTITLED) await ensureBuffer(key);
+  } catch (e) {
+    alertError("Couldn't open the file to change it.", e);
+    return false;
+  }
+  for (const [key, changes] of byFile) {
+    const annotations = isolateHistory.of("full");
+    if (key === syncKey()) {
+      const spec = { changes, annotations, userEvent };
+      view.dispatch(selection == null ? spec : { ...spec, selection, scrollIntoView: true });
+      continue;
+    }
+    // Another open file: like an edit typed there.
+    const buf = buffers.get(key);
+    const tr = buf.state.update({ changes, annotations, userEvent });
+    buf.state = tr.state;
+    buf.dirty = true;
+    const sync = syncByFile.get(key);
+    if (sync) sync.pending = sync.pending.compose(tr.changes);
+    arrange.mapChanges(key, tr.changes);
+    autosaveBuffer(key);
+  }
+  renderFileTree();
+  scheduleCompile();
+  return true;
+}
+
+/**
  * Makes edits the engine worked out (`{ path, from, to, insert, expect }`) in
  * the editor, like typing, so they can be undone and are saved as usual. The
  * file the edited image is in (`select`) is shown, with the cursor on it.
@@ -2829,30 +2845,21 @@ async function applyEngineEdits(edits, select) {
       return false;
     }
   }
-  for (const [key, list] of byFile) {
-    const changes = list.map(({ from, to, insert }) => ({ from, to, insert }));
-    const annotations = isolateHistory.of("full");
-    if (key === syncKey()) {
-      const spec = { changes, annotations, scrollIntoView: true, userEvent: "input.preview" };
-      if (select && keyOf(select.path) === key) spec.selection = { anchor: select.from };
-      view.dispatch(spec);
-      // The preview is where the edit was made; it shouldn't scroll to the cursor.
-      cancelCursorSync();
-    } else {
-      // Another open file: like an edit typed there.
-      const buf = buffers.get(key);
-      const tr = buf.state.update({ changes, annotations, userEvent: "input.preview" });
-      buf.state = tr.state;
-      buf.dirty = true;
-      const sync = syncByFile.get(key);
-      if (sync) sync.pending = sync.pending.compose(tr.changes);
-      arrange.mapChanges(key, tr.changes);
-      autosaveBuffer(key);
-    }
-  }
-  renderFileTree();
-  scheduleCompile();
-  return true;
+  const made = await changeFiles(
+    new Map(
+      [...byFile].map(([key, list]) => [
+        key,
+        list.map(({ from, to, insert }) => ({ from, to, insert })),
+      ]),
+    ),
+    {
+      userEvent: "input.preview",
+      selection: select && keyOf(select.path) === syncKey() ? { anchor: select.from } : null,
+    },
+  );
+  // The preview is where the edit was made; it shouldn't scroll to the cursor.
+  cancelCursorSync();
+  return made;
 }
 
 /**
@@ -3073,6 +3080,14 @@ async function pickTheme() {
   saveSettings(settings);
 }
 
+const inFolder = () => project.kind === "folder";
+
+/** The folder the open file is in, relative to the project ("" at its top). */
+function folderOfActive() {
+  const rel = project.files.find((f) => f.path === activePath)?.rel_path ?? "";
+  return rel.split("/").slice(0, -1).join("/");
+}
+
 commands.bind({
   "app.commands": pickCommand,
   "app.settings": () => (settingsMenu.visible ? settingsMenu.close() : openSettings()),
@@ -3084,8 +3099,10 @@ commands.bind({
   "file.newProject": () => home.newProject(),
   "file.open": openFile,
   "file.openFolder": openFolder,
-  "file.goTo": { run: pickFile, enabled: () => project.kind === "folder" },
-  "file.new": { run: newProjectFile, enabled: () => project.kind === "folder" },
+  "file.goTo": { run: pickFile, enabled: inFolder },
+  "file.new": { run: () => fileActions.create(folderOfActive()), enabled: inFolder },
+  "file.rename": { run: () => fileActions.rename(activePath), enabled: inFolder },
+  "file.duplicate": { run: () => fileActions.duplicate(activePath), enabled: inFolder },
   "file.save": saveFile,
   "file.saveAs": saveFileAs,
   "file.export": () => toggleExport(),

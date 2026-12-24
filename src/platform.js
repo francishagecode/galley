@@ -62,6 +62,12 @@ export const onOpenRequest = (callback) => window.galley.onOpenRequest(callback)
 export const onCloseRequested = (callback) => window.galley.onCloseRequested(callback);
 export const closeWindow = () => window.galley.closeWindow();
 
+/** Scales the whole window; 1 is the normal size. */
+export const setZoom = (factor) => window.galley.setZoom(factor);
+
+/** Opens a web or mail address outside Galley. */
+export const openExternal = (url) => window.open(url, "_blank", "noopener");
+
 /** URL of a preview page image rasterized by the engine (`<hash>-<width>.png`). */
 export const pageImageUrl = (name) => `galley-page://localhost/${name}`;
 

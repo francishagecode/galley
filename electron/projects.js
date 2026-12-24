@@ -13,6 +13,7 @@ const MAX_RECENT = 40; // pinned projects don't count
 const STATE_KEYS = [
   "activePath",
   "collapsed",
+  "cursors",
   "zoom",
   "spreadZoom",
   "pageLayout",

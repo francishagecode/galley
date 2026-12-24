@@ -45,6 +45,9 @@ const preferences = new Compartment();
 // that aren't showing keep the ones from when they were.
 const preferencesKey = Facet.define({ combine: (values) => values[0] ?? "" });
 
+// Whether a state holds something other than Typst: a bibliography, say.
+const isPlain = Facet.define({ combine: (values) => values[0] ?? false });
+
 /** The settings the editor depends on, with what they are when left out. */
 const PREFERENCES = {
   lineNumbers: true,
@@ -69,7 +72,7 @@ const running = (command) => (view) => {
   return Boolean(tr);
 };
 
-function preferenceExtensions(settings) {
+function preferenceExtensions(settings, plain) {
   const s = { ...PREFERENCES, ...settings };
   return [
     preferencesKey.of(keyOf(settings)),
@@ -79,9 +82,9 @@ function preferenceExtensions(settings) {
     EditorState.tabSize.of(s.tabSize),
     indentUnit.of(" ".repeat(s.tabSize)),
     s.wordWrap ? EditorView.lineWrapping : [],
-    s.closeBrackets ? [closeBrackets(), wrapOnType] : [],
+    s.closeBrackets ? [closeBrackets(), plain ? [] : wrapOnType] : [],
     // Before the default Enter, but after picking a completion with it.
-    s.continueLists ? keymap.of([{ key: "Enter", run: running(continueList) }]) : [],
+    s.continueLists && !plain ? keymap.of([{ key: "Enter", run: running(continueList) }]) : [],
     s.scrollPastEnd ? scrollPastEnd() : [],
     autocompletion({
       activateOnTyping: s.suggestWhileTyping,
@@ -382,24 +385,29 @@ const OWN_KEYS = new Set([
 ]);
 const notOurs = (bindings) => bindings.filter(({ key }) => !OWN_KEYS.has(key));
 
+const typstExtensions = (opts) => [
+  typstLanguage,
+  typstFolding,
+  opts.complete ? EditorState.languageData.of(() => [{ autocomplete: opts.complete }]) : [],
+  opts.extensions ?? [],
+  typstWysiwygPlugin,
+  syntaxHighlighting(typstHighlightStyle),
+];
+
 function buildExtensions(onChange, opts) {
   return [
     // Completions get Enter, Tab and the arrows first while they show.
     Prec.highest(keymap.of([...completionKeymap, { key: "Tab", run: acceptCompletion }])),
-    preferences.of(preferenceExtensions(opts.settings ?? {})),
+    isPlain.of(Boolean(opts.plain)),
+    preferences.of(preferenceExtensions(opts.settings ?? {}, opts.plain)),
     drawSelection(),
     dropCursor(),
     rectangularSelection(),
     history(),
     bracketMatching(),
     indentOnInput(),
-    typstLanguage,
-    typstFolding,
-    opts.complete ? EditorState.languageData.of(() => [{ autocomplete: opts.complete }]) : [],
-    opts.extensions ?? [],
     codeFolding({ placeholderText: "⋯" }),
-    typstWysiwygPlugin,
-    syntaxHighlighting(typstHighlightStyle),
+    opts.plain ? [] : typstExtensions(opts),
     search({ top: true }),
     keymap.of([
       ...closeBracketsKeymap,
@@ -442,7 +450,8 @@ export function showDiagnostics(view, diagnostics) {
 /** Brings the editor in line with the settings; cheap when it is already. */
 export function applyPreferences(view, settings) {
   if (view.state.facet(preferencesKey) === keyOf(settings)) return;
-  view.dispatch({ effects: preferences.reconfigure(preferenceExtensions(settings)) });
+  const plain = view.state.facet(isPlain);
+  view.dispatch({ effects: preferences.reconfigure(preferenceExtensions(settings, plain)) });
 }
 
 function runAndFocus(view, tr) {

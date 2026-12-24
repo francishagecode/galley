@@ -1,6 +1,6 @@
 // The few native capabilities the frontend needs; it reaches them through
 // src/platform.js.
-const { contextBridge, ipcRenderer, webUtils } = require("electron");
+const { contextBridge, ipcRenderer, webFrame, webUtils } = require("electron");
 
 // For channels that answer { value } or { error } (see `handle` in main.js).
 async function call(channel, ...args) {
@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld("galley", {
   onCloseRequested: (callback) => ipcRenderer.on("galley:close-requested", () => callback()),
   closeWindow: () => ipcRenderer.invoke("galley:close-window"),
   setTitleBarColors: (colors) => ipcRenderer.send("galley:title-bar", colors),
+  setZoom: (factor) => webFrame.setZoomFactor(factor),
   // Where a dropped file is on disk (Electron no longer puts it on `File`).
   pathForFile: (file) => webUtils.getPathForFile(file),
 });

@@ -30,6 +30,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { GitService } from "./git.js";
 import { AccountStore } from "./git-accounts.js";
 import { GitError } from "./git-run.js";
+import { createFile, duplicateFile, renamePath } from "./files.js";
+import { PackageIndex } from "./packages.js";
 import { createProjectFolder, ProjectStore, THUMB_SCHEME } from "./projects.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -105,10 +107,46 @@ const nodeCommands = {
   import_assets: ({ root, folder, paths }) => importAssets(root, folder, paths),
   write_asset: ({ root, folder, name, data }) => writeAsset(root, folder, name, data),
   trash_file: async ({ path: file }) => {
-    if (!inOpenProject(file)) throw new Error("Only files in the open project can be removed.");
+    checkInProject(file);
     await shell.trashItem(file);
   },
+  create_file: ({ path: file, content }) => createFile(checkInProject(file), content),
+  rename_path: ({ from, to }) => renamePath(checkInProject(from), checkInProject(to)),
+  duplicate_file: ({ path: file }) => duplicateFile(checkInProject(file)),
+  export_document: async (args) => {
+    const result = JSON.parse(await engine.invoke("export_document", JSON.stringify(args)));
+    for (const file of result.files) exported.add(file);
+    return result;
+  },
+  // Opens an exported file in the program for it. Only those, so nothing else
+  // on the machine can be started from here.
+  open_exported: async ({ path: file }) => {
+    if (!exported.has(file)) throw new Error("That file wasn't exported from here.");
+    const problem = await shell.openPath(file);
+    if (problem) throw new Error(problem);
+  },
+  list_packages: async () => {
+    const list = await packages.list();
+    await loadPackageIndex();
+    return list;
+  },
 };
+
+/** Files exported since Galley started. */
+const exported = new Set();
+
+// --- Packages ---------------------------------------------------------------
+
+const packages = new PackageIndex({
+  file: path.join(app.getPath("userData"), "packages.json"),
+  fetch: (url) => net.fetch(url),
+});
+
+/** Has the engine suggest packages from the list downloaded last, if there's one. */
+async function loadPackageIndex() {
+  if ((await packages.age()) === Infinity) return;
+  await engine.invoke("set_package_index", JSON.stringify({ file: packages.file }));
+}
 
 // --- Project images -----------------------------------------------------------
 
@@ -123,6 +161,12 @@ const isInside = (file, dir) => {
 
 /** Whether `file` is under the folder the window has open (and watches). */
 const inOpenProject = (file) => Boolean(watchedRoot) && isInside(file, watchedRoot);
+
+/** `file`, resolved; throws unless it's in the open project. */
+function checkInProject(file) {
+  if (!inOpenProject(file)) throw new Error("Only the open project's files can be changed.");
+  return path.resolve(file);
+}
 
 /** The folder for new images: `folder` under the open project. */
 function assetFolder(root, folder) {
@@ -666,7 +710,7 @@ function createWindow() {
   // Links open in the browser; the window itself never navigates away (e.g. to
   // a file dropped onto it), though reloading is fine.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) shell.openExternal(url);
+    if (/^(https?|mailto):/.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (event) => {
@@ -724,5 +768,8 @@ app.whenReady().then(() => {
   );
   registerProtocols();
   createWindow();
-  setTimeout(() => pruneThumbnailCache().catch(() => {}), 15000);
+  setTimeout(() => {
+    pruneThumbnailCache().catch(() => {});
+    loadPackageIndex().catch(() => {});
+  }, 15000);
 });
