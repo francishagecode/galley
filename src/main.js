@@ -713,6 +713,8 @@ async function sendText() {
   }
 }
 
+const compileOptions = () => ({ ...project.options, fonts: project.fonts });
+
 /** The folder imports resolve from: the project's, or the lone file's. */
 function compileRoot() {
   if (project.kind === "folder") return project.root;
@@ -783,7 +785,7 @@ async function exchange({ textOnly = false } = {}) {
       root: compileRoot(),
       entry: previewTarget(),
       files: collectFileUpdates(),
-      options: { ...project.options, fonts: project.fonts },
+      options: compileOptions(),
       textOnly,
     });
     if (started !== session) return null;
@@ -889,6 +891,41 @@ function saveThumbnail() {
   thumb.saved = thumb.latest;
   thumb.at = Date.now();
   return projects.thumbnail(project.id, thumb.latest).catch((e) => console.warn("thumbnail:", e));
+}
+
+/* =====================================================================
+   The pages from last time
+   --------------------------------------------------------------------- */
+
+/** Keeps what the preview shows, to show it at once when the project opens again. */
+async function saveLastPages() {
+  const whole = previewedPath !== undefined && previewedPath === (project.entry ?? activePath);
+  if (!project.id || !whole || !previewEl.children.length || !previewScrollEl.clientHeight) return;
+  const view = previewScrollEl.getBoundingClientRect();
+  const slots = [...previewEl.children];
+  const onScreen = slots.filter((slot) => {
+    const r = slot.getBoundingClientRect();
+    return r.bottom > view.top && r.top < view.bottom;
+  });
+  const shown = {
+    request: { root: compileRoot(), entry: previewedPath, options: compileOptions() },
+    pages: slots.map(({ dataset }) => ({
+      hash: dataset.hash,
+      width_pt: Number(dataset.vbWidth),
+      height_pt: Number(dataset.vbHeight),
+    })),
+    place: previewPlace(),
+    images: onScreen.map((slot) => wantedImage(slot).split("/").pop()),
+  };
+  await projects.saveLastPages(project.id, shown).catch((e) => console.warn("last pages:", e));
+}
+
+/** Shows what `last` was kept of the project, until it's compiled. */
+function showLastPages(last) {
+  const compiled = previewedPath !== undefined;
+  if (!last || compiled || last.request?.entry !== previewTarget()) return;
+  renderPages(last.pages);
+  returnToPlace(last.place);
 }
 
 /* =====================================================================
@@ -1018,9 +1055,10 @@ function renderPages(pages) {
 
   for (let i = 0; i < pages.length; i++) {
     const { hash, width_pt, height_pt } = pages[i];
+    const slot = previewEl.children[i];
+    delete slot.dataset.failed; // there may be an image now
     if (pageHashByIndex[i] === hash) continue;
     pageHashByIndex[i] = hash;
-    const slot = previewEl.children[i];
     // Page size in pt, for click-to-jump and to reserve the page's height
     // before its image arrives.
     slot.dataset.vbWidth = width_pt;
@@ -1254,6 +1292,7 @@ function resetWorkspace() {
   // left off, and its latest first page.
   flushProjectState();
   saveThumbnail();
+  saveLastPages();
   buffers.clear();
   syncByFile.clear();
   session++;
@@ -1356,6 +1395,7 @@ async function openFolder() {
  */
 async function openFolderProject(root, preferredActive = null, { quiet = false } = {}) {
   if (!(await settleUnsaved())) return false;
+  const last = projects.lastPages(root);
   let files;
   try {
     files = await invoke("list_project_files", { root });
@@ -1402,6 +1442,7 @@ async function openFolderProject(root, preferredActive = null, { quiet = false }
   await loadFileIntoView(target, { isInitial: true });
   cursorSyncPending = true;
   showWorkspace();
+  showLastPages(await last);
   saveProjectState();
   return true;
 }
@@ -1435,6 +1476,7 @@ async function openLoneFile(path, { quiet = false } = {}) {
     if (!quiet) alertError(`Couldn't open ${fileName(path)}.`, e);
     return false;
   }
+  const last = projects.lastPages(path);
   const record = await projects.open({ kind: "file", path });
   resetWorkspace();
   project.kind = "file";
@@ -1451,6 +1493,7 @@ async function openLoneFile(path, { quiet = false } = {}) {
   watch(dirName(path));
   cursorSyncPending = true;
   showWorkspace();
+  showLastPages(await last);
   return true;
 }
 
@@ -1475,6 +1518,7 @@ async function openScratch() {
 async function goHome() {
   if (!project.kind || home.visible) return;
   flushProjectState();
+  saveLastPages();
   await saveThumbnail();
   const name = project.kind === "file" ? fileName(project.id) : projectName();
   home.show({ open: { id: project.id ?? UNTITLED, name } });
@@ -3527,7 +3571,8 @@ renderFileTree();
 onCloseRequested(async () => {
   if (!(await settleUnsaved())) return;
   flushProjectState();
-  await saveThumbnail();
+  if (!settings.restoreSession) projects.close();
+  await Promise.all([saveThumbnail(), saveLastPages()]);
   closeWindow();
 });
 

@@ -39,6 +39,9 @@ export const projects = {
   /** Changes `pinned`, `entry` or `state` (merged). */
   update: (id, patch) => window.galley.projects("update", id, patch),
   remove: (id) => window.galley.projects("remove", id),
+  /** What the preview showed when it was last closed, or null (see electron/last-pages.js). */
+  lastPages: (id) => window.galley.projects("lastPages", id),
+  saveLastPages: (id, shown) => window.galley.projects("saveLastPages", id, shown),
   /** Saves a page of the last compile as the project's thumbnail. */
   thumbnail: (id, pageHash) => window.galley.projects("thumbnail", id, pageHash),
 };

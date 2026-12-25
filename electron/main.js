@@ -32,6 +32,7 @@ import { AccountStore } from "./git-accounts.js";
 import { GitError } from "./git-run.js";
 import { createFile, duplicateFile, renamePath } from "./files.js";
 import { PackageIndex } from "./packages.js";
+import { LastPages } from "./last-pages.js";
 import { createProjectFolder, ProjectStore, THUMB_SCHEME } from "./projects.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -47,6 +48,9 @@ const { Engine } = createRequire(import.meta.url)("../native/galley.node");
 // on them.
 const engine = isPrimary ? new Engine(`galley/${app.getVersion()}`) : null;
 const projects = isPrimary ? new ProjectStore(app.getPath("userData")) : null;
+const lastPages = isPrimary
+  ? new LastPages(path.join(app.getPath("userData"), "last-pages"))
+  : null;
 
 // Thumbnails of the open project's images, for the resources panel.
 const ASSET_SCHEME = "galley-asset";
@@ -394,7 +398,13 @@ const projectMethods = {
   session: () => projects.session(),
   close: () => projects.close(),
   update: (id, patch) => projects.update(id, patch),
-  remove: (id) => projects.remove(id),
+  async remove(id) {
+    await projects.remove(id);
+    await lastPages.remove(id);
+  },
+  /** What the preview showed when the project was last open, or null. */
+  lastPages: (id) => lastPages.load(id),
+  saveLastPages: (id, shown) => lastPages.save(id, shown, (name) => engine.pagePng(name)),
   thumbnail: async (id, pageHash) => {
     if (!/^[0-9a-f]{32}$/.test(pageHash)) return;
     projects.saveThumbnail(id, await engine.pagePng(`${pageHash}-${THUMB_WIDTH}.png`));
@@ -579,7 +589,8 @@ ipcMain.handle("galley:watch", (event, root) => {
 function registerProtocols() {
   // Preview page images, rasterized by the engine on a worker thread.
   protocol.handle("galley-page", async (request) => {
-    const png = await engine.pagePng(decodeURIComponent(new URL(request.url).pathname.slice(1)));
+    const name = decodeURIComponent(new URL(request.url).pathname.slice(1));
+    const png = (await engine.pagePng(name)) ?? (await lastPages.image(name));
     if (!png) return new Response(null, { status: 404 });
     return new Response(png, {
       headers: { "content-type": "image/png", "cache-control": "max-age=31536000, immutable" },
@@ -757,6 +768,17 @@ app.on("second-instance", (_event, argv, workingDirectory) => {
 app.on("window-all-closed", () => app.quit());
 app.on("will-quit", () => projects?.flush());
 
+/**
+ * Starts on the project that's going to open while the window is still loading,
+ * so Typst has read and compiled it by the time the page asks.
+ */
+async function compileAhead() {
+  const id = launchTarget(process.argv, process.cwd())?.root ?? projects.session()?.id;
+  const { request } = (id && (await lastPages.load(id))) || {};
+  // Session 0 comes before all of the page's own, which start from 1.
+  if (request) await engine.invoke("compile_typst", JSON.stringify({ ...request, session: 0 }));
+}
+
 app.whenReady().then(() => {
   if (!isPrimary) return;
   // The editor handles its own shortcuts; a menu bar would only add clutter and
@@ -768,8 +790,10 @@ app.whenReady().then(() => {
   );
   registerProtocols();
   createWindow();
+  compileAhead().catch(() => {});
   setTimeout(() => {
     pruneThumbnailCache().catch(() => {});
+    lastPages.prune().catch(() => {});
     loadPackageIndex().catch(() => {});
   }, 15000);
 });
