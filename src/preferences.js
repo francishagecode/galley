@@ -78,6 +78,7 @@ export const DEFAULT_SETTINGS = {
   restoreSession: true, // open the last project at startup
   autosave: true,
   autosaveDelay: 1000, // ms of idle before autosave fires
+  fileHistory: true, // keep what files were before they're saved over
   // Git
   gitNewProjects: true, // track new projects with Git
   gitMedia: "git", // how they keep media: "git", "lfs" or "local"

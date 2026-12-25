@@ -133,6 +133,7 @@ import {
   sectionsOf,
 } from "./sections.js";
 import { convert, hasTex, isTexMath, languageOf } from "./convert.js";
+import { showHistory } from "./file-history.js";
 import { createPanes } from "./panes.js";
 import { createPlaces } from "./places.js";
 import { loosePaths, movedPath, resolvePath, writePath } from "./references.js";
@@ -510,7 +511,7 @@ const settingsMenu = createSettingsMenu({
   defaults: DEFAULT_SETTINGS,
   git: { call: gitCall, askIdentity },
   shortcuts: () => commands,
-  actions: { exportSettings, importSettings },
+  actions: { exportSettings, importSettings, clearVersions },
   project: {
     project: () =>
       project.id && { name: projectName(), options: project.options, goal: project.goal },
@@ -652,6 +653,15 @@ function settingsChanged() {
 }
 
 const SETTINGS_FILES = [{ name: "Galley settings", extensions: ["json"] }];
+
+async function clearVersions() {
+  const sure = await ask({
+    message: "Delete the earlier versions of all files?",
+    detail: "The files themselves stay as they are, and so do Git's versions.",
+    confirm: "Delete Them",
+  });
+  if (sure) await projects.clearVersions();
+}
 
 async function exportSettings() {
   const path = await save({ defaultPath: "galley-settings.json", filters: SETTINGS_FILES });
@@ -2400,7 +2410,7 @@ async function writeCurrent(path) {
   const written = asOnDisk(buf, content);
   if (buf) buf.diskText = written;
   try {
-    await invoke("write_file_text", { path, content: written });
+    await invoke("write_file_text", { path, content: written, keep: settings.fileHistory });
   } catch (e) {
     if (buf) buf.diskText = previousDiskText;
     setError("Save failed: " + e);
@@ -2503,7 +2513,8 @@ async function saveBuffer(path) {
   const previousDiskText = buf.diskText;
   buf.diskText = asOnDisk(buf, content); // before writing; see writeCurrent
   try {
-    await invoke("write_file_text", { path, content: buf.diskText });
+    const keep = settings.fileHistory;
+    await invoke("write_file_text", { path, content: buf.diskText, keep });
     buf.saveError = null;
     const buf2 = buffers.get(path);
     if (!buf2) return true;
@@ -2582,6 +2593,27 @@ const asOnDisk = (buf, text) =>
   (buf?.diskText?.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK : "") +
   (buf?.crlf ? text.replaceAll("\n", "\r\n") : text);
 
+/** Shows what `path` was before, to look at or go back to. */
+async function showEarlier(path) {
+  const times = await projects.versions(path);
+  const buf = buffers.get(path);
+  const now = path === activePath ? getDocText(view) : buf?.state.doc.toString();
+  const text = now ?? asEdited(await invoke("read_file_text", { path }));
+  showHistory({
+    name: fileName(path),
+    times,
+    read: async (at) => asEdited(await projects.versionText(path, at)),
+    current: () => text,
+    restore: async (earlier, when) => {
+      if (path !== activePath) await loadFileIntoView(path);
+      if (path !== activePath) return;
+      const changes = textChanges(getDocText(view), earlier);
+      view.dispatch({ changes, annotations: isolateHistory.of("full"), userEvent: "input" });
+      flashStatus(`${fileName(path)} is as it was on ${when}. Undo to have it back.`);
+    },
+  });
+}
+
 async function reloadBuffer(path) {
   const buf = buffers.get(path);
   if (!buf) return;
@@ -2593,6 +2625,7 @@ async function reloadBuffer(path) {
   }
   // Our own save, or a touch that changed nothing.
   if (disk === buf.diskText || buffers.get(path) !== buf) return;
+  if (settings.fileHistory) projects.keepReplaced(path, buf.diskText).catch(() => {});
   buf.diskText = disk;
   buf.crlf = hasCrlf(disk);
   const text = asEdited(disk);
@@ -3377,7 +3410,8 @@ function renderFileTree() {
 
 function showFileMenu(e, { path, rel, folder }) {
   const show = { label: "Show in File Manager", action: () => reveal(path) };
-  if (project.kind !== "folder") return showContextMenu(e, [show]);
+  const earlier = { label: "Earlier Versions…", action: () => showEarlier(path) };
+  if (project.kind !== "folder") return showContextMenu(e, [earlier, show]);
   const change = [
     "-",
     { label: "Rename or Move…", action: () => fileActions.rename(path) },
@@ -3405,8 +3439,9 @@ function showFileMenu(e, { path, rel, folder }) {
       action: () => setEntry(path),
       disabled: isEntry || !isTypst(path),
     },
+    earlier,
     {
-      label: "Versions of This File…",
+      label: "Versions in Git…",
       action: () => git.fileVersions(path),
       disabled: !git.tracked,
     },
@@ -4894,6 +4929,7 @@ commands.bind({
   "file.new": { run: () => fileActions.create(folderOfActive()), enabled: inFolder },
   "file.rename": { run: () => fileActions.rename(activePath), enabled: inFolder },
   "file.duplicate": { run: () => fileActions.duplicate(activePath), enabled: inFolder },
+  "file.history": { run: () => showEarlier(activePath), enabled: () => Boolean(activePath) },
   "file.save": saveFile,
   "file.saveAs": saveFileAs,
   "file.export": () => exporting.toggle(),

@@ -94,6 +94,18 @@ const PAGES = [
             step: 0.5,
             needs: "autosave",
           }),
+          {
+            key: "fileHistory",
+            title: "Keep earlier versions",
+            description:
+              "What a file was, every few minutes while you change it, for three months, on this computer. Right-click a file to see them.",
+            control: "switch",
+          },
+          {
+            title: "Kept so far",
+            description: "Of the files in all your projects. Git's versions aren't among them.",
+            actions: { clearVersions: "Delete…" },
+          },
         ],
       },
       {

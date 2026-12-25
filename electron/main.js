@@ -49,6 +49,7 @@ import { Dictionaries } from "./dictionaries.js";
 import { lookUpDoi } from "./doi.js";
 import { LastPages } from "./last-pages.js";
 import { print } from "./print.js";
+import { FileHistory } from "./history.js";
 import { Unsaved } from "./unsaved.js";
 import { createProjectFolder, ProjectStore, THUMB_SCHEME } from "./projects.js";
 
@@ -69,6 +70,9 @@ const lastPages = isPrimary
   ? new LastPages(path.join(app.getPath("userData"), "last-pages"))
   : null;
 const unsaved = isPrimary ? new Unsaved(path.join(app.getPath("userData"), "unsaved")) : null;
+const fileHistory = isPrimary
+  ? new FileHistory(path.join(app.getPath("userData"), "history"))
+  : null;
 
 // Thumbnails of the open project's images, for the resources panel.
 const ASSET_SCHEME = "galley-asset";
@@ -127,7 +131,11 @@ let dictionaries; // once the app is ready
 
 const nodeCommands = {
   read_file_text: ({ path }) => readText(path),
-  write_file_text: ({ path, content }) => writeText(path, content),
+  write_file_text: async ({ path: file, content, keep }) => {
+    // Not being able to keep what was there is no reason not to save.
+    if (keep) await fileHistory.before(path.resolve(file), content).catch(() => {});
+    await writeText(file, content);
+  },
   import_assets: ({ root, folder, paths }) => importAssets(root, folder, paths),
   write_asset: ({ root, folder, name, data }) => writeAsset(root, folder, name, data),
   trash_file: async ({ path: file }) => {
@@ -135,7 +143,11 @@ const nodeCommands = {
     await shell.trashItem(file);
   },
   create_file: ({ path: file, content }) => createFile(checkInProject(file), content),
-  rename_path: ({ from, to }) => renamePath(checkInProject(from), checkInProject(to)),
+  rename_path: async ({ from, to }) => {
+    const [before, after] = [checkInProject(from), checkInProject(to)];
+    await renamePath(before, after);
+    await fileHistory.moved(before, after).catch(() => {});
+  },
   duplicate_file: ({ path: file }) => duplicateFile(checkInProject(file)),
   export_document: async (args) => {
     const result = JSON.parse(await engine.invoke("export_document", JSON.stringify(args)));
@@ -493,6 +505,11 @@ const projectMethods = {
   dropUnsaved: (files) => unsaved.drop(files),
   lostText: (id) => unsaved.lost(id),
   forgetLost: (ids) => unsaved.forget(ids),
+  /** What files were before (see history.js). */
+  versions: (file) => fileHistory.versions(path.resolve(file)),
+  versionText: (file, at) => fileHistory.text(path.resolve(file), at),
+  keepReplaced: (file, text) => fileHistory.replaced(path.resolve(file), text),
+  clearVersions: () => fileHistory.clear(),
   saveLastPages: (id, shown) => lastPages.save(id, shown, (name) => engine.pagePng(name)),
   thumbnail: async (id, pageHash) => {
     if (!/^[0-9a-f]{32}$/.test(pageHash)) return;
@@ -966,6 +983,7 @@ app.whenReady().then(() => {
     pruneThumbnailCache().catch(() => {});
     lastPages.prune().catch(() => {});
     unsaved.prune().catch(() => {});
+    fileHistory.prune().catch(() => {});
     loadPackageIndex().catch(() => {});
   }, 15000);
 });

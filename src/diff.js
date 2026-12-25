@@ -201,9 +201,53 @@ function changesBy(a, b, at, [split, ...finer]) {
   return changes;
 }
 
+const LINES = /[^\n]*\n|[^\n]+$/g;
+const AROUND = 3; // lines shown before and after a change
+
+/**
+ * The changes from `a` to `b` as hunks like Git's, for `renderPatch` ("" without any),
+ * and how many lines were `added` and `removed`.
+ */
+export function textPatch(a, b) {
+  const old = a.match(LINES) ?? [];
+  const lineAt = new Map([[a.length, old.length]]);
+  let at = 0;
+  old.forEach((line, i) => {
+    lineAt.set(at, i);
+    at += line.length;
+  });
+  const print = (type, lines) => lines.map((line) => `${type}${line.replace(/\n$/, "")}`);
+  const hunks = [];
+  let [added, removed] = [0, 0];
+  let end = 0; // of the last change, as a line of `a`
+  let hunk = null;
+  const finish = () => hunk?.lines.push(...print(" ", old.slice(end, end + AROUND)));
+  for (const change of changesBy(a, b, 0, [LINES])) {
+    const [from, to] = [lineAt.get(change.from), lineAt.get(change.to)];
+    const fresh = change.insert.match(LINES) ?? [];
+    if (!hunk || from - end > 2 * AROUND) {
+      finish();
+      const start = Math.max(end, from - AROUND);
+      hunk = { start, by: added - removed, lines: print(" ", old.slice(start, from)) };
+      hunks.push(hunk);
+    } else {
+      hunk.lines.push(...print(" ", old.slice(end, from)));
+    }
+    hunk.lines.push(...print("-", old.slice(from, to)), ...print("+", fresh));
+    removed += to - from;
+    added += fresh.length;
+    end = to;
+  }
+  finish();
+  const patch = hunks
+    .map(({ start, by, lines }) => `@@ -${start + 1} +${start + by + 1} @@\n${lines.join("\n")}`)
+    .join("\n");
+  return { patch, added, removed };
+}
+
 /**
  * What to change in `a` (`{ from, to, insert }`, in order) for it to be `b`: as
  * little as possible, so that cursors and marks stay with their words.
  */
 export const textChanges = (a, b) =>
-  changesBy(a, b, 0, [/[^\n]*\n|[^\n]+$/g, /[\p{L}\p{N}_]+|\s|[^\p{L}\p{N}_\s]/gu]);
+  changesBy(a, b, 0, [LINES, /[\p{L}\p{N}_]+|\s|[^\p{L}\p{N}_\s]/gu]);

@@ -30,6 +30,7 @@ const COMMAND_ROWS = [
   ["file.new", "New File…", "File", "workspace", "Mod+Alt+N"],
   ["file.rename", "Rename or Move File…", "File", "workspace"],
   ["file.duplicate", "Duplicate File", "File", "workspace"],
+  ["file.history", "Earlier Versions of This File…", "File", "workspace"],
   ["file.save", "Save", "File", "workspace", "Mod+S"],
   ["file.saveAs", "Save As…", "File", "workspace", "Mod+Shift+S"],
   ["file.export", "Export…", "File", "workspace", "Mod+E"],

@@ -49,6 +49,12 @@ export const projects = {
   /** What was lost of the project before a crash, and letting go of it by `id`. */
   lostText: (id) => window.galley.projects("lostText", id),
   forgetLost: (ids) => window.galley.projects("forgetLost", ids),
+  /** When there are versions of a file from (see electron/history.js), and the text of one. */
+  versions: (path) => window.galley.projects("versions", path),
+  versionText: (path, at) => window.galley.projects("versionText", path, at),
+  /** Keeps `text`, which another program wrote over. */
+  keepReplaced: (path, text) => window.galley.projects("keepReplaced", path, text),
+  clearVersions: () => window.galley.projects("clearVersions"),
   /** Saves a page of the last compile as the project's thumbnail. */
   thumbnail: (id, pageHash) => window.galley.projects("thumbnail", id, pageHash),
 };

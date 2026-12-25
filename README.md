@@ -117,6 +117,13 @@ does while you type, there are:
 - **Taking them with you**: _Export…_ under _Settings > General_ writes everything
   you've changed to a file, and _Import…_ reads it on another computer.
 
+## Earlier versions
+
+Galley keeps what a file was every few minutes while you change it, for three months
+and only on this computer. Right-click a file and choose **Earlier Versions…** to see
+what changed since, and to go back to one. This needs no Git, and can be turned off or
+cleared under _Settings > General_.
+
 ## Git
 
 The sidebar's **Git** tab keeps a project's versions, without a terminal:
