@@ -24,7 +24,8 @@ bundles.
 - **Suggestions** come from Typst itself: functions and their arguments, labels,
   citations, files, fonts, packages and your own definitions. Rest the pointer
   on a name to see what it is; `F12` or `Ctrl`+click goes to where it's defined,
-  and `Shift+F12` lists where it's used.
+  and `Shift+F12` lists where it's used. While you write a call, its parameters
+  show above it (`Ctrl+Shift+Space` brings them back).
 - **Rename** a label, a function or a variable everywhere with `F2`, in all of the
   project's files. It's refused if the new name would change what something else
   means.

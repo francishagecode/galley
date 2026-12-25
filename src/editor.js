@@ -39,6 +39,7 @@ import {
   typstHighlightStyle,
   typstWysiwygPlugin,
 } from "./typst-language.js";
+import { hideSignature } from "./signature.js";
 import { vimKeys, vimLoaded } from "./vim.js";
 
 // What the settings change. It's in a compartment, so it can be swapped at
@@ -403,7 +404,7 @@ const themedEditor = EditorView.theme(
       color: "var(--fg)",
     },
     // What the thing under the pointer is (see language.js).
-    ".cm-tooltip.cm-tooltip-hover, .cm-tooltip.cm-completionInfo": {
+    ".cm-tooltip.cm-tooltip-hover, .cm-tooltip.cm-completionInfo, .cm-tooltip.cm-signature": {
       backgroundColor: "var(--bg-elev)",
       border: "1px solid var(--line)",
       borderRadius: "var(--r-lg)",
@@ -486,7 +487,14 @@ function buildExtensions(onChange, opts) {
   return [
     vim.of(vimExtension(opts.settings ?? {})),
     // Completions get Enter, Tab and the arrows first while they show.
-    Prec.highest(keymap.of([...completionKeymap, { key: "Tab", run: acceptCompletion }])),
+    Prec.highest(
+      keymap.of([
+        ...completionKeymap,
+        { key: "Tab", run: acceptCompletion },
+        // Escape is still for Vim after that.
+        { key: "Escape", run: (view) => hideSignature(view) && !vimLoaded() },
+      ]),
+    ),
     isPlain.of(Boolean(opts.plain)),
     preferences.of(preferenceExtensions(opts.settings ?? {}, opts.plain)),
     drawSelection(),

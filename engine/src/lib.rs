@@ -25,6 +25,7 @@ mod ide;
 mod names;
 mod raster;
 mod select;
+mod signature;
 mod typst_world;
 mod visual;
 

@@ -355,6 +355,7 @@ const language = createLanguage({
   caughtUp: engineCaughtUp,
   path: () => activePath,
   hovers: () => settings.hoverInfo,
+  hints: () => settings.parameterHints,
 });
 
 /** The settings as the editor has them now: focus mode leaves some things out. */
@@ -370,7 +371,7 @@ function editorOptions() {
   return {
     settings: editorSettings(),
     complete: [language.complete, snippetSource(() => settings.snippets)],
-    extensions: [language.hover, ctrlClick],
+    extensions: [language.hover, language.signature.extension, ctrlClick],
     onCursor() {
       scheduleCursorSync();
       cursorMoved();
@@ -975,11 +976,14 @@ async function sendText() {
   if (compiling) return; // once that's done
   compiling = true;
   try {
-    if (hasUnsentEdits()) {
+    // More may be typed while it's on its way. That goes too, as long as anyone
+    // is waiting: each of them gives up after a while.
+    do {
+      if (!hasUnsentEdits()) break;
       previewCurrent = false;
       previewBehind = true;
       await exchange({ textOnly: true });
-    }
+    } while (textWaiters.size);
   } catch (e) {
     console.warn("sending the text failed:", e);
     for (const sync of syncByFile.values()) sync.hash = null;
@@ -4271,6 +4275,7 @@ commands.bind({
   "edit.findInFiles": { run: findInFiles, enabled: () => project.kind !== "scratch" },
   "edit.definition": () => goToDefinition(),
   "edit.uses": findUses,
+  "edit.parameters": () => language.signature.show(view),
   "edit.rename": renameUses,
   "edit.goToHeading": chooseHeading,
   "edit.sectionUp": () => sectionOf().then((section) => moveSectionBy(section, -1)),

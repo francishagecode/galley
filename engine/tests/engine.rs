@@ -1393,3 +1393,87 @@ fn exports_the_file_asked_for_and_nothing_of_another_project() {
     assert!(export(&b, "main.typ", "b.svg").is_err());
     assert!(!Path::new(&b.path("b.svg")).exists());
 }
+
+#[test]
+fn says_what_a_call_takes() {
+    let lib = "#let note(body, color: red, ..rest) = body\n#let big = text.with(size: 20pt)\n";
+    // Each call has its cursor at "|"; they're compiled without it.
+    let calls = [
+        "#rect(|)",
+        "#rect(width: 1|cm, [a])",
+        "#place(top, |[a], dx: 1pt)",
+        "#set text(|)",
+        "#note(|)",
+        "#note([a], [b], |1)",
+        "#note([a], color: blu|e)",
+        "#mine(1, |2)",
+        "#calc.pow(2, |3)",
+        "#table(table.cell(|)[a])",
+        "$ sqrt(|2) $",
+        "#rect([in te|xt])",
+        "#rect(calc.max(1, |2) * 1pt)",
+        "#rect()|",
+        "#unknown(|)",
+        "#(1, 2).map(|x => x)",
+    ];
+    let head = "// Größe\n#import \"lib.typ\": note, big\n#let mine(x, (y, z), size: 2pt) = none\n";
+    let text = format!("{head}{}\n", calls.join("\n\n"));
+    let p = Project::new(&[("main.typ", &text.replace('|', "")), ("lib.typ", lib)]);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+
+    let mut answers = vec![];
+    for (i, _) in calls.iter().enumerate() {
+        let before = text.split('|').take(i + 1).collect::<String>();
+        let offset = before.encode_utf16().count();
+        let r = call(
+            &engine,
+            "signature",
+            json!({ "path": p.path("main.typ"), "offsetUtf16": offset }),
+        );
+        let params = r["params"].as_array().cloned().unwrap_or_default();
+        let active = r["active"].as_u64().map(|i| params[i as usize].clone());
+        let label = active.map(|param| param["label"].as_str().unwrap().to_string());
+        answers.push((r["name"].as_str().map(str::to_string), params.len(), label));
+        if i == 1 {
+            let width = &params[r["active"].as_u64().unwrap() as usize];
+            assert_eq!(width["takes"], "relative length | auto");
+            assert_eq!(
+                width["docs"],
+                "The rectangle's width, relative to its parent container."
+            );
+            let line = "#rect(width: 1cm, [a])";
+            let start = utf16_offset(&text.replace('|', ""), line);
+            assert_eq!(r["from"], start + 5);
+            assert_eq!(r["to"], start + line.len() as u32);
+        }
+    }
+    let brief: Vec<String> = answers
+        .iter()
+        .map(|(name, params, active)| {
+            let name = name.as_deref().unwrap_or("-");
+            format!("{name} {params} {}", active.as_deref().unwrap_or("-"))
+        })
+        .collect();
+    assert_eq!(
+        brief,
+        [
+            "rect 8 body",
+            "rect 8 width: auto",
+            "place 7 body",
+            "text 33 -",
+            "note 3 body",
+            "note 3 ..rest",
+            "note 3 color: rgb(\"#ff4136\")",
+            "mine 3 (y, z)",
+            "calc.pow 2 exponent",
+            "table.cell 10 body",
+            "sqrt 1 radicand",
+            "- 0 -",
+            "calc.max 1 ..values",
+            "- 0 -",
+            "- 0 -",
+            "- 0 -",
+        ]
+    );
+}

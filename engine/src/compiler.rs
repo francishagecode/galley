@@ -22,7 +22,7 @@ use typst_layout::PagedDocument;
 
 use crate::typst_world::{untitled_id, EditorWorld, Package, ProjectOptions, SharedAssets};
 use crate::visual::{self, ImageOp, Target};
-use crate::{export, ide, names, Shared};
+use crate::{export, ide, names, signature, Shared};
 
 /// Work the compile thread hands off to another thread, so a long export
 /// doesn't hold up the live preview.
@@ -358,6 +358,10 @@ impl Compiler {
                 let (world, source) = self.source(a.path.as_deref())?;
                 let doc = self.document.as_deref();
                 json(ide::hover(world, doc, &source, a.offset_utf16))
+            }),
+            "signature" => parse(args).and_then(|a: CursorArgs| {
+                let (world, source) = self.source(a.path.as_deref())?;
+                json(signature::signature(world, &source, a.offset_utf16))
             }),
             "find_definition" => parse(args).and_then(|a: CursorArgs| {
                 let (world, source) = self.source(a.path.as_deref())?;

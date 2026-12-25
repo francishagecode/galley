@@ -260,6 +260,12 @@ const PAGES = [
             control: "switch",
           },
           {
+            key: "parameterHints",
+            title: "Explain parameters",
+            description: "What a function takes, while you write a call.",
+            control: "switch",
+          },
+          {
             key: "vimKeys",
             title: "Vim keys",
             description:

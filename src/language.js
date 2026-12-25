@@ -8,6 +8,7 @@
 import { hoverTooltip } from "@codemirror/view";
 import { completionPlace, engineCompletions, knownCompletions } from "./typst-complete.js";
 import { h } from "./dom.js";
+import { signatureHints } from "./signature.js";
 
 /** How long to wait for the engine when there's a built-in list to offer. */
 const PATIENCE = 250;
@@ -16,9 +17,9 @@ const PATIENCE = 250;
  * `invoke` calls the engine; `caughtUp(ms)` resolves to whether it has the
  * editor's text, waiting up to that long; `path()` is the file in the editor
  * (null for the untitled document), and `hovers()` whether to say what's
- * under the pointer.
+ * under the pointer, and `hints()` what a function takes while it's written.
  */
-export function createLanguage({ invoke, caughtUp, path, hovers }) {
+export function createLanguage({ invoke, caughtUp, path, hovers, hints }) {
   async function ask(command, offset, args = {}, patience = 5000) {
     const file = path();
     if (!(await caughtUp(patience)) || file !== path()) return null;
@@ -64,9 +65,15 @@ export function createLanguage({ invoke, caughtUp, path, hovers }) {
     { hoverTime: 450 },
   );
 
+  const signature = signatureHints({
+    ask: (offset) => ask("signature", offset, {}, 1500),
+    wanted: hints,
+  });
+
   return {
     complete,
     hover,
+    signature,
     /** Where the thing at `pos` is defined (see `definition` in engine/src/ide.rs). */
     definition: (pos) => ask("find_definition", pos),
     /** Everywhere the name or label at `pos` is used (see engine/src/names.rs). */

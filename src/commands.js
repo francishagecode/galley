@@ -41,6 +41,7 @@ const COMMAND_ROWS = [
   ["edit.findInFiles", "Find in All Files", "Edit", "workspace", "Mod+Shift+F"],
   ["edit.definition", "Go to Definition", "Go", "workspace", "F12"],
   ["edit.uses", "Find Uses of Name or Label…", "Go", "workspace", "Shift+F12"],
+  ["edit.parameters", "Show Parameters", "Edit", "text", "Mod+Shift+Space"],
   ["edit.goToHeading", "Go to Heading…", "Go", "workspace", "Mod+J"],
   ["edit.goToLine", "Go to Line…", "Go", "workspace", "Mod+Alt+G"],
   ["view.goToPage", "Go to Page…", "Go", "workspace", "Mod+Alt+P"],

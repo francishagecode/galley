@@ -31,6 +31,7 @@ export const DEFAULT_SETTINGS = {
   // Typing
   suggestWhileTyping: true,
   hoverInfo: true, // say what the thing under the pointer is
+  parameterHints: true, // say what a function takes while a call is written
   vimKeys: false,
   closeBrackets: true,
   continueLists: true,
