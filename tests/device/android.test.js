@@ -95,6 +95,14 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     await page.locator("body.phone:not(.booting)").waitFor({ timeout: 60_000 });
   }
 
+  /** Taps the text to write there; again, if Android takes too long over its keyboard. */
+  const writeAt = (line) =>
+    until("the keyboard", async () => {
+      await line.click();
+      await page.locator("body.writing.keyboard-open").waitFor({ timeout: 12_000 });
+      return true;
+    });
+
   /** Asks the app for something, like another app would. */
   const start = (args) => shell(`am start -W -n ${ACTIVITY} ${args}`);
 
@@ -234,8 +242,7 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
       const dialog = page.locator("dialog[open]", { hasText: "Clone a repository" });
       await dialog.locator("input").first().fill(server.url);
       await dialog.getByRole("button", { name: "Clone", exact: true }).click();
-      await page.locator(".cm-line", { hasText: "From afar" }).click();
-      await page.locator("body.keyboard-open").waitFor();
+      await writeAt(page.locator(".cm-line", { hasText: "From afar" }));
       shell("input text Nearer");
       await page.locator(".cm-line", { hasText: "Nearer" }).waitFor();
       await button("More").first().click();
@@ -361,8 +368,7 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
   step("everything's there after a restart, and can be undone", async () => {
     const line = (text) => page.locator(".cm-line", { hasText: text });
     await page.getByRole("tab", { name: "Write" }).click();
-    await line("The water").click();
-    await page.locator("body.keyboard-open").waitFor();
+    await writeAt(line("The water"));
     shell("input text Always");
     await line("Always").waitFor();
     await restart();
