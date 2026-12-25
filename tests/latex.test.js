@@ -117,6 +117,8 @@ test("Markdown and LaTeX are told from Typst and from code", () => {
       "## Sub",
       "**In** Typst:\r\n\r\n```typ\r\n#set text(red)\r\n```",
       "a **b** at https://x.y/z#top(1)",
+      "Use \\(n\\) here:\n\n```python\n# 50% \\n\n```",
+      "so `f(x)` is \\(x^2\\)",
     ],
     latex: [
       ...["\\section{A}", "so \\(x^2\\) is", "\\begin{itemize}", "$\\alpha$", "\\[ a \\]"],
@@ -143,4 +145,60 @@ test("Markdown and LaTeX are told from Typst and from code", () => {
   }
   assert.equal(isTexMath("\\frac{a}{b}"), true);
   assert.equal(isTexMath("a \\ b/c"), false);
+});
+
+test("the author's own commands are written out, but not in code", () => {
+  const paper = [
+    "\\newcommand{\\R}{\\mathbb{R}}",
+    "% \\newcommand{\\R}{wrong}",
+    "\\newcommand{\\norm}[1]{\\lVert #1 \\rVert}",
+    "\\newcommand{\\pair}[2][0]{(#1, #2)}",
+    "\\DeclareMathOperator{\\Hom}{Hom}",
+    "\\def\\sq#1{#1^2}",
+    "\\newcommand{\\app}{\\textsc{Galley}\\xspace}",
+    "\\begin{document}",
+    "In \\app: $\\norm{\\norm{x}} \\in \\R$, $\\pair{a} \\pair[b]{c}$, $\\Hom + \\sq y$, \\verb|\\R|",
+    "\\end{document}",
+  ].join("\n");
+  const { text, failed } = latexToTypst(paper);
+  assert.equal(
+    text.trim(),
+    'In #smallcaps[Galley]: $|| || x || || in RR$, $(0, a)(b, c)$, $op("Hom") + y^2$, `\\R`',
+  );
+  assert.equal(failed, 0);
+  // Ones that go around in circles come to an end.
+  assert.match(typst("\\newcommand{\\aa}{\\bb}\\newcommand{\\bb}{\\aa} \\bb end"), /end$/);
+});
+
+test("formulas have what tex2typst doesn't know, and what's left is counted", () => {
+  assert.equal(typst("$x \\mbox{ if } \\bm{y}$"), '$x " if " bold(y)$');
+  assert.equal(typst("$\\big( \\check{a+b} \\Big)$"), "$(caron(a + b))$");
+  assert.equal(typst("$\\phantom{x}y \\Box$"), "$#hide($x$) y □$");
+  assert.equal(latexToTypst("$\\foo{x}$").failed, 1);
+});
+
+test("what's referred to has numbers, and names once", () => {
+  const paper =
+    "\\section{A}\\label{s}\n\\begin{align}a \\label{e:1}\\\\ b \\label{e:2}\\end{align}\n";
+  assert.equal(
+    typst(`${paper}Section~\\ref{s}, \\ref{s}, \\eqref{e:2}`),
+    '#set heading(numbering: "1.1")\n#set math.equation(numbering: "(1)")\n\n' +
+      "= A <s>\n\n$ a $ <e:1>\n\n$ b $ <e:2>\nSection~@s[], @s, @e:2",
+  );
+  assert.ok(!typst(paper).includes("#set"));
+  assert.equal(typst("\\bibliography{a,b.bib}"), '#bibliography(("a.bib", "b.bib"))');
+});
+
+test("calls end where they did, and rows are as long as the others", () => {
+  assert.equal(typst("\\textsc{Sat}(x) \\textsc{a}. b"), "#smallcaps[Sat];(x) #smallcaps[a]. b");
+  const table = typst(
+    "\\begin{tabular}{lll}a & b & c \\\\ \\hline\n[x] \\\\ \\multicolumn{2}{l}{y}\\end{tabular}",
+  );
+  assert.match(
+    table,
+    /\[a\], \[b\], \[c\],\n {2}\[\\?\[x\\?\]\], \[\], \[\],\n {2}table\.cell\(colspan: 2\)\[y\], \[\],/,
+  );
+  const parts = "\\begin{subfigure}{1cm}a\\caption{A}\\label{f:a}\\end{subfigure}";
+  const figure = typst(`\\begin{figure}${parts}${parts}\\caption{Both}\\end{figure}`);
+  assert.match(figure, /columns: 2,[^]*caption: \[A\],\n +\) <f:a>[^]*caption: \[Both\],\n\)$/);
 });

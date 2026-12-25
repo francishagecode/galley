@@ -1,7 +1,7 @@
 // Markdown and LaTeX as Typst, for what's pasted or selected. What does the work is
 // only loaded then.
 
-import { aroundCode, toTypst } from "./paste.js";
+import { aroundCode, call, settle, toTypst } from "./paste.js";
 
 // Commands and formulas that nothing but LaTeX has. What can be long has a limit, as
 // these are for any text that's pasted.
@@ -10,6 +10,8 @@ const LATEX = [
   /\\begin\{[a-z]+\*?\}/i,
   /\$[^$]{0,500}?\\[a-zA-Z]{2,}[^$]{0,500}\$/,
 ];
+const IN_LATEX_ONLY = /\\(?:begin|(?:sub)*section|chapter|item|cite\w*|ref|textbf|textit|emph|documentclass|usepackage)\b/; // prettier-ignore
+const CODE = /^[ \t]*`{3,}|(?<!`)`[^`'\n]+`(?!`)/m;
 // Typst has brackets like these too: "the king \[sic\]".
 const TEX_BRACKETS = /\\\(((?:[^\\]|\\[^()])+)\\\)|\\\[((?:[^\\]|\\[^[\]])+)\\\]/g;
 
@@ -31,7 +33,7 @@ const MARKDOWN = [
   /(?:^|\n[ \t]*\n)#{1,6} (?=[^\n]*[^\s#])[^\n]*(?:\n[ \t]*(?:\n|$)|$)/,
   /(?:^|[^*\\])\*\*(?=[^\s*])[^*\n]*[^\s*]\*\*(?!\*)/,
   /\[[^\]\n]{1,300}\]\((?:https?:|mailto:|\.{0,2}\/|#)[^)\s]*\)/,
-  /^\s*[-*+] \[[ xX]\] /m,
+  /^[ \t]*[-*+] \[[ xX]\] /m,
   /\|[^|\n]*\n[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$/m,
 ];
 
@@ -41,17 +43,18 @@ const ENOUGH = 50_000; // characters to tell by
 
 /** What `text` is written in: "markdown", "latex", or null when it's neither or unclear. */
 export function languageOf(text) {
-  const outside = text
-    .slice(0, ENOUGH)
-    .replace(/\r\n?/g, "\n")
-    .replace(/(`{3,})(?!`)[^]*?\1/g, "")
+  const start = text.slice(0, ENOUGH).replace(/\r\n?/g, "\n");
+  const outside = start
+    .replace(/(?<!`)(`{3,})(?!`)[^]*?\1/g, "")
     .replace(/`(?:[^`\n]|\n(?![ \t]*\n))*`/g, "")
     .replace(/\/\*[^]{0,2000}?\*\//g, "")
     .replace(/^[ \t]*\/\/.*$/gm, "");
   if (TYPST.some((it) => it.test(outside))) return null;
   if (MARKDOWN.some((it) => it.test(outside))) return "markdown";
-  if (LATEX.some((it) => it.test(outside))) return "latex";
-  return outside.matchAll(TEX_BRACKETS).some(isFormula) ? "latex" : null;
+  if (IN_LATEX_ONLY.test(outside)) return "latex";
+  const hasFormulas = LATEX.some((it) => it.test(outside)) || outside.matchAll(TEX_BRACKETS).some(isFormula); // prettier-ignore
+  // Chats write their formulas like LaTeX, and their code like Markdown.
+  return hasFormulas ? (CODE.test(start) ? "markdown" : "latex") : null;
 }
 
 /** Whether `html` has formulas that say what they are in TeX. */
@@ -68,15 +71,19 @@ function placeholders() {
   const pieces = [];
   return {
     put: (typst) => `\ue000${pieces.push(typst) - 1}\ue001`,
-    fill: (text) =>
-      aroundCode(text, (it) =>
-        it
-          .replace(/[ \t]*\ue000(\d+)\ue001/g, (whole, i) => {
-            const piece = pieces[i];
-            return (piece.startsWith("\n") ? "" : /^[ \t]*/.exec(whole)[0]) + piece;
-          })
-          .replace(/\n{3,}/g, "\n\n"),
-      ).trim(),
+    fill(text) {
+      const filled = text.replace(/([ \t]*)\ue000(\d+)\ue001/g, (_, space, i, at) => {
+        const piece = pieces[i];
+        if (!piece.startsWith("\n")) return space + piece;
+        // One by itself stays in the item of the list that it's in.
+        const line = text.slice(text.lastIndexOf("\n", at - 1) + 1, at);
+        const [, before, mark] = /^([ \t]*)((?:[-+]|\d+\.) +)?/.exec(line + space);
+        const indent = before + (mark ? "  " : "");
+        return piece.replaceAll("\n", `\n${indent}`);
+      });
+      const tidy = (it) => it.replace(/(?<![ \t])[ \t]+(?=\n)/g, "").replace(/\n{3,}/g, "\n\n");
+      return settle(aroundCode(filled, tidy)).trim();
+    },
   };
 }
 
@@ -98,7 +105,7 @@ async function markdownToTypst(source) {
     if (bad) failed++;
     return held.put(display ? `\n${text}\n` : text);
   };
-  const extension = (name, level, starts, pattern) => ({
+  const extension = (name, level, starts, pattern, displayed = level === "block") => ({
     name,
     level,
     start: (src) => starts.exec(src)?.index,
@@ -106,7 +113,7 @@ async function markdownToTypst(source) {
       const match = pattern.exec(src);
       return match && { type: name, raw: match[0], tex: match[1] ?? match[2] };
     },
-    renderer: ({ tex }) => (level === "block" ? `<p>${math(tex, true)}</p>` : math(tex, false)),
+    renderer: ({ tex }) => (level === "block" ? `<p>${math(tex, true)}</p>` : math(tex, displayed)),
   });
   const marked = new Marked({
     gfm: true,
@@ -117,12 +124,14 @@ async function markdownToTypst(source) {
         /(?<=\n) {0,3}(?:\$\$|\\\[)/,
         /^ {0,3}(?:\$\$((?:(?!\$\$|\n[ \t]*\n)[^])+)\$\$|\\\[((?:(?!\\\]|\n[ \t]*\n)[^])+)\\\])[ \t]*(?:\n|$)/,
       ),
+      // With a space inside of them, these aren't just brackets. It goes on after other text.
+      extension("mathAfter", "inline", /\\\[/, /^\\\[(\s(?:(?!\\\]|\n[ \t]*\n)[^])+\s)\\\]/, true),
       // "$5 and $6" isn't a formula, nor is "$HOME/$USER".
       extension(
         "mathInline",
         "inline",
         /\$|\\\(/,
-        /^(?:\$\$?(?=\S)((?:\\[\s\S]|[^$\\])*?[^\s\\])\$\$?(?!\d|[A-Z]{2})|\\\(([\s\S]+?)\\\))/,
+        /^(?:\$\$?(?=\S)((?:\\[\s\S]|[^$\\])*?(?:\\[^\s]|[^\s\\]))\$\$?(?!\d|[A-Z]{2})|\\\(([\s\S]+?)\\\))/,
       ),
     ],
   });
@@ -144,7 +153,7 @@ async function markdownToTypst(source) {
     const typst = isHere
       ? `#image(${JSON.stringify(pathOf(from))}${about})`
       : `#link(${JSON.stringify(from)})[${alt.replace(/[[\]#*_$@<\\`]/g, "\\$&") || from}]`;
-    image.replaceWith(held.put(typst));
+    image.replaceWith(held.put(call(typst)));
   }
   const text = toTypst(body, { always: true });
   const kept = isAbout ? `/*\n${inner.replaceAll("*/", "* /")}\n*/\n\n` : "";

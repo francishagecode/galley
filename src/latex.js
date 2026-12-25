@@ -1,8 +1,9 @@
 // LaTeX as Typst: formulas by tex2typst, and around them the commands and environments
 // that make up most of a paper. What isn't known stays, in a comment.
 
-import { tex2typst } from "tex2typst";
-import { aroundCode, escapeMarkup } from "./paste.js";
+import { symbolMap, tex2typst } from "tex2typst";
+import { forTex2typst, fromTex2typst, withOwnMacros } from "./latex-macros.js";
+import { aroundCode, call, escapeMarkup, settle } from "./paste.js";
 
 const MATH_BLOCKS =
   "equation|displaymath|math|align|alignat|flalign|gather|multline|eqnarray|dmath|split";
@@ -35,17 +36,49 @@ function withoutComments(source, all = false) {
   });
 }
 
+const OPERATORS = new Set(
+  "arccos arcsin arctan arg cos cosh cot coth csc deg det dim exp gcd hom inf ker lg lim liminf limsup ln log max min Pr sec sin sinh sup tan tanh".split(" "), // prettier-ignore
+);
+const known = new Map();
+
+/** Whether tex2typst does more with a command than leave out its backslash. */
+function isKnown(name) {
+  if (symbolMap.has(name) || OPERATORS.has(name)) return true;
+  if (!known.has(name)) {
+    let typst = "";
+    try {
+      typst = tex2typst(`\\${name}{a}{b}`);
+    } catch {
+      // It needs something else after it.
+    }
+    known.set(name, !new RegExp(`^${name}\\b`).test(typst));
+  }
+  return known.get(name);
+}
+
 /**
  * A formula: `{ typst, label, failed }`, without the `$`s. `label` is what LaTeX called
  * it, or null. If it can't be read, `typst` is a string that shows it as it was.
  */
 export function formula(tex) {
   let label = null;
-  let source = withoutComments(tex, true)
-    .replace(/\\label\s*\{([^{}]*)\}/g, (_, name) => ((label ??= labelName(name)), ""))
-    .replace(/\\(?:nonumber|notag|displaystyle|textstyle|limits|nolimits)(?![a-zA-Z])/g, "")
-    .replace(/\\tag\*?\s*\{[^{}]*\}/g, "")
+  let isStrange = false;
+  const named = withoutComments(tex, true).replace(
+    /\\label\s*\{([^{}]*)\}/g,
+    (_, name) => ((label ??= labelName(name)), ""),
+  );
+  let source = forTex2typst(named)
     .replace(new RegExp(`\\\\(begin|end)\\{(?:${MATH_BLOCKS})\\*?\\}(?:\\{[^{}]*\\})?`, "g"), "")
+    .replace(
+      /\\operatorname(\*?)\s*\{([^{}]*)\}/g,
+      (_, star, name) => `\\operatorname${star}{${name.replace(/\\[,;:! ]/g, " ")}}`,
+    ) // prettier-ignore
+    // By its name, as the author will know what it means.
+    .replace(/\\([a-zA-Z]+)/g, (it, name) => {
+      if (isKnown(name)) return it;
+      isStrange = true;
+      return `\\operatorname{${name}}`;
+    })
     .trim();
   // Wikipedia has each of them in braces.
   const inner = /^\{([\s\S]*)\}$/.exec(source)?.[1];
@@ -54,7 +87,7 @@ export function formula(tex) {
     // Lines and alignment are only for aligned blocks there.
     const lines = /\\\\|(?<!\\)&/.test(source.replace(/\\begin[\s\S]*\\end/g, ""));
     const whole = lines ? `\\begin{aligned}${source}\\end{aligned}` : source.trim();
-    return { typst: tex2typst(whole).trim(), label, failed: false };
+    return { typst: fromTex2typst(tex2typst(whole).trim()), label, failed: isStrange };
   } catch {
     return { typst: `"${source.replace(/[\\"]/g, "\\$&")}"`, label, failed: true };
   }
@@ -91,7 +124,7 @@ function prose(names, given) {
   return all
     .map((name, i) => {
       const after = i === all.length - 1 && given.at(-1);
-      return `#cite(<${name}>, form: "prose"${after ? `, supplement: [${after}]` : ""})`;
+      return call(`#cite(<${name}>, form: "prose"${after ? `, supplement: [${after}]` : ""})`);
     })
     .join(" ");
 }
@@ -103,7 +136,7 @@ function image(file, given) {
   const [, part, length] = LENGTH.exec(given.at(-1) ?? "") ?? [];
   const share = part === undefined ? null : Number(part || 1) * 100;
   const width = share ? `${Number(share.toFixed(1))}%` : length?.replace(/\s/g, "");
-  return `#image("${file}"${width ? `, width: ${width}` : ""})`;
+  return call(`#image("${file}"${width ? `, width: ${width}` : ""})`);
 }
 
 /** `text` indented by `by`, but for its first line. */
@@ -115,9 +148,9 @@ const marked = (mark, name) => (it, inWord) => {
   const [, before, text, after] = /^(\s*)([^]*?)(\s*)$/.exec(it);
   if (!text) return it;
   const isPlain = !(inWord && !after) && !text.includes("\n\n") && !text.startsWith(mark);
-  return before + (isPlain ? `${mark}${text}${mark}` : `#${name}[${text}]`) + after;
+  return before + (isPlain ? `${mark}${text}${mark}` : call(`#${name}[${text}]`)) + after;
 };
-const called = (call) => (it) => `#${call}[${it}]`;
+const called = (name) => (it) => call(`#${name}[${it}]`);
 const heading = (level) => (it) => `\n${"=".repeat(level)} ${it.trim().replace(/\s+/g, " ")}`;
 
 // Commands with one argument, which is text itself.
@@ -146,14 +179,17 @@ const SWITCHES = {
 // Those whose argument is a name, an address or the like.
 const NAMED = {
   ...{ cite: citation, citep: citation, parencite: citation, autocite: citation },
-  ...{ citet: prose, textcite: prose, footcite: (...it) => `#footnote[${citation(...it)}]` },
+  ...{ citet: prose, textcite: prose, footcite: (...it) => call(`#footnote[${citation(...it)}]`) },
   ...{ ref: reference, eqref: reference, autoref: reference, cref: references, Cref: references },
   label: (name) => ` <${labelName(name)}>`,
-  url: (url) => (/^https?:\/\/\S+$/.test(url) ? url : `#link("${url}")`),
+  url: (url) => (/^https?:\/\/\S+$/.test(url) ? url : call(`#link("${url}")`)),
   includegraphics: image,
-  texttt: (it) => (it.includes("`") ? `#raw("${it}")` : `\`${it}\``),
+  texttt: (it) => (it.includes("`") ? call(`#raw("${it}")`) : `\`${it}\``),
   input: (file) => `#include "${file.replace(/\.tex$/, "")}.typ"`,
-  bibliography: (files) => `#bibliography(${files.split(",").map((it) => `"${it.trim().replace(/(\.bib)?$/, ".bib")}"`).join(", ")})`, // prettier-ignore
+  bibliography(files) {
+    const names = files.split(",").map((it) => `"${it.trim().replace(/(\.bib)?$/, ".bib")}"`);
+    return `#bibliography(${names.length > 1 ? `(${names.join(", ")})` : names[0]})`;
+  },
 };
 NAMED.include = NAMED.input;
 NAMED.addbibresource = NAMED.bibliography;
@@ -165,7 +201,13 @@ const ALONE = {
   ...{ newpage: "#pagebreak()", clearpage: "#pagebreak()", pagebreak: "#pagebreak()" },
   and: ", ", // between authors
   ...{ newline: " \\\n", linebreak: " \\\n", tableofcontents: "#outline()", S: "§" },
-  ...{ quad: "#h(1em)", qquad: "#h(2em)", par: "\n\n", textendash: "--", textemdash: "---" },
+  ...{
+    quad: call("#h(1em)"),
+    qquad: call("#h(2em)"),
+    par: "\n\n",
+    textendash: "--",
+    textemdash: "---",
+  },
   ...{ ss: "ß", ae: "æ", AE: "Æ", oe: "œ", OE: "Œ", o: "ø", O: "Ø", aa: "å", AA: "Å", l: "ł" },
 };
 
@@ -271,7 +313,10 @@ class Reader {
         // By itself at the end of a line, it only keeps the line's end from being a space.
         const said = match[1].trim();
         const isLast = this.at === this.source.length && !match[2];
-        if (said) put(isLast ? `/* ${said.replaceAll("*/", "* /")} */` : `// ${said}\n`);
+        // An address would go on in the comment.
+        const space = /\S$/.test(plain || (out.at(-1) ?? "")) ? " " : "";
+        if (said && isLast) put(`${space}/* ${said.replaceAll("*/", "* /")} */`);
+        else if (said) put(`// ${said}\n`);
       } else if ((match = this.take(/``([\s\S]*?)''/y))) {
         put(`"${this.read(match[1])}"`);
       } else if ((match = this.take(/`([^`'\n]*)'/y))) {
@@ -313,6 +358,8 @@ class Reader {
 
   accent(kind) {
     const on = this.group() ?? this.take(/\s*(\\?[a-zA-Z])/y)?.[1] ?? "";
+    if (!on && kind === "^") return "^";
+    if (!on && kind === "~") return "\\~";
     const [letter = "", ...rest] = on.replace(/^\\(?=[ij]$)/, "");
     return `${letter}${letter && ACCENTS[kind]}`.normalize("NFC") + rest.join("");
   }
@@ -346,7 +393,7 @@ class Reader {
     }
     if (name === "href") {
       const url = (this.group() ?? "").replace(/\\([_#%&])/g, "$1");
-      return `#link("${url}")[${this.read(this.group() ?? "")}]`;
+      return call(`#link("${url}")[${this.read(this.group() ?? "")}]`);
     }
     if (name === "verb") {
       const mark = this.source[this.at];
@@ -369,16 +416,22 @@ class Reader {
   notJoined(said) {
     const next = this.source.slice(this.at, this.at + 3);
     if (!/^(?:[.:]*[\p{L}\p{N}_-]|\[)/u.test(next)) return said;
-    const call = said.replace(/@([^\s@[\]]+)$/, "#ref(<$1>)");
-    return call !== said && /^[.[]/.test(next) ? `${call};` : call;
+    return said.replace(/@([^\s@[\]]+)$/, (_, name) => call(`#ref(<${name}>)`));
   }
 
   environment(name) {
     const end = this.endOf(name);
-    const inner = this.source.slice(this.at, end.from);
+    let inner = this.source.slice(this.at, end.from);
     this.at = end.to;
     const kind = name.replace("*", "");
-    if (isMathBlock.test(name)) return this.math(`\\begin{${kind}}${inner}\\end{${kind}}`, true);
+    if (isMathBlock.test(name)) {
+      // Only a whole formula can have a label, so that's what each line with one is then.
+      if ((inner.match(/\\label\b/g) ?? []).length > 1) {
+        const lines = split(inner, /\\\\(?:\s*\[[^\]]*\])?/y).filter((it) => it.trim());
+        return lines.map((it) => this.math(it.replace(/(?<!\\)&/g, " "), true)).join("");
+      }
+      return this.math(`\\begin{${kind}}${inner}\\end{${kind}}`, true);
+    }
     if (/^(?:verbatim|lstlisting|minted|alltt)$/.test(kind)) {
       const [, options, code] = /^((?:\s*\[[^\]]*\]|\{[^}]*\})*)[ \t]*\n?([\s\S]*?)\s*$/.exec(
         inner,
@@ -391,8 +444,15 @@ class Reader {
     }
     if (kind === "comment") return `\n/*${inner.replaceAll("*/", "* /")}*/\n`;
     if (/^(?:itemize|enumerate|description)$/.test(kind)) return this.list(kind, inner);
+    if (kind === "longtable" && /\\caption\b/.test(inner)) {
+      return this.figure(`\\begin{tabular}${inner}\\end{tabular}`);
+    }
     if (/^(?:tabular|tabularx|tabulary|longtable)$/.test(kind)) return `#${this.table(inner)}`;
-    if (/^(?:figure|table|wrapfigure)$/.test(kind)) return this.figure(inner);
+    if (/^(?:sub)?(?:figure|table)$|^wrapfigure$/.test(kind)) return this.figure(inner);
+    if (kind === "minipage") {
+      inner = inner.replace(/^\s*(?:\[[^\]]*\])*\s*\{[^}]*\}/, "");
+      return /\\caption\b/.test(inner) ? this.figure(inner) : `\n\n${this.read(inner).trim()}\n\n`;
+    }
     const text = this.read(inner.replace(/^\s*\[[^\]]*\]/, "")).trim();
     if (kind === "document") return text;
     if (kind === "center") return `\n#align(center)${content(text)}\n`;
@@ -421,9 +481,7 @@ class Reader {
       const [, term, said] = /^\s*(?:\[([^\]]*)\])?([\s\S]*)$/.exec(item);
       // A list within it needs no line between.
       const text = indented(
-        this.read(said)
-          .trim()
-          .replace(/\n\s*\n(?=[-+/] )/g, "\n"),
+        aroundCode(this.read(said).trim(), (it) => it.replace(/\n\s*\n(?=[-+/] )/g, "\n")),
       );
       if (kind === "description") return `/ ${this.read(term ?? "").trim()}: ${text}`;
       return `${kind === "enumerate" ? "+" : "-"} ${text}`;
@@ -443,12 +501,22 @@ class Reader {
     const aligned = [...kinds.replace(/\{[^{}]*\}/g, "").matchAll(/[lcrpmbXLCR]/g)];
     const ALIGN = { l: "left", c: "center", r: "right", L: "left", C: "center", R: "right" };
     const align = aligned.map(([it]) => ALIGN[it] ?? "left");
-    const rules = /\\(?:hline|toprule|midrule|bottomrule)(?![a-zA-Z])|\\c(?:line|midrule)(?:\([^)]*\))?\s*\{[^}]*\}/g; // prettier-ignore
-    const rows = split(inner.slice(reader.at).replace(rules, ""), /\\\\(?:\s*\[[^\]]*\])?/y)
+    const rules = /\\(?:hline|toprule|midrule|bottomrule)(?![a-zA-Z])|\\c(?:line|midrule)(?:\([^)]*\))?\s*\{[^}]*\}|\\end(?:first|last)?(?:head|foot)(?![a-zA-Z])/g; // prettier-ignore
+    // The braces keep a "[" in the row from being how much space goes before it.
+    const rows = split(inner.slice(reader.at).replace(rules, "{}"), /\\\\(?:\s*\[[^\]]*\])?/y)
       .map((row) => split(row, /&/y).map((cell) => this.cell(cell)))
       .filter((row) => row.some((cell) => cell !== "[]"));
-    const lines = rows.map((row) => `  ${row.join(", ")},\n`);
-    const columns = align.length || Math.max(1, ...rows.map((row) => row.length));
+    const widthOf = (row) =>
+      row.reduce(
+        (sum, cell) => sum + Number(/^table\.cell\(colspan: (\d+)/.exec(cell)?.[1] ?? 1),
+        0,
+      );
+    const columns = align.length || Math.max(1, ...rows.map(widthOf));
+    // Short rows are filled up, or the next one would go on in them.
+    const lines = rows.map((row) => {
+      const rest = Math.max(0, columns - widthOf(row));
+      return `  ${[...row, ...Array(rest).fill("[]")].join(", ")},\n`;
+    });
     const how = align.length > 1 ? `  align: (${align.join(", ")}),\n` : "";
     return `table(\n  columns: ${columns},\n${how}${lines.join("")})`;
   }
@@ -465,14 +533,34 @@ class Reader {
     let label = null;
     const body = new Reader(inner.replace(/^\s*(?:\[[^\]]*\])?(?:\{[^}]*\})*/, ""));
     let rest = "";
+    const parts = [];
     while (body.at < body.source.length) {
-      if (body.take(/\\caption(?:\s*\[[^\]]*\])?(?=\s*\{)/y)) caption = this.read(body.group());
+      const [, part] = body.take(/\\begin\s*\{(subfigure|subtable|minipage)\}/y) ?? [];
+      if (part) {
+        parts.push(this.read(`\\begin{${part}}${body.source.slice(body.at, body.endOf(part).to)}`));
+        body.at = body.endOf(part).to;
+      } else if (body.take(/\\caption(?:\s*\[[^\]]*\])?(?=\s*\{)/y))
+        caption = this.read(body.group());
       else if (body.take(/\\label(?=\s*\{)/y)) label = labelName(body.group());
       else rest += body.source[body.at++];
     }
-    const said = this.read(rest).trim();
+    if (parts.length > 1) {
+      const cells = parts.map((it) => `  [\n    ${indented(it.trim(), "    ")}\n  ],\n`).join("");
+      rest = `${rest.trim()}\ue003`;
+      parts.splice(
+        0,
+        parts.length,
+        `#grid(\n  columns: ${parts.length},\n  gutter: 1em,\n${cells})`,
+      );
+    } else if (parts.length) rest += "\ue003";
+    const said = this.read(rest)
+      .replace("\ue003", () => parts[0])
+      .trim()
+      .replace(/\ue002$/, "");
+    // Only what's in it has captions.
+    if (parts.length && caption === null && label === null && !this.read(rest.replace("\ue003", "")).trim()) return `\n${said}\n`; // prettier-ignore
     // One call by itself is an argument as it is.
-    const isCall = /^#(?:image|table)\([\s\S]*\)$/.test(said) && !/\n(?:#|\S.*\n#)/.test(said);
+    const isCall = /^#(?:image|table|grid)\([\s\S]*\)$/.test(said) && !/\n(?:#|\S.*\n#)/.test(said);
     const it = isCall ? indented(said.slice(1)) : content(said).replace(/\n/g, "\n  ");
     const words = caption === null ? "" : `  caption: [${caption.trim()}],\n`;
     return `\n#figure(\n  ${it},\n${words})${label ? ` <${label}>` : ""}\n`;
@@ -502,13 +590,26 @@ function split(source, pattern) {
   return parts;
 }
 
+// Typst has "Figure" in front of a reference by itself, unless it's given something else.
+const AFTER_ITS_NAME =
+  /((?:\b(?:fig(?:ure|s|\.)?|figs\.|tab(?:le|\.)|sec(?:tion|s\.|\.)|eqn?s?\.?|equation|chapter|chap\.|appendix|abb(?:ildung|\.)|tabelle|abschnitt|kapitel|gleichung|gl\.|tableau|chapitre)(?:e?s|n|en)?|§)(?:~| )\(?)(@[\p{L}\p{N}_:.-]*[\p{L}\p{N}_-])(?!\[)/giu;
+
+/** What has numbers in LaTeX, and needs them here for the references to it in `typst`. */
+function numbering(typst) {
+  const referred = new Set([...typst.matchAll(/(?:@|#ref\(<)([\p{L}\p{N}_:.-]*[\p{L}\p{N}_-])/gu)].map(([, name]) => name)); // prettier-ignore
+  const isReferred = (label) => [...typst.matchAll(label)].some(([, name]) => referred.has(name));
+  const headings = isReferred(/^=+ .*<([^<>\s]+)>$/gm) ? '#set heading(numbering: "1.1")\n' : "";
+  const formulas = isReferred(/\$ <([^<>\s]+)>/g) ? '#set math.equation(numbering: "(1)")\n' : "";
+  return headings || formulas ? `${headings}${formulas}\n` : "";
+}
+
 /** `source` in Typst, as `{ text, failed }`, with how many formulas couldn't be read. */
 export function latexToTypst(source) {
   source = source.replace(/\r\n?/g, "\n");
   const body = /\\begin\s*\{document\}([\s\S]*?)(?:\\end\s*\{document\}|$)/.exec(source);
   // The title is given before the document begins.
   const before = body ? withoutComments(source.slice(0, body.index), true) : "";
-  const reader = new Reader(withoutComments(body ? body[1] : source));
+  const reader = new Reader(withoutComments(withOwnMacros(body ? body[1] : source, before)));
   let head = "";
   for (const name of ["title", "author", "date"]) {
     const given = new RegExp(`\\\\${name}(?=\\s*\\{)`, "y");
@@ -518,7 +619,8 @@ export function latexToTypst(source) {
       if (part.take(given)) head += `${AROUND[name](reader.read(part.group()))}\n`;
     }
   }
-  const text = aroundCode(`${head}${reader.text()}`, (it) =>
+  const typst = settle(`${head}${reader.text()}`).replace(AFTER_ITS_NAME, "$1$2[]");
+  const text = aroundCode(`${numbering(typst)}${typst}`, (it) =>
     it.replace(/(?<![ \t])[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n"),
   );
   // The space around it is as it was.

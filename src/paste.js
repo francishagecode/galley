@@ -36,7 +36,17 @@ export function escapeMarkup(text) {
   });
 }
 
-const CODE_BLOCK = /^[ \t]*(`{3,})(?!`)[\s\S]*?^[ \t]*\1(?!`)/gm;
+// Stands after a call until what follows it is known.
+const CALL_END = "\ue002";
+
+/** `typst`, a call in the text, which `settle` keeps from taking in what's after it. */
+export const call = (typst) => typst + CALL_END;
+
+/** Ends the calls in `text` that would go on otherwise: `#emph[a];(b)`. */
+export const settle = (text) =>
+  text.replace(/\ue002(?=[([]|\.\p{L})/gu, ";").replaceAll(CALL_END, "");
+
+const CODE_BLOCK = /(?<!`)(`{3,})[^]*?\1/g;
 
 /** `text`, Typst, with `change` done to what's between its blocks of code. */
 export function aroundCode(text, change) {
@@ -77,7 +87,7 @@ function join(pieces) {
       after || (typeof next === "string" ? next : (next?.before ?? "") + (next?.text ?? ""));
     const touches = /[\p{L}\p{N}]$/u.test(out + before) || /^[\p{L}\p{N}]/u.test(following);
     const marked = mark && !touches && !text.includes("\n\n");
-    out += before + (marked ? `${mark}${text}${mark}` : `#${name}[${text}]`) + after;
+    out += before + (marked ? `${mark}${text}${mark}` : call(`#${name}[${text}]`)) + after;
   });
   return out;
 }
@@ -93,7 +103,7 @@ function inline(nodes, marks = {}) {
       if (tag === "CODE" || tag === "KBD" || tag === "SAMP" || tag === "TT") {
         const code = node.textContent;
         if (!code.trim()) return code;
-        return /`|\n/.test(code) ? `#raw(${quoted(code)})` : `\`${code}\``;
+        return /`|\n/.test(code) ? call(`#raw(${quoted(code)})`) : `\`${code}\``;
       }
       const bold = !unstyled(node, "bold") && (/^(?:B|STRONG)$/.test(tag) || styled(node, "bold"));
       const italic = /^(?:I|EM|CITE|DFN)$/.test(tag) || styled(node, "italic");
@@ -107,10 +117,10 @@ function inline(nodes, marks = {}) {
         if (!/^(?:https?|mailto):/i.test(href)) return inner;
         const plain = node.textContent.trim();
         if (plain === href) return href;
-        return `#link(${quoted(href)})[${inner.trim()}]`;
+        return call(`#link(${quoted(href)})[${inner.trim()}]`);
       }
-      if (tag === "SUP") return `#super[${inner.trim()}]`;
-      if (tag === "SUB") return `#sub[${inner.trim()}]`;
+      if (tag === "SUP") return call(`#super[${inner.trim()}]`);
+      if (tag === "SUB") return call(`#sub[${inner.trim()}]`);
       if (tag === "U" || tag === "INS") return wrap(inner, null, "underline");
       if (tag === "S" || tag === "DEL" || tag === "STRIKE") return wrap(inner, null, "strike");
       let out = inner;
@@ -278,7 +288,7 @@ export function toTypst(body, { always = false } = {}) {
     /font-family:[^;]*(?:mono|courier|consolas|menlo)/i.test(node.getAttribute?.("style") ?? "");
   if (!always && outer.length === 1 && isCode(first)) return null;
   if (!always && !body.querySelector(RICH)) return null;
-  return blocks(outer).join("\n\n") || null;
+  return settle(blocks(outer).join("\n\n")) || null;
 }
 
 /**
