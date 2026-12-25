@@ -21,8 +21,9 @@ export const reveal = (path) => window.galley.reveal(path);
 export const paths = () => window.galley.paths();
 
 /**
- * Creates the folder `<parent>/<name>` holding `files` (relative path → text);
- * resolves to the folder. Rejects with a message if it already exists.
+ * Creates the folder `<parent>/<name>` holding `files` (relative path → text), or
+ * what the Typst Universe package named `template` starts projects with; resolves
+ * to the folder. Rejects with a message if it already exists.
  */
 export const createProject = (options) => window.galley.createProject(options);
 

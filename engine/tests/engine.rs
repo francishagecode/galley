@@ -1065,3 +1065,42 @@ fn lists_symbols_by_name() {
     assert!(named("arrow.r.long").is_some());
     assert_eq!(named("rocket"), Some(("🚀".into(), true)));
 }
+
+#[test]
+fn formats_a_document_or_a_part_of_it() {
+    let engine = Engine::new("galley-test");
+    let text = "= “Title”\n#let   f( a,b )=a+b\n#let   g( a,b )=a+b\nOne. Two.\n";
+    let format = |extra: Value| {
+        let mut args = json!({ "text": text, "width": 80, "indent": 2 });
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        call(&engine, "format_text", args)
+    };
+    let whole = format(json!({}));
+    assert_eq!(
+        whole["text"],
+        "= “Title”\n#let f(a, b) = a + b\n#let g(a, b) = a + b\nOne. Two.\n"
+    );
+    assert_eq!(whole["to"], text.encode_utf16().count());
+
+    let sentences = format(json!({ "wrap": "sentence" }));
+    assert!(sentences["text"]
+        .as_str()
+        .unwrap()
+        .ends_with("\nOne.\nTwo.\n"));
+
+    // Only the second function.
+    let at = text.encode_utf16().count() - "#let   g( a,b )=a+b\nOne. Two.\n".len();
+    let part = format(json!({ "range": [at + 2, at + 12] }));
+    let from = part["from"].as_u64().unwrap() as usize;
+    let to = part["to"].as_u64().unwrap() as usize;
+    assert!(from >= at && to <= at + 19, "{part}");
+    assert!(part["text"].as_str().unwrap().contains("g(a, b) = a + b"));
+
+    let broken = json!({ "text": "#let f( = ", "width": 80, "indent": 2 });
+    let error = engine
+        .invoke_blocking("format_text", &broken.to_string())
+        .unwrap_err();
+    assert!(error.contains("syntax errors"), "{error}");
+}

@@ -46,6 +46,7 @@ const COMMAND_ROWS = [
   ["edit.previousProblem", "Previous Problem", "Go", "workspace", "Shift+F8"],
   ["edit.back", "Go Back", "Go", "workspace", "Alt+ArrowLeft"],
   ["edit.forward", "Go Forward", "Go", "workspace", "Alt+ArrowRight"],
+  ["edit.format", "Format Document", "Edit", "workspace", "Alt+Shift+F"],
   ["edit.spelling", "Check Spelling…", "Edit", "workspace", "F7"],
   ["edit.comment", "Toggle Comment", "Edit", "text", "Mod+/"],
   ["edit.nextMatch", "Select Next Occurrence", "Edit", "text", "Mod+D"],

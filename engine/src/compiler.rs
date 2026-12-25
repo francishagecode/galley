@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use typst::diag::{Severity, SourceDiagnostic};
 use typst::introspection::PagedPosition;
 use typst::layout::{Abs, Frame, FrameItem, Point, Transform};
+use typst::syntax::package::PackageSpec;
 use typst::syntax::{DiagSpan, FileId, LinkedNode, Side, Source, Span, SyntaxKind, VirtualRoot};
 use typst::{World, WorldExt};
 use typst_bundle::Bundle;
@@ -254,6 +255,12 @@ impl Compiler {
             selection: Option<(u32, u32)>,
         }
         #[derive(Deserialize)]
+        struct PackageArgs {
+            /// Like "@preview/cetz:0.4.2".
+            spec: String,
+        }
+
+        #[derive(Deserialize)]
         struct IndexArgs {
             /// The file it was downloaded to.
             file: String,
@@ -337,6 +344,18 @@ impl Compiler {
                 .and_then(|(world, doc)| json(ide::outline(world, doc))),
             "count_words" => parse(args)
                 .and_then(|a: CountArgs| json(self.count_words(a.path.as_deref(), a.selection)?)),
+            // Where a package is on disk, once it's been downloaded.
+            "obtain_package" => match parse(args) {
+                Ok(PackageArgs { spec }) => {
+                    let assets = self.assets.clone();
+                    return Outcome::Detach(Box::new(move || {
+                        let spec: PackageSpec = spec.parse().map_err(|e| format!("{e}"))?;
+                        let root = assets.packages.obtain(&spec).map_err(|e| e.to_string())?;
+                        json(root.path())
+                    }));
+                }
+                Err(e) => Err(e),
+            },
             "list_symbols" => json(ide::symbols()),
             "set_package_index" => parse(args).and_then(|a: IndexArgs| {
                 let text = std::fs::read_to_string(&a.file).map_err(|e| e.to_string())?;

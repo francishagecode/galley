@@ -717,6 +717,34 @@ body.home-visible #app {
   stroke: var(--accent-text);
 }
 
+/* The one for all of Typst Universe's templates, below the others. */
+.template-card.is-wide {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  gap: 12px;
+  padding: 10px 14px;
+  text-align: left;
+}
+
+.template-card.is-wide .template-art:empty {
+  display: none;
+}
+
+.template-card.is-wide img {
+  display: block;
+  width: 48px;
+  max-height: 68px;
+  border-radius: 3px;
+  object-fit: contain;
+}
+
+.template-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
 .template-label {
   font-size: 13px;
   font-weight: 500;

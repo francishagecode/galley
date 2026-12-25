@@ -10,8 +10,8 @@
 //!   needs no locks, and nothing can block a compile halfway.
 //! - a **render pool** rasterizes preview pages, so loading page images never
 //!   delays the next compile.
-//! - exports and folder listings get a thread each: they're rare, and a
-//!   multi-second PDF export shouldn't hold up anything else.
+//! - exports, folder listings and formatting get a thread each: they're rare,
+//!   and a multi-second PDF export shouldn't hold up anything else.
 //! - a small **thumbnail pool** draws the project's images for the resources
 //!   panel, so a folder of big scans never delays the preview's pages.
 //!
@@ -20,6 +20,7 @@
 mod assets;
 mod compiler;
 mod export;
+mod format;
 mod ide;
 mod raster;
 mod typst_world;
@@ -135,15 +136,18 @@ impl Engine {
     /// Runs a command by name with JSON arguments (camelCase keys, as the
     /// frontend sends them); `reply` gets the JSON result.
     pub fn invoke(&self, command: String, args: String, reply: Reply) {
-        if command == "list_project_files" {
-            std::thread::spawn(move || {
-                let result = serde_json::from_str::<ListArgs>(&args)
-                    .map_err(|e| e.to_string())
-                    .and_then(|a| list_project_files(&a.root))
-                    .and_then(|files| serde_json::to_string(&files).map_err(|e| e.to_string()));
-                reply(result)
-            });
-            return;
+        // These don't need the world, so they don't wait for a compile.
+        match command.as_str() {
+            "list_project_files" => {
+                return aside(args, reply, |a: ListArgs| list_project_files(&a.root))
+            }
+            "format_text" => return aside(args, reply, format::format),
+            "typst_version" => {
+                return aside(args, reply, |_: serde::de::IgnoredAny| {
+                    Ok(typst::utils::version().raw())
+                })
+            }
+            _ => {}
         }
         if let Err(mpsc::SendError(job)) = self.jobs.send(Job {
             command,
@@ -219,6 +223,25 @@ impl Engine {
         );
         rx.recv().ok().flatten()
     }
+}
+
+/// Answers a command on a thread of its own.
+fn aside<A, R>(args: String, reply: Reply, run: fn(A) -> Result<R, String>)
+where
+    A: serde::de::DeserializeOwned + 'static,
+    R: Serialize + 'static,
+{
+    let work = move || {
+        let args = serde_json::from_str::<A>(&args).map_err(|e| e.to_string())?;
+        serde_json::to_string(&run(args)?).map_err(|e| e.to_string())
+    };
+    std::thread::Builder::new()
+        // For deeply nested documents, like the compile thread's.
+        .stack_size(32 << 20)
+        .spawn(move || {
+            reply(catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(crashed())))
+        })
+        .expect("failed to start a thread");
 }
 
 fn crashed() -> String {

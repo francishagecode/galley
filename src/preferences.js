@@ -31,6 +31,9 @@ export const DEFAULT_SETTINGS = {
   closeBrackets: true,
   continueLists: true,
   snippets: [], // the user's own: { name, text }
+  formatOnSave: false, // not when saving on its own
+  formatWidth: 80, // characters
+  formatWrap: "keep", // breaks in paragraphs: "keep" them, "fill" lines, or one per "sentence"
   spelling: false, // check it
   spellingLanguage: "", // a code like "en-GB"; "" for the system's
   spellingWords: "", // the user's own, which are right too
@@ -70,6 +73,7 @@ export const LIMITS = {
   lineHeight: [10, 26],
   tabSize: [1, 8],
   textWidth: [0, 200],
+  formatWidth: [40, 160],
   autosaveDelay: [500, 10_000],
   uiScale: [70, 160],
   sidebarWidth: [190, 520],
@@ -77,6 +81,7 @@ export const LIMITS = {
 
 /** What the settings with a few choices can be. Themes are checked where they're used. */
 const CHOICES = {
+  formatWrap: ["keep", "fill", "sentence"],
   ligatures: ["auto", "on", "off"],
   previewUpdate: ["typing", "pause", "save"],
   pageColors: ["paper", "dark", "always"],

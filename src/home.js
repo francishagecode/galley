@@ -3,7 +3,8 @@
 // Shown at launch when nothing was open, and on top of the open project when
 // asked for, with a way back to it.
 
-import { createProject, git, open, paths, projects, reveal, ask } from "./platform.js";
+import { pickPackage } from "./insert.js";
+import { ask, createProject, git, invoke, open, paths, projects, reveal } from "./platform.js";
 import { check, h } from "./dom.js";
 import { TEMPLATES } from "./templates.js";
 import { showContextMenu, fuzzyScore, timeAgo } from "./ui.js";
@@ -452,6 +453,51 @@ export function createHome({
       grid.appendChild(b);
     }
 
+    // One of the templates that come with packages: this card says which.
+    const universe = h("button", {
+      type: "button",
+      class: "template-card is-wide",
+      role: "radio",
+      "data-id": "universe",
+      on: { click: chooseFromUniverse },
+    });
+    grid.append(universe);
+
+    function describeUniverse(it, picture) {
+      universe.replaceChildren(
+        h("span", { class: "template-art" }, picture && h("img", { src: picture, alt: "" })),
+        h(
+          "span",
+          { class: "template-text" },
+          h("span", { class: "template-label" }, it?.name ?? "From Typst Universe…"),
+          h(
+            "span",
+            { class: "template-desc" },
+            it?.description ?? "Templates for journals, theses, slides and more, made by others",
+          ),
+        ),
+      );
+    }
+    describeUniverse(null);
+
+    async function chooseFromUniverse() {
+      errorEl.hidden = true;
+      try {
+        const packages = (await invoke("list_packages")).filter((it) => it.template);
+        const chosen = await pickPackage(packages, "Start from a template of Typst Universe…");
+        if (!chosen) return;
+        const { name, version, description } = chosen;
+        choose({ id: "universe", name, package: name });
+        describeUniverse({ name, description });
+        nameEl.focus();
+        const picture = await invoke("template_thumbnail", { name, version });
+        if (picture && template.package === name) describeUniverse({ name, description }, picture);
+      } catch (e) {
+        errorEl.textContent = e.message ?? String(e);
+        errorEl.hidden = false;
+      }
+    }
+
     function choose(t) {
       template = t;
       for (const b of grid.children) {
@@ -479,7 +525,8 @@ export function createHome({
       document.removeEventListener("keydown", onKey, true);
     }
     function onKey(e) {
-      if (e.key === "Escape") {
+      // Unless it's for the list of templates over it.
+      if (e.key === "Escape" && !document.querySelector(".quickpick")) {
         e.preventDefault();
         close();
       }
@@ -509,8 +556,14 @@ export function createHome({
       e.preventDefault();
       const submit = dialog.querySelector("[type=submit]");
       submit.disabled = true;
+      if (template.package) submit.textContent = "Downloading…";
       try {
-        const root = await createProject({ parent, name: nameEl.value, files: template.files });
+        const root = await createProject({
+          parent,
+          name: nameEl.value,
+          files: template.files,
+          template: template.package,
+        });
         if (!gitRow.hidden && track.input.checked) await startTracking(root, media.value);
         try {
           localStorage.setItem(PARENT_KEY, parent);
@@ -521,6 +574,7 @@ export function createHome({
         errorEl.textContent = String(err);
         errorEl.hidden = false;
         submit.disabled = false;
+        submit.textContent = "Create";
         nameEl.focus();
       }
     });

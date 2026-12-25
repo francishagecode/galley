@@ -147,3 +147,63 @@ export function parseConflicts(text) {
   if (settled) parts.push(settled);
   return parts;
 }
+
+/** The pairs of equal items in `x` and `y`: a longest common subsequence. */
+function matches(x, y) {
+  const width = y.length + 1;
+  const table = new Uint32Array((x.length + 1) * width);
+  for (let i = x.length - 1; i >= 0; i--) {
+    for (let j = y.length - 1; j >= 0; j--) {
+      const at = i * width + j;
+      table[at] =
+        x[i] === y[j] ? table[at + width + 1] + 1 : Math.max(table[at + width], table[at + 1]);
+    }
+  }
+  const pairs = [];
+  for (let i = 0, j = 0; i < x.length && j < y.length; ) {
+    const at = i * width + j;
+    if (x[i] === y[j]) pairs.push([i++, j++]);
+    else if (table[at + width] >= table[at + 1]) i++;
+    else j++;
+  }
+  return pairs;
+}
+
+const MAX_TABLE = 4_000_000;
+
+/** The changes from `a` to `b`, both starting at `at`, by pieces of the first of `splits`. */
+function changesBy(a, b, at, [split, ...finer]) {
+  if (a === b) return [];
+  const whole = [{ from: at, to: at + a.length, insert: b }];
+  if (!split) return whole;
+  let x = a.match(split) ?? [];
+  let y = b.match(split) ?? [];
+  // What's the same at both ends doesn't have to be searched.
+  let start = 0;
+  while (start < x.length && start < y.length && x[start] === y[start]) at += x[start++].length;
+  let end = 0;
+  while (end < Math.min(x.length, y.length) - start && x.at(-1 - end) === y.at(-1 - end)) end++;
+  x = x.slice(start, x.length - end);
+  y = y.slice(start, y.length - end);
+  if (x.length * y.length > MAX_TABLE) {
+    return [{ from: at, to: at + x.join("").length, insert: y.join("") }];
+  }
+  const changes = [];
+  let i = 0;
+  let j = 0;
+  for (const [ni, nj] of [...matches(x, y), [x.length, y.length]]) {
+    const before = x.slice(i, ni).join("");
+    changes.push(...changesBy(before, y.slice(j, nj).join(""), at, finer));
+    at += before.length + (x[ni]?.length ?? 0);
+    i = ni + 1;
+    j = nj + 1;
+  }
+  return changes;
+}
+
+/**
+ * What to change in `a` (`{ from, to, insert }`, in order) for it to be `b`: as
+ * little as possible, so that cursors and marks stay with their words.
+ */
+export const textChanges = (a, b) =>
+  changesBy(a, b, 0, [/[^\n]*\n|[^\n]+$/g, /[\p{L}\p{N}_]+|\s|[^\p{L}\p{N}_\s]/gu]);

@@ -53,6 +53,7 @@ import {
 } from "./editor.js";
 import { isMac, shortcutLabel, showShortcuts } from "./chrome.js";
 import { createCommands } from "./commands.js";
+import { textChanges } from "./diff.js";
 import { dialogOpen } from "./dom.js";
 import { createGit } from "./git.js";
 import { askClone, askIdentity } from "./git-dialogs.js";
@@ -1805,7 +1806,48 @@ async function saveFileAs() {
 async function saveFile() {
   if (!project.kind) return false;
   if (!activePath) return saveFileAs();
+  // Something half written can't be formatted, but it can be saved.
+  if (settings.formatOnSave && isTypst(activePath)) await formatText().catch(() => {});
   return writeCurrent(activePath);
+}
+
+/**
+ * Formats the open file, or only what's selected; resolves to whether that
+ * changed anything. Rejects if it has syntax errors.
+ */
+async function formatText({ selected = false } = {}) {
+  const state = view.state;
+  const { from, to, empty } = state.selection.main;
+  const text = state.doc.toString();
+  const formatted = await invoke("format_text", {
+    text,
+    range: selected && !empty ? [from, to] : null,
+    width: settings.formatWidth,
+    indent: settings.tabSize,
+    wrap: settings.formatWrap,
+  });
+  if (view.state.doc !== state.doc) return false; // written in since
+  const before = text.slice(formatted.from, formatted.to);
+  const changes = textChanges(before, formatted.text).map((change) => ({
+    from: change.from + formatted.from,
+    to: change.to + formatted.from,
+    insert: change.insert,
+  }));
+  if (changes.length) {
+    view.dispatch({ changes, annotations: isolateHistory.of("full"), userEvent: "format" });
+  }
+  return changes.length > 0;
+}
+
+async function formatDocument() {
+  if (activePath && !isTypst(activePath)) return flashStatus("Only Typst files can be formatted.");
+  const selected = !view.state.selection.main.empty;
+  try {
+    const changed = await formatText({ selected });
+    flashStatus(changed ? "Formatted." : "It's formatted already.");
+  } catch (e) {
+    flashStatus(`It can't be formatted: ${String(e.message ?? e).toLowerCase()}.`);
+  }
 }
 
 // Saving under a new name moves the open text to that file: its buffer,
@@ -3720,6 +3762,7 @@ commands.bind({
   "edit.problems": chooseProblem,
   "edit.nextProblem": () => stepProblem(1),
   "edit.spelling": checkSpelling,
+  "edit.format": formatDocument,
   "edit.previousProblem": () => stepProblem(-1),
   "view.goToPage": goToPage,
   "edit.back": { run: () => places.back(), enabled: () => places.canGoBack() },

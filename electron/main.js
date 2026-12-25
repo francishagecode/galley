@@ -149,6 +149,7 @@ const nodeCommands = {
     loadPackageIndex().catch(() => {});
     return list;
   },
+  template_thumbnail: (template) => packages.thumbnail(template),
   use_dictionary: (options) => dictionaries.use(options),
 };
 
@@ -160,7 +161,19 @@ const exported = new Set();
 const packages = new PackageIndex({
   file: path.join(app.getPath("userData"), "packages.json"),
   fetch: (url) => net.fetch(url),
+  typst: async () => JSON.parse(await engine.invoke("typst_version", "{}")),
 });
+
+/** Downloads the template of the package called `name`; resolves to where it is. */
+async function obtainTemplate(name) {
+  const known = (await packages.list()).find((it) => it.name === name && it.template);
+  if (!known) throw new Error(`There's no template called ${name}.`);
+  const spec = `@preview/${name}:${known.version}`;
+  const root = JSON.parse(await engine.invoke("obtain_package", JSON.stringify({ spec })));
+  const folder = path.join(root, known.template.path);
+  if (folder !== root && !isInside(folder, root)) throw new Error(`${name} has no template.`);
+  return { folder, entrypoint: known.template.entrypoint };
+}
 
 /** Has the engine suggest packages from the list downloaded last, if there's one. */
 async function loadPackageIndex() {
@@ -400,7 +413,14 @@ function handle(channel, fn) {
   });
 }
 
-handle("galley:create-project", (_event, options) => createProjectFolder(options));
+handle("galley:create-project", async (_event, { parent, name, files, template }) => {
+  if (!template) return createProjectFolder({ parent, name, files });
+  const { folder, entrypoint } = await obtainTemplate(template);
+  const root = await createProjectFolder({ parent, name, from: folder });
+  projects.open({ kind: "folder", path: root });
+  projects.update(root, { entry: path.join(root, entrypoint) });
+  return root;
+});
 
 // --- Projects ---------------------------------------------------------------
 

@@ -78,9 +78,9 @@ export function packageScore(query, { name, description, keywords }) {
 }
 
 /** Offers the packages (as the main process lists them); resolves to one. */
-export function pickPackage(packages) {
+export function pickPackage(packages, placeholder = "Insert a package from Typst Universe…") {
   return quickPick({
-    placeholder: "Insert a package from Typst Universe…",
+    placeholder,
     items: packages.map((it) => ({ label: it.name, detail: it.description, value: it })),
     score: (query, item) => packageScore(query, item.value),
     empty: "No package matches",

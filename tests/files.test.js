@@ -60,6 +60,16 @@ describe("the package list", () => {
     ]);
   });
 
+  it("leaves out versions for a newer Typst, and says which have a template", () => {
+    const template = { path: "template", entrypoint: "main.typ", thumbnail: "t.png" };
+    const next = { name: "acro", version: "2.0.0", compiler: "0.16.0" };
+    const thesis = { name: "thesis", version: "1.0.0", compiler: "0.13.0", template };
+    const list = newestPackages([...index, next, thesis], "0.15.1");
+    assert.equal(list.find((it) => it.name === "acro").version, "1.0.0");
+    assert.deepEqual(list.at(-1).template, { path: "template", entrypoint: "main.typ" });
+    assert.equal(newestPackages([next])[0].version, "2.0.0");
+  });
+
   it("is downloaded once a day, and does without a connection", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "galley-packages-"));
     try {

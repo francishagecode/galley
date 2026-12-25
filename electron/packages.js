@@ -4,6 +4,7 @@
 import { promises as fs } from "node:fs";
 
 const INDEX_URL = "https://packages.typst.org/preview/index.json";
+const THUMBNAILS_URL = "https://packages.typst.org/preview/thumbnails";
 const MAX_AGE = 24 * 3600e3;
 
 /** Orders versions like "0.10.2" by their numbers. */
@@ -16,11 +17,17 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-/** The newest version of each package in the index, by name. */
-export function newestPackages(index) {
+/**
+ * The newest version of each package in the index that Typst's version `typst`
+ * can use, by name. Those with a template to start a project from say where its
+ * files are.
+ */
+export function newestPackages(index, typst = null) {
   const newest = new Map();
   for (const entry of index) {
     if (typeof entry?.name !== "string" || typeof entry.version !== "string") continue;
+    const { compiler, template } = entry;
+    if (typst && typeof compiler === "string" && compareVersions(compiler, typst) > 0) continue;
     const known = newest.get(entry.name);
     if (!known || compareVersions(entry.version, known.version) > 0) {
       newest.set(entry.name, {
@@ -28,6 +35,9 @@ export function newestPackages(index) {
         version: entry.version,
         description: typeof entry.description === "string" ? entry.description : "",
         keywords: Array.isArray(entry.keywords) ? entry.keywords.join(" ") : "",
+        ...(typeof template?.path === "string" && typeof template.entrypoint === "string"
+          ? { template: { path: template.path, entrypoint: template.entrypoint } }
+          : {}),
       });
     }
   }
@@ -35,10 +45,14 @@ export function newestPackages(index) {
 }
 
 export class PackageIndex {
-  /** `file` is where the list is kept, and `fetch` how it's downloaded. */
-  constructor({ file, fetch }) {
+  /**
+   * `file` is where the list is kept, `fetch` how it's downloaded, and
+   * `typst()` gives the version of Typst that the packages are for.
+   */
+  constructor({ file, fetch, typst = () => null }) {
     this.file = file;
     this.fetch = fetch;
+    this.typst = typst;
   }
 
   /** How old the list on disk is in ms; Infinity without one. */
@@ -65,6 +79,15 @@ export class PackageIndex {
         }
       }
     }
-    return newestPackages(JSON.parse(await fs.readFile(this.file, "utf8")));
+    return newestPackages(JSON.parse(await fs.readFile(this.file, "utf8")), await this.typst());
+  }
+
+  /** A picture of a template's first page, as a data URL; null if there's none. */
+  async thumbnail({ name, version }) {
+    const file = `${encodeURIComponent(name)}-${encodeURIComponent(version)}-small.webp`;
+    const response = await this.fetch(`${THUMBNAILS_URL}/${file}`).catch(() => null);
+    if (!response?.ok) return null;
+    const image = Buffer.from(await response.arrayBuffer());
+    return `data:image/webp;base64,${image.toString("base64")}`;
   }
 }

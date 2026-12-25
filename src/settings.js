@@ -252,6 +252,33 @@ const PAGES = [
         ],
       },
       {
+        title: "Formatting",
+        rows: [
+          {
+            key: "formatOnSave",
+            title: "Format when saving",
+            description: "When you save a file yourself, not with autosave.",
+            control: "switch",
+          },
+          number("formatWidth", {
+            title: "Line width",
+            description: "The widest a line of code gets, in characters.",
+            step: 5,
+          }),
+          {
+            key: "formatWrap",
+            title: "Paragraphs",
+            description: "With a line for each sentence, Git shows best what changed.",
+            control: "select",
+            options: {
+              keep: "Keep their lines",
+              fill: "Fill lines up to the width",
+              sentence: "A line for each sentence",
+            },
+          },
+        ],
+      },
+      {
         title: "Spelling",
         rows: [
           {
