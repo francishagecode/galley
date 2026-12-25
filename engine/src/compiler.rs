@@ -50,6 +50,10 @@ pub struct CompileArgs {
     pub files: Vec<FileUpdate>,
     #[serde(default)]
     pub options: ProjectOptions,
+    /// Takes the files' text without compiling: the frontend wants to ask
+    /// something about it, and that shouldn't wait for the preview.
+    #[serde(default)]
+    pub text_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -471,6 +475,13 @@ impl Compiler {
         };
         world.set_main(main);
         world.set_options(args.options);
+        if args.text_only {
+            world.text_changed();
+            return Ok(CompileResult {
+                hashes,
+                ..Default::default()
+            });
+        }
         world.reset();
 
         // ---- Compile.

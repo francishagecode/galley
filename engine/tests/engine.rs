@@ -1013,3 +1013,40 @@ fn exports_only_the_pages_asked_for() {
     assert!(export("pdf", "7").is_err());
     assert!(export("pdf", "x").is_err());
 }
+
+#[test]
+fn takes_text_without_compiling_it() {
+    let p = Project::new(&[("main.typ", "#let first = 1\n")]);
+    let engine = Engine::new("galley-test");
+    let main = p.path("main.typ");
+    let r = compile(&engine, 1, &p.root(), &main, json!([]));
+    assert_eq!(r["success"], true, "{r}");
+
+    let send = |files: Value| {
+        let args = json!({
+            "session": 1, "root": p.root(), "entry": main, "files": files, "textOnly": true,
+        });
+        call(&engine, "compile_typst", args)
+    };
+    let labels = |text: &str| {
+        let args = json!({ "path": main, "offsetUtf16": text.len(), "explicit": true });
+        let found = call(&engine, "complete", args);
+        found["options"].to_string()
+    };
+    let text = "#let second = 2\n#sec";
+    let r = send(json!([{ "path": main, "fullSource": text }]));
+    assert_eq!(r["success"], false, "{r}");
+    assert_eq!(r["pages"], json!([]));
+    assert!(labels(text).contains("\"second\""));
+
+    // Edits go on from there, compiled or not.
+    let patch = json!([{ "from": 5, "to": 11, "insert": "sector" }]);
+    let update = json!([{ "path": main, "patches": patch, "baseHash": hash_of(&r, &main) }]);
+    let r = send(update);
+    let text = "#let sector = 2\n#sec";
+    assert!(labels(text).contains("\"sector\""));
+    let fix = json!([{ "from": 20, "to": 20, "insert": "tor" }]);
+    let update = json!([{ "path": main, "patches": fix, "baseHash": hash_of(&r, &main) }]);
+    let r = compile(&engine, 1, &p.root(), &main, update);
+    assert_eq!(r["success"], true, "{r}");
+}

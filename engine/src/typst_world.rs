@@ -361,9 +361,14 @@ impl EditorWorld {
         deps.collect()
     }
 
+    /// Has files read again, for the overlays set since.
+    pub fn text_changed(&mut self) {
+        self.files.reset();
+    }
+
     /// Reset per-compilation state, so the next compile sees current files.
     pub fn reset(&mut self) {
-        self.files.reset();
+        self.text_changed();
         self.files.loader_mut().disk.get_mut().retain(|_, file| {
             file.idle += 1;
             file.idle <= MAX_IDLE
