@@ -5009,13 +5009,13 @@ async function chooseSnippet() {
   if (text) insertOwnSnippet(view, text);
 }
 
-/** The packages in Typst Universe, or null (having said why) if they can't be had. */
+/** The packages in Typst Universe, or null if they can't be had (having said why). */
 async function listPackages() {
   flashStatus("Getting the list of packages…");
   try {
     const packages = await invoke("list_packages");
     updateStatus();
-    return packages;
+    return dialogOpen() ? null : packages; // something else is being done by now
   } catch (e) {
     alertError("Couldn't get the list of packages.", e);
     return null;
