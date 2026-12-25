@@ -22,6 +22,7 @@ export function createListen({ workspace, haptic, onChange }) {
   let current = 0;
   let path = null; // of the file they're from
   let end = Infinity; // of what was selected, if anything
+  let moving = false; // the cursor, with the voice
   let turn = 0; // so that what a voice still says of the last one is no news
   let speed = Number(localStorage.getItem(SPEED_KEY)) || 1;
 
@@ -73,7 +74,9 @@ export function createListen({ workspace, haptic, onChange }) {
   /** Shows the sentence, and puts the cursor there. */
   function show() {
     const { from, to } = sentences[current];
+    moving = true;
     view.dispatch({ selection: { anchor: from }, effects: pointOut({ from, to }) });
+    moving = false;
     const box = view.scrollDOM.getBoundingClientRect();
     const at = view.coordsAtPos(from);
     const bottom = view.coordsAtPos(to)?.bottom ?? Infinity;
@@ -184,6 +187,12 @@ export function createListen({ workspace, haptic, onChange }) {
     stop,
     get on() {
       return on;
+    },
+    /** Somewhere else in the text, from the outline say: it goes on from there. */
+    cursorMoved(update) {
+      if (!playing || moving || update.docChanged || !update.selectionSet) return;
+      end = Infinity;
+      queueMicrotask(() => playing && resume());
     },
     /** What was typed moves what comes after it. */
     edited({ changes }) {

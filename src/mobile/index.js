@@ -748,6 +748,8 @@ export function createPhone(workspace) {
     listen.edited(update);
   };
 
+  hooks.cursorMoved = (update) => listen.cursorMoved(update);
+
   // Half a line is often an error, so while someone's typing it can wait.
   let firstError = null;
   let errorTimer = null;

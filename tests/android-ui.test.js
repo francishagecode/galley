@@ -225,12 +225,22 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     const before = await page.locator(".cm-content").innerText();
     await button("More").tap();
     await inSheet("Listen").tap();
-    const [{ args }] = await page.evaluate(() =>
-      globalThis.galleyDev.log.filter((entry) => entry.command === "app.speak").slice(-1),
-    );
-    assert.ok(args.sentences.length > 1);
-    assert.doesNotMatch(args.sentences.join(" "), /[#*_$]/);
+    const asked = () =>
+      page.evaluate(() => {
+        const spoken = globalThis.galleyDev.log.filter((e) => e.command === "app.speak");
+        return spoken.at(-1).args.sentences;
+      });
+    const sentences = await asked();
+    assert.ok(sentences.length > 1);
+    assert.doesNotMatch(sentences.join(" "), /[#*_$]/);
     await page.locator(".cm-marked").first().waitFor();
+    // Somewhere else, it goes on from there.
+    await page.locator(".phone-title").tap();
+    const heading = page.locator("#sidebar-list .outline-item").last();
+    const name = await heading.innerText();
+    await heading.tap();
+    await eventually(async () => assert.equal((await asked())[0], name));
+    await page.locator(".cm-marked", { hasText: name }).waitFor();
     await button("Pause").tap();
     const first = (await page.locator(".cm-marked").allTextContents()).join("");
     await button("On a sentence").tap();
