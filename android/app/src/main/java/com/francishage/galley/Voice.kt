@@ -27,11 +27,22 @@ class Voice(private val context: Context, private val tell: (Int, Int, String) -
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
 
-    /** Music makes way while it reads; and it stops for a call. */
+    /**
+     * Music makes way while it reads. It holds for a message or a call, and goes on
+     * after; when something else is to be heard from now on, it stops.
+     */
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
         .setAudioAttributes(speech)
         .setWillPauseWhenDucked(true)
-        .setOnAudioFocusChangeListener { if (it < 0) lose() }
+        .setOnAudioFocusChangeListener {
+            when (it) {
+                AudioManager.AUDIOFOCUS_GAIN -> goOn()
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK,
+                -> hold()
+                else -> lose()
+            }
+        }
         .build()
 
     /** Headphones came off: the rest of the train needn't hear it. */
@@ -41,9 +52,11 @@ class Voice(private val context: Context, private val tell: (Int, Int, String) -
 
     private var engine: TextToSpeech? = null // once it's ready
     private var run = 0
-    private var last = 0
+    private var sentences = emptyList<String>()
+    private var first = 0 // the number of the first of those
     private var at = 0
     private var speaking = false
+    private var held = false // for a moment
     private var closed = false
 
     /** Says `sentences`, of which the first is number `first`; `then` once it's begun, or can't. */
@@ -56,8 +69,9 @@ class Voice(private val context: Context, private val tell: (Int, Int, String) -
         then: (Exception?) -> Unit,
     ) {
         this.run = run
+        this.sentences = sentences
+        this.first = first
         at = first
-        last = first + sentences.size - 1
         ready { engine ->
             if (this.run != run) return@ready then(null) // hushed since
             if (engine == null) return@ready then(IOException(NONE))
@@ -74,16 +88,41 @@ class Voice(private val context: Context, private val tell: (Int, Int, String) -
                 context.registerReceiver(unplugged, noisy)
             }
             speaking = true
+            held = false
             engine.stop()
-            val longest = TextToSpeech.getMaxSpeechInputLength()
-            val said = sentences.mapIndexed { i, text ->
-                engine.speak(text.take(longest), TextToSpeech.QUEUE_ADD, null, "$run ${first + i}")
-            }
-            if (TextToSpeech.ERROR !in said) return@ready then(null)
-            // The voice is an app of its own, which may have been ended or updated.
-            hush()
+            if (say(engine)) return@ready then(null)
             forget()
             then(IOException("The voice stopped working. Try it once more."))
+        }
+    }
+
+    /** Has the voice say what's left, from sentence `at`. Says whether it does. */
+    private fun say(engine: TextToSpeech): Boolean {
+        val longest = TextToSpeech.getMaxSpeechInputLength()
+        val said = (at - first until sentences.size).map {
+            val text = sentences[it].take(longest)
+            engine.speak(text, TextToSpeech.QUEUE_ADD, null, "$run ${first + it}")
+        }
+        // It's an app of its own, which may have been ended or updated.
+        if (TextToSpeech.ERROR in said) hush()
+        return speaking
+    }
+
+    private fun hold() {
+        if (!speaking) return
+        held = true
+        engine?.stop()
+    }
+
+    /** From the start of the sentence it was in. */
+    private fun goOn() {
+        if (!speaking || !held) return
+        held = false
+        val before = run
+        if (engine?.let(::say) != true) {
+            hush()
+            forget()
+            tell(before, at, "failed")
         }
     }
 
@@ -146,7 +185,7 @@ class Voice(private val context: Context, private val tell: (Int, Int, String) -
         override fun onStart(id: String) = here(id) { tell(run, at, "start") }
 
         override fun onDone(id: String) = here(id) {
-            if (at < last) return@here
+            if (at < first + sentences.size - 1) return@here
             rest()
             tell(run, at, "end")
         }
