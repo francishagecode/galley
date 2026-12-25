@@ -125,6 +125,7 @@ const COMMAND_ROWS = [
   ["view.words", "Words by Section…", "View", "workspace"],
   ["view.sidebar", "Toggle Sidebar", "View", "workspace", "Mod+\\"],
   ["view.outline", "Show Outline", "View", "workspace"],
+  ["view.pages", "Show Pages", "View", "workspace"],
   ["view.images", "Show Images", "View", "workspace"],
   ["view.git", "Show Git", "View", "workspace", "Mod+Shift+G"],
   ["view.editor", "Editor Only", "View", "workspace"],

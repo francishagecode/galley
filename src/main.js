@@ -134,6 +134,7 @@ import {
 } from "./sections.js";
 import { convert, hasTex, isTexMath, languageOf } from "./convert.js";
 import { showHistory } from "./file-history.js";
+import { createPageList } from "./page-list.js";
 import { createPanes } from "./panes.js";
 import { createPlaces } from "./places.js";
 import { loosePaths, movedPath, resolvePath, writePath } from "./references.js";
@@ -1547,6 +1548,7 @@ function clearPreview() {
   previewFind.close();
   for (const slot of [...previewEl.children]) removePageSlot(slot);
   pageHashByIndex = [];
+  pageList.show([]);
 }
 
 function renderPages(pages) {
@@ -1567,6 +1569,7 @@ function renderPages(pages) {
     slot.dataset.hash = hash;
   }
   pageHashByIndex.length = pages.length;
+  pageList.show(pages);
   loadPageImages();
   schedulePageNumber();
   presenter.refresh();
@@ -3156,7 +3159,9 @@ let pageNumberFrame = null;
 function schedulePageNumber() {
   pageNumberFrame ??= previewWindow().requestAnimationFrame(() => {
     pageNumberFrame = null;
-    statusLine.page(shownPage(), previewEl.children.length);
+    const number = shownPage();
+    statusLine.page(number, previewEl.children.length);
+    pageList.at(number);
   });
 }
 previewScrollEl.addEventListener("scroll", schedulePageNumber, { passive: true });
@@ -3366,18 +3371,30 @@ previewEl.addEventListener("contextmenu", (e) => {
   showContextMenu(e, [
     { label: "Go to Source", action: () => goToSource(pageEl, { clientX, clientY }) },
     "-",
-    { label: "Copy Page as Image", action: () => copyPage(pageEl.dataset) },
-    { label: "Copy the Page's Text", action: () => copyPageText(number - 1) },
-    {
-      label: `Export Page ${number}…`,
-      action() {
-        if (popOut.isOut) window.focus();
-        setFocusMode(false);
-        exporting.page(number);
-      },
-    },
-    { label: "Present from Here", action: () => present(number - 1) },
+    ...pageActions(number),
   ]);
+});
+
+/** What can be done with a page, by its number. */
+const pageActions = (number) => [
+  { label: "Copy Page as Image", action: () => copyPage(previewEl.children[number - 1].dataset) },
+  { label: "Copy the Page's Text", action: () => copyPageText(number - 1) },
+  {
+    label: `Export Page ${number}…`,
+    action() {
+      if (popOut.isOut) window.focus();
+      setFocusMode(false);
+      exporting.page(number);
+    },
+  },
+  { label: "Present from Here", action: () => present(number - 1) },
+];
+
+const pageList = createPageList({
+  panel: document.getElementById("pages-panel"),
+  image: (hash, width) => pageImageUrl(`${hash}-${width}.png`),
+  go: showPage,
+  menu: (e, number) => showContextMenu(e, pageActions(number)),
 });
 
 /* =====================================================================
@@ -3890,7 +3907,8 @@ const outlinePanelEl = document.getElementById("outline-panel");
 const resourcesPanelEl = document.getElementById("resources-panel");
 const gitPanelEl = document.getElementById("git-panel");
 const searchPanelEl = document.getElementById("search-panel");
-const SIDEBAR_TABS = ["outline", "search", "images", "git"];
+const pagesPanelEl = document.getElementById("pages-panel");
+const SIDEBAR_TABS = ["outline", "pages", "search", "images", "git"];
 
 function applySidebarTab() {
   const tab = SIDEBAR_TABS.includes(settings.sidebarTab) ? settings.sidebarTab : "outline";
@@ -3899,8 +3917,11 @@ function applySidebarTab() {
     button.classList.toggle("is-active", on);
     button.setAttribute("aria-selected", String(on));
     button.tabIndex = on ? 0 : -1;
+    // In a narrow sidebar they don't all fit.
+    if (on) button.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   outlinePanelEl.hidden = tab !== "outline";
+  pagesPanelEl.hidden = tab !== "pages";
   searchPanelEl.hidden = tab !== "search";
   resourcesPanelEl.hidden = tab !== "images";
   gitPanelEl.hidden = tab !== "git";
@@ -5053,6 +5074,7 @@ commands.bind({
   "view.sidebar": () => toggleSidebar(),
   "view.outline": () => showSidebarTab("outline"),
   "view.words": showWords,
+  "view.pages": () => showSidebarTab("pages"),
   "view.images": () => showSidebarTab("images"),
   "view.git": () => {
     showGit();

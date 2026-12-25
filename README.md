@@ -74,6 +74,7 @@ The **preview** follows the cursor, and a click in it goes to the source. It's o
 right of the text, on the left or below (_Settings > Preview_). It can
 show single pages or spreads, zoom with `Ctrl`+wheel, go dark with the theme, move
 to a window of its own for a second screen, and present full screen (`F5`).
+The sidebar's **Pages** tab has small pictures of them all to get around by.
 Right-click a page to copy it as an image or its text, export only that one or
 present from there. The magnifier finds text on the pages, also what isn't in the
 source like that, such as "Figure 3". **Export** (`Ctrl+E`) takes page ranges like `1-3, 7`, and `Ctrl+Shift+E`

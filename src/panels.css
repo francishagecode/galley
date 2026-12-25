@@ -459,11 +459,11 @@ button.status-part:focus-visible {
 /* ---------- dark pages ---------- */
 
 /* White turns black, while colors stay about what they were. */
-.dark-pages :is(.preview .page, .presenter) img {
+.dark-pages :is(.preview .page, .presenter, .page-tile) img {
   filter: invert(0.92) hue-rotate(180deg);
 }
 
-.dark-pages .preview .page {
+.dark-pages :is(.preview .page, .page-tile-paper) {
   background: #141414;
 }
 

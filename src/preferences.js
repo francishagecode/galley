@@ -71,7 +71,7 @@ export const DEFAULT_SETTINGS = {
   previewWindow: false, // the preview is in a window of its own
   sidebarVisible: true,
   sidebarWidth: 256, // px
-  sidebarTab: "outline", // its lower section: "outline", "search", "images" or "git"
+  sidebarTab: "outline", // its lower section: "outline", "pages", "search", "images" or "git"
   outlineScope: "file", // the outline of the open "file", or of the whole "document"
   thumbSize: "m", // the images' thumbnails: "s", "m" or "l"
   // Files
@@ -109,7 +109,7 @@ const CHOICES = {
   previewUpdate: ["typing", "pause", "save"],
   previewSide: ["right", "left", "below"],
   pageColors: ["paper", "dark", "always"],
-  sidebarTab: ["outline", "search", "images", "git"],
+  sidebarTab: ["outline", "pages", "search", "images", "git"],
   outlineScope: ["file", "document"],
   thumbSize: ["s", "m", "l"],
   gitMedia: ["git", "lfs", "local"],

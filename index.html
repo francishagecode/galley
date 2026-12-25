@@ -96,6 +96,15 @@
               Outline
             </button>
             <button
+              id="tab-pages"
+              class="sidebar-tab"
+              role="tab"
+              data-tab="pages"
+              aria-controls="pages-panel"
+            >
+              Pages
+            </button>
+            <button
               id="tab-search"
               class="sidebar-tab"
               role="tab"
@@ -144,6 +153,13 @@
               No headings or page breaks yet.
             </div>
           </div>
+          <div
+            id="pages-panel"
+            class="sidebar-panel"
+            role="tabpanel"
+            aria-labelledby="tab-pages"
+            hidden
+          ></div>
           <div
             id="search-panel"
             class="sidebar-panel search-panel"
