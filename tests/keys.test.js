@@ -100,6 +100,17 @@ describe("commands", () => {
     );
   });
 
+  it("leave the Mac's own keys for moving by a word alone", () => {
+    const { commands, ran } = make({}, { mac: true });
+    assert.equal(commands.find("Alt+ArrowLeft"), undefined);
+    const ctrl = { ctrlKey: true, preventDefault() {}, stopPropagation() {} };
+    commands.onKeyDown({ key: "-", code: "Minus", ...ctrl });
+    commands.onKeyDown({ key: "_", code: "Minus", shiftKey: true, ...ctrl });
+    assert.deepEqual(ran, ["edit.back", "edit.forward"]);
+    const ids = COMMANDS.flatMap(({ id }) => commands.keysFor(id));
+    assert.equal(new Set(ids).size, ids.length);
+  });
+
   it("run from their shortcut, which can be changed and reset", () => {
     const overrides = {};
     const { commands, ran } = make(overrides);

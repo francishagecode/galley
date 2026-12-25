@@ -22,6 +22,8 @@ import {
   setWindowZoom,
   takeLaunchTarget,
   watch,
+  misspelled,
+  spellings,
 } from "./platform.js";
 import { Annotation, ChangeSet } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -70,7 +72,7 @@ import {
 } from "./preferences.js";
 import { createPresenter } from "./present.js";
 import { createSearchPanel } from "./search-panel.js";
-import { createSettingsMenu, isLightTheme, THEMES } from "./settings.js";
+import { createSettingsMenu, isLightTheme, setLanguages, THEMES } from "./settings.js";
 import { snippetSource } from "./snippets.js";
 import { createStatusLine } from "./status-line.js";
 import { quickPick, showContextMenu } from "./ui.js";
@@ -85,6 +87,7 @@ import {
 import { createOutline, fileOutline, headingAt } from "./outline.js";
 import { createPlaces } from "./places.js";
 import { movedPath } from "./references.js";
+import { createSpelling, spellingTheme, wordList } from "./spelling.js";
 import { isName, modeAt } from "./typst-language.js";
 import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
 import { createArrange, defaultWidth } from "./arrange.js";
@@ -283,6 +286,7 @@ function editorOptions() {
       cursorMoved();
     },
     domHandlers: { dragover: onEditorDragOver, drop: onEditorDrop, paste: onEditorPaste },
+    proseExtensions: [spelling.extension, spellingTheme],
   };
 }
 
@@ -298,6 +302,8 @@ const ctrlClick = EditorView.domEventHandlers({
     return true;
   },
 });
+
+const spelling = createSpelling({ misspelled, onMenu: showSpellingMenu });
 
 /** An editor state with the text of the file at `path` (null: the untitled document). */
 function newEditorState(text, path = null) {
@@ -326,7 +332,9 @@ const themeKey = () =>
 function applySettings() {
   const root = document.documentElement;
   root.style.setProperty("--ed-font", settings.fontFamily);
-  root.style.setProperty("--ed-ligatures", settings.ligatures ? "normal" : "none");
+  const { ligatures, fontFamily } = settings;
+  const joined = ligatures === "auto" ? !/^'?JetBrains Mono/.test(fontFamily) : ligatures === "on";
+  root.style.setProperty("--ed-ligatures", joined ? "normal" : "none");
   root.style.setProperty("--ed-size", `${settings.fontSize}px`);
   root.style.setProperty("--ed-line", (settings.lineHeight / 10).toFixed(2));
   const limited = settings.wordWrap && settings.textWidth > 0;
@@ -371,9 +379,113 @@ const settingsMenu = createSettingsMenu({
   },
 });
 
+/* =====================================================================
+   Spelling
+   --------------------------------------------------------------------- */
+
+let dictionary = null; // the language spelling is checked in, or null while it isn't
+
+/** Checks spelling as the settings say, once there's a dictionary for it. */
+async function applySpelling() {
+  spelling.setWords(view, wordList(settings.spellingWords));
+  const wanted = settings.spelling ? settings.spellingLanguage : null;
+  if (wanted === dictionary) return;
+  dictionary = wanted;
+  try {
+    const on = wanted !== null;
+    const { available } = await invoke("use_dictionary", { on, language: wanted ?? "" });
+    if (wanted !== dictionary) return; // changed again since
+    setLanguages(available);
+    settingsMenu.refresh();
+    spelling.turn(view, on);
+  } catch (e) {
+    if (wanted !== dictionary) return;
+    spelling.turn(view, false);
+    alertError("Spelling can't be checked.", e);
+  }
+}
+
+/** Takes `word` as right from now on. */
+function learnWord(word) {
+  settings.spellingWords = [...wordList(settings.spellingWords), word].join(" ");
+  settingsChanged();
+}
+
+function showSpellingMenu(event, editor, { word, from, to }) {
+  const fix = (text) => () => {
+    editor.dispatch({ changes: { from, to, insert: text }, userEvent: "input.spelling" });
+    editor.focus();
+  };
+  const better = spellings(word).slice(0, 6);
+  showContextMenu(event, [
+    ...better.map((text) => ({ label: text, action: fix(text) })),
+    ...(better.length ? [] : [{ label: "Nothing like it is known", disabled: true }]),
+    "-",
+    { label: `“${word}” Is Right`, action: () => learnWord(word) },
+  ]);
+}
+
+/** Goes from one misspelled word to the next, offering what they might be. */
+async function checkSpelling() {
+  if (!settings.spelling) {
+    const sure = await ask({
+      message: "Check spelling as you write?",
+      detail:
+        "A dictionary is downloaded from Google the first time. What you write stays on this computer.",
+      confirm: "Check Spelling",
+      cancel: "Cancel",
+    });
+    if (!sure) return;
+    settings.spelling = true;
+    settingsChanged();
+    return;
+  }
+  if (activePath && !isTypst(activePath)) return flashStatus("Only Typst files are checked.");
+  let pos = view.state.selection.main.from;
+  let first = null; // where it started, and stops after going round
+  let round = false;
+  for (;;) {
+    const wrong = spelling.next(view.state, pos);
+    if (!wrong || (round && wrong.from >= first)) {
+      if (round) return flashStatus("No other word is misspelled.");
+      round = true;
+      first ??= pos;
+      pos = 0;
+      continue;
+    }
+    first ??= wrong.from;
+    view.dispatch({
+      selection: { anchor: wrong.from, head: wrong.to },
+      effects: EditorView.scrollIntoView(wrong.from, { y: "center" }),
+    });
+    const text = view.state.sliceDoc(wrong.from, wrong.to);
+    const choice = await quickPick({
+      placeholder: `“${text}” isn't in the dictionary`,
+      items: [
+        ...spellings(wrong.word).map((it) => ({ label: it, value: { text: it } })),
+        { label: "Skip it", detail: "go on to the next one", value: {} },
+        { label: `“${text}” is right`, detail: "add it to your words", value: { learn: true } },
+      ],
+    });
+    view.focus();
+    if (!choice) return;
+    pos = wrong.to;
+    if (choice.learn) learnWord(wrong.word);
+    if (choice.text) {
+      const changes = { from: wrong.from, to: wrong.to, insert: choice.text };
+      view.dispatch({ changes, userEvent: "input.spelling" });
+      pos = wrong.from + choice.text.length;
+      if (round) first += choice.text.length - text.length;
+    }
+  }
+}
+
+applySpelling();
+
 /** Brings everything in line with the settings, and keeps them. */
 function settingsChanged() {
   applySettings();
+  applySpelling();
   applyEditorSettings();
   applyStatusLine();
   renderFileTree();
@@ -3607,6 +3719,7 @@ commands.bind({
   "edit.goToLine": goToLine,
   "edit.problems": chooseProblem,
   "edit.nextProblem": () => stepProblem(1),
+  "edit.spelling": checkSpelling,
   "edit.previousProblem": () => stepProblem(-1),
   "view.goToPage": goToPage,
   "edit.back": { run: () => places.back(), enabled: () => places.canGoBack() },

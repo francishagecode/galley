@@ -46,6 +46,9 @@ contextBridge.exposeInMainWorld("galley", {
     webFrame.setZoomFactor(factor);
     updateTitleBar();
   },
+  // Those of `words` that aren't in the dictionary in use, and what one might be.
+  misspelled: (words) => words.filter((word) => webFrame.isWordMisspelled(word)),
+  spellings: (word) => webFrame.getWordSuggestions(word),
   // Where a dropped file is on disk (Electron no longer puts it on `File`).
   pathForFile: (file) => webUtils.getPathForFile(file),
 });

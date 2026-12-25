@@ -674,3 +674,13 @@
   line-height: 1.4;
   color: var(--fg-faint);
 }
+
+/* ---------- the user's words ---------- */
+
+.settings-input.is-words {
+  width: 260px;
+  min-height: 52px;
+  padding: 6px 9px;
+  line-height: 1.45;
+  resize: vertical;
+}

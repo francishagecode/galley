@@ -68,6 +68,13 @@ export const closeWindow = () => window.galley.closeWindow();
 /** Scales the whole window; 1 is the normal size. */
 export const setWindowZoom = (factor) => window.galley.setZoom(factor);
 
+/**
+ * Spelling, by the dictionary that the `use_dictionary` command picks: those of
+ * `words` that are wrong, and what a wrong one might be.
+ */
+export const misspelled = (words) => window.galley.misspelled(words);
+export const spellings = (word) => window.galley.spellings(word);
+
 /** Opens a web or mail address outside Galley. */
 export const openExternal = (url) => window.open(url, "_blank", "noopener");
 

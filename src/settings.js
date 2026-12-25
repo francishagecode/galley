@@ -159,8 +159,10 @@ const PAGES = [
           {
             key: "ligatures",
             title: "Ligatures",
-            description: "Join characters like == and => into one shape, if the font can.",
-            control: "switch",
+            description:
+              "Join characters like == and => into one shape, if the font can. In JetBrains Mono that hides the level of a heading.",
+            control: "select",
+            options: { auto: "Not in JetBrains Mono", on: "Always", off: "Never" },
           },
         ],
       },
@@ -246,6 +248,32 @@ const PAGES = [
             title: "Continue lists",
             description: "Enter in a list starts the next item.",
             control: "switch",
+          },
+        ],
+      },
+      {
+        title: "Spelling",
+        rows: [
+          {
+            key: "spelling",
+            title: "Check spelling",
+            description:
+              "Of the text, not of code or math. The dictionary is downloaded from Google the first time, and what you write stays on this computer.",
+            control: "switch",
+          },
+          {
+            key: "spellingLanguage",
+            title: "Language",
+            description: "The one that the text is in.",
+            control: "language",
+            needs: "spelling",
+          },
+          {
+            key: "spellingWords",
+            title: "Your words",
+            description: "Names and terms that are right too, with spaces or commas between them.",
+            control: "text",
+            needs: "spelling",
           },
         ],
       },
@@ -428,6 +456,10 @@ function iconButton(className, icon, label) {
 // What a row can hold. Each takes the row and a function to call with a new
 // value; `reflect` shows a value, `setDisabled` turns it off, and `focus` is
 // what gets the keyboard. `below` puts it under the row's text.
+// Those there are dictionaries for.
+let languages = [];
+export const setLanguages = (codes) => (languages = codes);
+
 const CONTROLS = {
   switch(row, commit) {
     const el = element("button", "switch", { type: "button" });
@@ -447,6 +479,37 @@ const CONTROLS = {
     el.setAttribute("aria-label", row.title);
     for (const [value, label] of Object.entries(row.options)) el.add(new Option(label, value));
     el.addEventListener("change", () => commit(el.value));
+    return {
+      el,
+      reflect: (value) => (el.value = value),
+      setDisabled: (off) => (el.disabled = off),
+      focus: () => el.focus(),
+    };
+  },
+
+  // The languages come in later, with setLanguages.
+  language(row, commit) {
+    const { el, ...control } = CONTROLS.select({ ...row, options: {} }, commit);
+    const names = new Intl.DisplayNames(undefined, { type: "language" });
+    let shown = "";
+    return {
+      ...control,
+      el,
+      reflect(value) {
+        shown = value;
+        const codes = languages.includes(value) || !value ? languages : [value, ...languages];
+        const options = codes.map((code) => new Option(names.of(code), code));
+        options.sort((a, b) => a.text.localeCompare(b.text));
+        el.replaceChildren(new Option("The system's", ""), ...options);
+        el.value = shown;
+      },
+    };
+  },
+
+  text(row, commit) {
+    const el = element("textarea", "settings-input is-words", { rows: 2, spellcheck: false });
+    el.setAttribute("aria-label", row.title);
+    el.addEventListener("change", () => commit(el.value.trim()));
     return {
       el,
       reflect: (value) => (el.value = value),

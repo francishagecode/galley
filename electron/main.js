@@ -1,7 +1,18 @@
 // Galley's Electron main process: one window running the frontend in src/,
 // with the Rust Typst engine (engine/, bound in native/) doing compiles and
 // page rendering off the main thread.
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  net,
+  protocol,
+  screen,
+  session,
+  shell,
+} from "electron";
 import { createHash } from "node:crypto";
 import {
   constants as fsConstants,
@@ -32,6 +43,7 @@ import { AccountStore } from "./git-accounts.js";
 import { GitError } from "./git-run.js";
 import { createFile, duplicateFile, renamePath } from "./files.js";
 import { PackageIndex } from "./packages.js";
+import { Dictionaries } from "./dictionaries.js";
 import { LastPages } from "./last-pages.js";
 import { createProjectFolder, ProjectStore, THUMB_SCHEME } from "./projects.js";
 
@@ -105,6 +117,8 @@ ipcMain.handle("galley:take-launch-target", () => {
 // --- Commands ---------------------------------------------------------------
 
 // File I/O is plain Node; everything else goes to the engine as JSON.
+let dictionaries; // once the app is ready
+
 const nodeCommands = {
   read_file_text: ({ path }) => readFile(path, "utf8"),
   write_file_text: ({ path, content }) => writeFile(path, content),
@@ -135,6 +149,7 @@ const nodeCommands = {
     loadPackageIndex().catch(() => {});
     return list;
   },
+  use_dictionary: (options) => dictionaries.use(options),
 };
 
 /** Files exported since Galley started. */
@@ -688,9 +703,9 @@ function createWindow() {
     icon: process.platform === "linux" ? path.join(here, "../build/icon.png") : undefined,
     webPreferences: {
       preload: path.join(here, "preload.cjs"),
-      // Typst source isn't prose, and Chromium would otherwise download
-      // Hunspell dictionaries on Linux.
-      spellcheck: false,
+      // For src/spelling.js to ask about words. Chromium itself marks none in
+      // the editor, and has no dictionary until one is wanted.
+      spellcheck: true,
     },
   });
   if (state.maximized) win.maximize();
@@ -790,6 +805,8 @@ app.whenReady().then(() => {
       : null,
   );
   registerProtocols();
+  // Before the window is there, so nothing is downloaded for it.
+  dictionaries = new Dictionaries(session.defaultSession, () => app.getPreferredSystemLanguages());
   createWindow();
   compileAhead().catch(() => {});
   setTimeout(() => {

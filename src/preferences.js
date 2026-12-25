@@ -15,7 +15,7 @@ export const DEFAULT_SETTINGS = {
   fontFamily: "'JetBrains Mono', ui-monospace, monospace",
   fontSize: 14, // px
   lineHeight: 16, // tenths -> 1.6
-  ligatures: false, // "==" and the like as one shape
+  ligatures: "auto", // "==" and the like as one shape: "on", "off" or by the font
   // Lines
   tabSize: 2,
   wordWrap: true,
@@ -31,6 +31,9 @@ export const DEFAULT_SETTINGS = {
   closeBrackets: true,
   continueLists: true,
   snippets: [], // the user's own: { name, text }
+  spelling: false, // check it
+  spellingLanguage: "", // a code like "en-GB"; "" for the system's
+  spellingWords: "", // the user's own, which are right too
   // Preview
   previewUpdate: "typing", // when it follows edits: while "typing", after a "pause", or on "save"
   followCursor: true, // it scrolls to what's being written
@@ -74,6 +77,7 @@ export const LIMITS = {
 
 /** What the settings with a few choices can be. Themes are checked where they're used. */
 const CHOICES = {
+  ligatures: ["auto", "on", "off"],
   previewUpdate: ["typing", "pause", "save"],
   pageColors: ["paper", "dark", "always"],
   sidebarTab: ["outline", "search", "images", "git"],

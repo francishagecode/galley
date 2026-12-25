@@ -437,6 +437,7 @@ function buildExtensions(onChange, opts) {
       indentWithTab,
     ]),
     themedEditor,
+    opts.plain ? [] : (opts.proseExtensions ?? []),
     opts.domHandlers ? EditorView.domEventHandlers(opts.domHandlers) : [],
     EditorView.updateListener.of((update) => {
       if (update.docChanged) onChange(update);

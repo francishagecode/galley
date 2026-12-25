@@ -46,6 +46,7 @@ const COMMAND_ROWS = [
   ["edit.previousProblem", "Previous Problem", "Go", "workspace", "Shift+F8"],
   ["edit.back", "Go Back", "Go", "workspace", "Alt+ArrowLeft"],
   ["edit.forward", "Go Forward", "Go", "workspace", "Alt+ArrowRight"],
+  ["edit.spelling", "Check Spelling…", "Edit", "workspace", "F7"],
   ["edit.comment", "Toggle Comment", "Edit", "text", "Mod+/"],
   ["edit.nextMatch", "Select Next Occurrence", "Edit", "text", "Mod+D"],
   ["edit.lineUp", "Move Line Up", "Edit", "text", "Alt+ArrowUp"],
@@ -104,6 +105,9 @@ export const COMMANDS = COMMAND_ROWS.map(([id, title, group, where, ...keys]) =>
 
 const BY_ID = new Map(COMMANDS.map((command) => [command.id, command]));
 
+// On a Mac, Option with an arrow moves the cursor by a word.
+const MAC_KEYS = { "edit.back": ["Ctrl+-"], "edit.forward": ["Ctrl+_"] };
+
 const same = (a, b) => a.length === b.length && a.every((keys, i) => keys === b[i]);
 
 /**
@@ -117,7 +121,8 @@ export function createCommands({ overrides, changed, available, typing, mac = fa
   let byKeys = null;
   let recorder = null;
 
-  const keysFor = (id) => overrides[id] ?? BY_ID.get(id)?.keys ?? [];
+  const defaultKeys = (id) => (mac && MAC_KEYS[id]) || (BY_ID.get(id)?.keys ?? []);
+  const keysFor = (id) => overrides[id] ?? defaultKeys(id);
 
   /** The command for `keys`. */
   function find(keys) {
@@ -140,7 +145,7 @@ export function createCommands({ overrides, changed, available, typing, mac = fa
   }
 
   function setKeys(id, keys) {
-    if (same(keys, BY_ID.get(id).keys)) delete overrides[id];
+    if (same(keys, defaultKeys(id))) delete overrides[id];
     else overrides[id] = keys;
     byKeys = null;
     changed();
@@ -159,9 +164,9 @@ export function createCommands({ overrides, changed, available, typing, mac = fa
     keysFor,
     find,
     setKeys,
-    defaultKeys: (id) => BY_ID.get(id).keys,
+    defaultKeys,
     isChanged: (id) => id in overrides,
-    reset: (id) => setKeys(id, BY_ID.get(id).keys),
+    reset: (id) => setKeys(id, defaultKeys(id)),
     /** Takes `next` (like `overrides`) for all the changed shortcuts. */
     replaceKeys(next) {
       for (const id of Object.keys(overrides)) delete overrides[id];
