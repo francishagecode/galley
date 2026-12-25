@@ -7,10 +7,13 @@ import {
   changeCase,
   continueList,
   joinLines,
+  openBlock,
   sortLines,
+  spaceEquation,
   toggleHeading,
   toggleList,
   toggleWrap,
+  unspaceEquation,
 } from "../src/editing.js";
 import { typstLanguage } from "../src/typst-language.js";
 
@@ -133,5 +136,30 @@ describe("upper and lower case", () => {
     assert.equal(run("«it's an über-idea»", changeCase, "title"), "«It's An Über-Idea»");
     assert.equal(run("«UP»", changeCase, "upper"), null);
     assert.equal(run("a  |  b", changeCase, "upper"), null);
+  });
+});
+
+describe("things with two ends", () => {
+  it("a space in an empty equation is on both sides, and goes from both", () => {
+    assert.equal(run("a $|$ b", spaceEquation), "a $ | $ b");
+    assert.equal(run("a $ | $ b", unspaceEquation), "a $|$ b");
+    // Between two equations, in one with something in it, and in raw text.
+    assert.equal(run("$x$|$y$", spaceEquation), null);
+    assert.equal(run("$x|$", spaceEquation), null);
+    assert.equal(run("`$|$`", spaceEquation), null);
+    assert.equal(run("$x$ | $y$", unspaceEquation), null);
+    assert.equal(run("|", spaceEquation), null);
+  });
+
+  it("Enter puts an empty equation on lines of its own", () => {
+    assert.equal(run("- a\n  $|$", openBlock), "- a\n  $\n    |\n  $");
+  });
+
+  it("Enter after an opening fence closes the block, unless it's closed", () => {
+    assert.equal(run("```typ|", openBlock), "```typ\n|\n```");
+    assert.equal(run("  ````|\nb\n```\nc\n```", openBlock), "  ````\n  |\n  ````\nb\n```\nc\n```");
+    assert.equal(run("```typ|\na\n```", openBlock), null);
+    assert.equal(run("```\na\n```|", openBlock), null);
+    assert.equal(run("``` a|", openBlock), null);
   });
 });

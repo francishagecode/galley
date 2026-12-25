@@ -39,13 +39,17 @@ import {
   changeCase,
   continueList,
   joinLines,
+  openBlock,
   sortLines,
+  spaceEquation,
   toggleHeading,
   toggleList,
   toggleWrap,
+  unspaceEquation,
 } from "./editing.js";
 import {
   typstFolding,
+  typstIndent,
   typstLanguage,
   typstHighlightStyle,
   typstWysiwygPlugin,
@@ -151,7 +155,7 @@ function preferenceExtensions(settings, plain) {
     indentUnit.of(" ".repeat(s.tabSize)),
     s.wordWrap ? EditorView.lineWrapping : [],
     s.closeBrackets
-      ? [closeBrackets(), keymap.of(closeBracketsKeymap), plain ? [] : wrapOnType]
+      ? [closeBrackets(), keymap.of(closeBracketsKeymap), plain ? [] : [wrapOnType, blockKeys]]
       : [],
     // Before the default Enter, but after picking a completion with it.
     s.continueLists && !plain ? keymap.of([{ key: "Enter", run: running(continueList) }]) : [],
@@ -171,6 +175,13 @@ function preferenceExtensions(settings, plain) {
     }),
   ];
 }
+
+// What has two ends is opened at both.
+const blockKeys = keymap.of([
+  { key: "Space", run: running(spaceEquation) },
+  { key: "Backspace", run: running(unspaceEquation) },
+  { key: "Enter", run: running(openBlock) },
+]);
 
 // Typing one of these with text selected puts it around the text.
 const WRAPS = new Set(["*", "_", "`", "$"]);
@@ -489,6 +500,7 @@ const notOurs = (bindings) => bindings.filter(({ key }) => !OWN_KEYS.has(key));
 const typstExtensions = (opts) => [
   typstLanguage,
   typstFolding,
+  typstIndent,
   EditorState.languageData.of(() =>
     (opts.complete ?? []).map((autocomplete) => ({ autocomplete })),
   ),

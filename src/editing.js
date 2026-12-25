@@ -4,7 +4,8 @@
 // nothing to do (tested in tests/editing.test.js).
 
 import { EditorSelection } from "@codemirror/state";
-import { syntaxTree } from "@codemirror/language";
+import { indentUnit, syntaxTree } from "@codemirror/language";
+import { modeForInsert } from "./typst-language.js";
 
 const HEADING = /^(\s*)(=+)(?:\s+|$)/;
 const LIST_ITEM = /^(\s*)([-+]|\d+\.)(?:\s+|$)/;
@@ -279,4 +280,56 @@ export function changeCase(state, to) {
     };
   });
   return any ? state.update(spec, { userEvent: "input" }) : null;
+}
+
+/** Whether the cursor is between the two signs of an equation that's still empty. */
+function inEmptyEquation(state) {
+  const { empty, head } = state.selection.main;
+  if (!empty || state.selection.ranges.length > 1 || head === 0) return false;
+  return state.sliceDoc(head - 1, head + 1) === "$$" && modeForInsert(state, head) === "math";
+}
+
+/** Space in "$|$": one on the other side too, which makes it an equation of its own. */
+export function spaceEquation(state) {
+  if (!inEmptyEquation(state)) return null;
+  const { head } = state.selection.main;
+  const selection = { anchor: head + 1 };
+  return state.update({
+    changes: { from: head, insert: "  " },
+    selection,
+    userEvent: "input.type",
+  });
+}
+
+/** Backspace in "$ | $" takes both spaces. */
+export function unspaceEquation(state) {
+  const { empty, head } = state.selection.main;
+  const around = state.sliceDoc(Math.max(0, head - 2), head + 2);
+  if (!empty || state.selection.ranges.length > 1 || around !== "$  $") return null;
+  if (modeForInsert(state, head) !== "math") return null;
+  return state.update({ changes: { from: head - 1, to: head + 1 }, userEvent: "delete.backward" });
+}
+
+/**
+ * Enter in "$|$" puts the equation on lines of its own, and after "```typ" it
+ * closes the block that this opens. Null anywhere else.
+ */
+export function openBlock(state) {
+  const { head, empty } = state.selection.main;
+  if (!empty || state.selection.ranges.length > 1) return null;
+  const line = state.doc.lineAt(head);
+  const indent = /^\s*/.exec(line.text)[0];
+  const open = (inner, after) =>
+    state.update({
+      changes: { from: head, insert: `\n${inner}\n${indent}${after}` },
+      selection: { anchor: head + 1 + inner.length },
+      scrollIntoView: true,
+      userEvent: "input",
+    });
+  if (inEmptyEquation(state)) return open(indent + state.facet(indentUnit), "");
+  const fence = /^\s*(`{3,})[\w+#-]*$/.exec(line.text)?.[1];
+  if (!fence || head !== line.to || modeForInsert(state, line.from) === "raw") return null;
+  // The blocks after this one have two each. With one too many, it's closed.
+  const after = state.doc.sliceString(line.to).match(/^\s*`{3,}/gm)?.length ?? 0;
+  return after % 2 ? null : open(indent, fence);
 }

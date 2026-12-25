@@ -3,6 +3,7 @@ import {
   StringStream,
   HighlightStyle,
   foldService,
+  indentService,
   matchBrackets,
   syntaxTree,
 } from "@codemirror/language";
@@ -804,6 +805,18 @@ export const typstFolding = foldService.of((state, from, to) => {
   const match = matchBrackets(state, line.from + open.index, 1, { maxScanDistance: 20000 });
   if (!match?.matched || match.end.from <= to) return null;
   return { from: line.from + open.index + 1, to: match.end.from };
+});
+
+/** After Enter behind an opening bracket of code, a line goes in one step. */
+export const typstIndent = indentService.of((context) => {
+  const { state, simulatedBreak: at } = context;
+  if (at == null) return undefined;
+  const line = state.doc.lineAt(at);
+  const before = line.text.slice(0, at - line.from).trimEnd();
+  if (!/[([{]$/.test(before)) return undefined;
+  const bracket = syntaxTree(state).resolveInner(line.from + before.length, -1);
+  if (bracket.name !== "punctuation") return undefined; // it's only text
+  return context.lineIndent(line.from, -1) + context.unit;
 });
 
 // Exposed for tests: run the tokenizer over a document without an editor.
