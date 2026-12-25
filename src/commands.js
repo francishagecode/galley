@@ -67,6 +67,7 @@ const COMMAND_ROWS = [
 
   ["edit.sectionUp", "Move Section Up", "Edit", "text"],
   ["edit.sectionDown", "Move Section Down", "Edit", "text"],
+  ["edit.sectionOut", "Move Section to a File of Its Own…", "Edit", "text"],
   ["edit.promote", "Raise Section a Level", "Edit", "text"],
   ["edit.demote", "Lower Section a Level", "Edit", "text"],
 

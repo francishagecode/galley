@@ -61,6 +61,9 @@ function endBefore(doc, pos) {
   return line.to;
 }
 
+/** Where a section's own text is, without the space and page breaks after it. */
+export const ownText = (doc, { from, to }) => ({ from, to: endBefore(doc, to) });
+
 /**
  * Moves section `index` to `at`, one of `placesFor`. Gives `{ changes, from }`,
  * with where it starts afterwards.

@@ -1545,3 +1545,102 @@ fn says_what_a_call_takes() {
         ]
     );
 }
+
+/// What ties the part of main.typ between two "|" to the rest: the text of the
+/// imports it needs, what it uses and what it gives, and whether it has rules.
+fn ties(main: &str) -> (Vec<String>, Vec<String>, Vec<String>, bool) {
+    let text = main.replace('|', "");
+    let from = main.find('|').unwrap();
+    let to = main.rfind('|').unwrap() - 1;
+    let units = |at| text[..at].encode_utf16().count();
+    let p = Project::new(&[
+        ("main.typ", &text),
+        (
+            "lib.typ",
+            "#let mark(it) = it\n#let gap = 1pt\n#let pi2 = 6",
+        ),
+        ("inner.typ", "#import \"lib.typ\""),
+    ]);
+    let engine = Engine::new("galley-test");
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], true, "{r}");
+    let args = json!({ "path": p.path("main.typ"), "from": units(from), "to": units(to) });
+    let out = engine
+        .invoke_blocking("find_ties", &args.to_string())
+        .unwrap();
+    let found: Value = serde_json::from_str(&out).unwrap();
+    let all: Vec<u16> = text.encode_utf16().collect();
+    let part = |range: &Value| {
+        let at = |i: usize| range[i].as_u64().unwrap() as usize;
+        String::from_utf16(&all[at(0)..at(1)]).unwrap()
+    };
+    let names = |key: &str| serde_json::from_value(found[key].clone()).unwrap();
+    (
+        found["imports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(part)
+            .collect(),
+        names("uses"),
+        names("gives"),
+        found["rules"].as_bool().unwrap(),
+    )
+}
+
+#[test]
+fn knows_what_ties_a_part_of_a_file_to_the_rest() {
+    let head = "Größe 𝒳\n#import \"lib.typ\": mark, gap\n#import \"lib.typ\"\n#import \"lib.typ\": *\n#import \"inner.typ\"\n#import inner: lib as other\n#let own(gap: 1pt) = h(gap)\n#let word = [w]\n";
+    let with = |part: &str, rest: &str| ties(&format!("{head}|{part}|{rest}"));
+    let none = || (vec![], vec![], vec![], false);
+    let owned = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+
+    // Keys, fields, strings and names of its own aren't names of the file.
+    assert_eq!(
+        with("= One\n#(word: 1).word \"word\" #{ let word = 1; word } word // word\n#text(fill: red)[a]", "\n\n= Two\n#word"),
+        none()
+    );
+    assert_eq!(
+        with("= One\n#h(gap)", ""),
+        (owned(&["#import \"lib.typ\": *"]), vec![], vec![], false)
+    );
+    assert_eq!(
+        with("= One\n#h(lib.gap) $pi2$", ""),
+        (
+            owned(&["#import \"lib.typ\"", "#import \"lib.typ\": *"]),
+            vec![],
+            vec![],
+            false
+        )
+    );
+    // An import from something that's imported needs that too.
+    assert_eq!(
+        with("= One\n#other.mark[a]", ""),
+        (
+            owned(&["#import \"inner.typ\"", "#import inner: lib as other"]),
+            vec![],
+            vec![],
+            false
+        )
+    );
+    assert_eq!(
+        with("= One\n#word #own(gap: 2pt)", ""),
+        (vec![], owned(&["own", "word"]), vec![], false)
+    );
+    // What's after it.
+    assert_eq!(
+        with(
+            "= One\n#let new = 1\n#let word = 2\n#set text(red)",
+            "\n\n= Two\n#new #word #own()"
+        ),
+        (vec![], vec![], owned(&["new", "word"]), true)
+    );
+    assert_eq!(
+        with(
+            "= One\n#set text(red)\n#{ let new = 1; set text(blue) }",
+            "\n"
+        ),
+        none()
+    );
+    assert_eq!(with("= One\n#[#set text(red)]", "\n= Two"), none());
+}

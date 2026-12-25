@@ -8,7 +8,7 @@
 
 use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -128,12 +128,15 @@ impl<'a> Names<'a> {
         index
     }
 
-    /// What `name` stands for at `pos` of `file`; `None` if it's part of Typst,
-    /// or nothing at all.
-    fn lookup(&self, file: FileId, name: &str, pos: usize, depth: usize) -> Option<Meaning> {
-        if depth > MAX_DEPTH {
-            return None;
-        }
+    /// Which of the bindings of `file` gives `name` its meaning at `pos`; and that
+    /// meaning too, if it's one of everything in a module.
+    fn bound(
+        &self,
+        file: FileId,
+        name: &str,
+        pos: usize,
+        depth: usize,
+    ) -> Option<(usize, Option<Meaning>)> {
         let index = self.index(file)?;
         let mut found: Vec<_> = index
             .bindings
@@ -143,21 +146,36 @@ impl<'a> Names<'a> {
             .collect();
         // The last one before it hides the others.
         found.sort_by_key(|(i, b)| Reverse((b.visible.start, *i)));
-        for (i, binding) in found {
-            match (&binding.name, &binding.is) {
+        found
+            .into_iter()
+            .find_map(|(i, binding)| match (&binding.name, &binding.is) {
                 (None, Is::Module(origin)) => {
-                    if let Some(meaning) = self.exported(file, origin, name, depth + 1) {
-                        return Some(meaning);
-                    }
+                    let meaning = self.exported(file, origin, name, depth + 1)?;
+                    Some((i, Some(meaning)))
                 }
-                (_, Is::Item(origin, path)) if binding.at.is_none() => {
-                    let item = self.item(file, origin, path, depth + 1);
-                    return Some(item.unwrap_or(Meaning::Elsewhere));
-                }
-                _ => return Some(Meaning::Binding(file, i)),
-            }
+                _ => Some((i, None)),
+            })
+    }
+
+    /// What `name` stands for at `pos` of `file`; `None` if it's part of Typst,
+    /// or nothing at all.
+    fn lookup(&self, file: FileId, name: &str, pos: usize, depth: usize) -> Option<Meaning> {
+        if depth > MAX_DEPTH {
+            return None;
         }
-        None
+        let (i, meaning) = self.bound(file, name, pos, depth)?;
+        if meaning.is_some() {
+            return meaning;
+        }
+        let index = self.index(file)?;
+        let binding = &index.bindings[i];
+        match &binding.is {
+            Is::Item(origin, path) if binding.at.is_none() => {
+                let item = self.item(file, origin, path, depth + 1);
+                Some(item.unwrap_or(Meaning::Elsewhere))
+            }
+            _ => Some(Meaning::Binding(file, i)),
+        }
     }
 
     /// What `name` stands for in the module that's imported from `origin` in `file`.
@@ -269,70 +287,36 @@ impl<'a> Names<'a> {
     /// What the name `leaf` of `file` stands for there.
     fn meaning(&self, file: FileId, leaf: &LinkedNode) -> Option<Meaning> {
         let name = leaf.leaf_text();
-        let pos = leaf.offset();
-        let found = || self.lookup(file, name, pos, 0);
-        let given = || {
-            let index = self.index(file)?;
-            let range = leaf.range();
-            let i = index
-                .bindings
-                .iter()
-                .position(|b| b.at.as_ref() == Some(&range))?;
-            Some(Meaning::Binding(file, i))
-        };
-        let mut node = leaf.clone();
-        loop {
-            let parent = node.parent()?.clone();
-            // Whether the name comes after `token`, e.g. what follows `as`.
-            let after = |token: SyntaxKind| {
-                let mut before = parent.children().take_while(|c| c.offset() < node.offset());
-                before.any(|c| c.kind() == token)
-            };
-            let is_first = parent.offset() == node.offset();
-            let outer = parent.parent_kind();
-            match parent.kind() {
-                // Perhaps part of a pattern, as in `let (a, b) = ..`.
-                SyntaxKind::Parenthesized | SyntaxKind::Destructuring => {}
-                SyntaxKind::Spread
-                    if matches!(outer, Some(SyntaxKind::Params | SyntaxKind::Destructuring)) => {}
-                SyntaxKind::Named if is_first => {
-                    return match outer? {
-                        SyntaxKind::Params => given(),
-                        SyntaxKind::Args | SyntaxKind::MathArgs => {
-                            self.argument(file, parent.parent()?.parent()?, name)
-                        }
-                        _ => None, // the key of a dictionary
-                    };
-                }
-                SyntaxKind::Named if outer == Some(SyntaxKind::Destructuring) => {}
-                SyntaxKind::Params | SyntaxKind::RenamedImportItem => return given(),
-                SyntaxKind::Closure if is_first => return given(),
-                SyntaxKind::LetBinding if !after(SyntaxKind::Eq) => return given(),
-                SyntaxKind::ForLoop if !after(SyntaxKind::In) => return given(),
-                SyntaxKind::ModuleImport if after(SyntaxKind::As) => return given(),
-                SyntaxKind::FieldAccess | SyntaxKind::MathFieldAccess if !is_first => {
-                    let names = path_of(parent.children().next()?.get())?;
-                    let pos = parent.offset();
-                    let module = self.path(file, &Path { names, pos }, 0)?;
-                    return self.members(module, std::slice::from_ref(name), 0);
-                }
-                SyntaxKind::ImportItemPath => {
-                    let mut import = parent.clone();
-                    while import.kind() != SyntaxKind::ModuleImport {
-                        import = import.parent()?.clone();
-                    }
-                    let origin = origin(&import, file)?;
-                    let path: Vec<_> = parent
-                        .children()
-                        .filter(|c| c.kind() == SyntaxKind::Ident && c.offset() <= pos)
-                        .map(|c| c.leaf_text().clone())
-                        .collect();
-                    let item = self.item(file, &origin, &path, 0);
-                    return Some(item.unwrap_or(Meaning::Elsewhere));
-                }
-                _ => return found(),
+        match role(leaf)? {
+            Role::Use => self.lookup(file, name, leaf.offset(), 0),
+            Role::Given => {
+                let index = self.index(file)?;
+                let range = leaf.range();
+                let mut bindings = index.bindings.iter();
+                let i = bindings.position(|b| b.at.as_ref() == Some(&range))?;
+                Some(Meaning::Binding(file, i))
             }
-            node = parent;
+            Role::Argument(call) => self.argument(file, &call, name),
+            Role::Member(access) => {
+                let names = path_of(access.children().next()?.get())?;
+                let pos = access.offset();
+                let module = self.path(file, &Path { names, pos }, 0)?;
+                self.members(module, std::slice::from_ref(name), 0)
+            }
+            Role::Item(item) => {
+                let mut import = item.clone();
+                while import.kind() != SyntaxKind::ModuleImport {
+                    import = import.parent()?.clone();
+                }
+                let origin = origin(&import, file)?;
+                let path: Vec<_> = item
+                    .children()
+                    .filter(|c| c.kind() == SyntaxKind::Ident && c.offset() <= leaf.offset())
+                    .map(|c| c.leaf_text().clone())
+                    .collect();
+                let found = self.item(file, &origin, &path, 0);
+                Some(found.unwrap_or(Meaning::Elsewhere))
+            }
         }
     }
 
@@ -390,6 +374,62 @@ impl<'a> Names<'a> {
                 (2, binding.map(|at| (format!("{file:?}"), map(*file, at))))
             }
         }
+    }
+}
+
+/// What a name does in the text, going by what it's part of.
+enum Role<'a> {
+    /// It stands for whatever is bound to it there.
+    Use,
+    /// It's given here: to a variable, a function, a parameter or a module.
+    Given,
+    /// It says which parameter of a call something is for.
+    Argument(LinkedNode<'a>),
+    /// It comes after a dot, in this field access.
+    Member(LinkedNode<'a>),
+    /// It's what an import takes from a module.
+    Item(LinkedNode<'a>),
+}
+
+/// `None` for the key of a dictionary.
+fn role<'a>(leaf: &LinkedNode<'a>) -> Option<Role<'a>> {
+    let mut node = leaf.clone();
+    loop {
+        let parent = node.parent()?.clone();
+        // Whether the name comes after `token`, e.g. what follows `as`.
+        let after = |token: SyntaxKind| {
+            let mut before = parent.children().take_while(|c| c.offset() < node.offset());
+            before.any(|c| c.kind() == token)
+        };
+        let is_first = parent.offset() == node.offset();
+        let outer = parent.parent_kind();
+        match parent.kind() {
+            // Perhaps part of a pattern, as in `let (a, b) = ..`.
+            SyntaxKind::Parenthesized | SyntaxKind::Destructuring => {}
+            SyntaxKind::Spread
+                if matches!(outer, Some(SyntaxKind::Params | SyntaxKind::Destructuring)) => {}
+            SyntaxKind::Named if is_first => {
+                return match outer? {
+                    SyntaxKind::Params => Some(Role::Given),
+                    SyntaxKind::Args | SyntaxKind::MathArgs => {
+                        Some(Role::Argument(parent.parent()?.parent()?.clone()))
+                    }
+                    _ => None,
+                };
+            }
+            SyntaxKind::Named if outer == Some(SyntaxKind::Destructuring) => {}
+            SyntaxKind::Params | SyntaxKind::RenamedImportItem => return Some(Role::Given),
+            SyntaxKind::Closure if is_first => return Some(Role::Given),
+            SyntaxKind::LetBinding if !after(SyntaxKind::Eq) => return Some(Role::Given),
+            SyntaxKind::ForLoop if !after(SyntaxKind::In) => return Some(Role::Given),
+            SyntaxKind::ModuleImport if after(SyntaxKind::As) => return Some(Role::Given),
+            SyntaxKind::FieldAccess | SyntaxKind::MathFieldAccess if !is_first => {
+                return Some(Role::Member(parent));
+            }
+            SyntaxKind::ImportItemPath => return Some(Role::Item(parent)),
+            _ => return Some(Role::Use),
+        }
+        node = parent;
     }
 }
 
@@ -1071,4 +1111,91 @@ fn check_rename(
         }
     }
     Ok(())
+}
+
+/* ---------- Parts of a file ---------- */
+
+/// What ties a part of a file to the rest of it, for one that's to be a file of
+/// its own.
+#[derive(Serialize)]
+pub struct Ties {
+    /// The file's imports that it needs, as UTF-16 offsets.
+    imports: Vec<(usize, usize)>,
+    /// What it uses of what the file defines before it.
+    uses: BTreeSet<EcoString>,
+    /// What it defines or imports that's used after it.
+    gives: BTreeSet<EcoString>,
+    /// Whether it has set or show rules that go on after it.
+    rules: bool,
+}
+
+pub fn ties(world: &EditorWorld, source: &Source, part: Range<usize>) -> Option<Ties> {
+    let names = Names::new(world, HashMap::new());
+    let file = source.id();
+    let root = LinkedNode::new(source.root());
+    let index = names.index(file)?;
+    // The names in `range`, each with what gives it its meaning.
+    let uses = |range: &Range<usize>| {
+        let mut found = vec![];
+        let is_in = |node: &LinkedNode| range.start <= node.offset() && node.offset() < range.end;
+        for node in root.children().filter(is_in) {
+            leaves(&node, &mut |leaf| {
+                if is_name(leaf.kind()) && matches!(role(leaf), Some(Role::Use)) {
+                    let name = leaf.leaf_text();
+                    if let Some((i, _)) = names.bound(file, name, leaf.offset(), 0) {
+                        found.push((name.clone(), &index.bindings[i]));
+                    }
+                }
+            });
+        }
+        found
+    };
+
+    let mut ties = Ties {
+        imports: vec![],
+        uses: BTreeSet::new(),
+        gives: BTreeSet::new(),
+        rules: false,
+    };
+    let mut imports = BTreeMap::new();
+    let mut parts = vec![part.clone()];
+    while let Some(part) = parts.pop() {
+        for (name, binding) in uses(&part) {
+            // What an import gives is there from its end on.
+            let given = binding.visible.start;
+            if given > part.start {
+                continue;
+            }
+            let mut nodes = root.children();
+            let import =
+                nodes.find(|n| n.kind() == SyntaxKind::ModuleImport && n.range().end == given);
+            match import.map(|node| node.range()) {
+                // What that needs in turn: `import a: b` after `import "a.typ"`.
+                Some(range) if imports.insert(range.start, range.end).is_none() => {
+                    parts.push(range)
+                }
+                Some(_) => {}
+                None => drop(ties.uses.insert(name)),
+            }
+        }
+    }
+    let lines = source.lines();
+    for (start, end) in imports {
+        let start = start - usize::from(source.text()[..start].ends_with('#'));
+        let range = (lines.byte_to_utf16(start)?, lines.byte_to_utf16(end)?);
+        ties.imports.push(range);
+    }
+
+    let rest = part.end..source.text().len();
+    for (name, binding) in uses(&rest) {
+        if part.start < binding.visible.start && binding.visible.start <= part.end {
+            ties.gives.insert(name);
+        }
+    }
+    let is_rule = |node: LinkedNode| {
+        matches!(node.kind(), SyntaxKind::SetRule | SyntaxKind::ShowRule)
+            && part.contains(&node.offset())
+    };
+    ties.rules = !source.text()[rest].trim().is_empty() && root.children().any(is_rule);
+    Some(ties)
 }

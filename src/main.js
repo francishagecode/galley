@@ -105,13 +105,15 @@ import { createOutline, fileOutline, headingAt } from "./outline.js";
 import {
   changeLevel,
   moveSection,
+  ownText,
   placeBeside,
   placesFor,
   sectionAt,
   sectionsOf,
 } from "./sections.js";
 import { createPlaces } from "./places.js";
-import { movedPath } from "./references.js";
+import { movedPath, writePath } from "./references.js";
+import { pathForSection, sectionFile, whatBreaks } from "./split.js";
 import { createSpelling, spellingTheme, wordList } from "./spelling.js";
 import { isName, modeForInsert } from "./typst-language.js";
 import { applyAccent } from "./accent.js";
@@ -808,7 +810,6 @@ async function goToPlace({ path, offset }) {
 const relativePath = (path) =>
   project.files.find((f) => f.path === path)?.rel_path ?? (path ? fileName(path) : "");
 
-/** Lists everywhere the name or label at the cursor is used, to go to one. */
 // The selections before they grew, to go back through.
 let grown = [];
 
@@ -848,8 +849,10 @@ function shrinkSelection() {
   view.dispatch({ selection: last.before, userEvent: "select" });
 }
 
+const TRY_AGAIN = "The text changed meanwhile. Try again.";
 const STILL_READING = "The document is still being compiled. Try again in a moment.";
 
+/** Lists everywhere the name or label at the cursor is used, to go to one. */
 async function findUses() {
   const found = await language.uses(view.state.selection.main.head);
   if (!found) return flashStatus(found === null ? "There's no name or label here." : STILL_READING);
@@ -3399,6 +3402,47 @@ async function changeSectionLevel(section, by) {
   await changeFiles(new Map([[section.key, changes]]), { userEvent: "input.format" });
 }
 
+/** Moves a section to a new file, and includes that in its place. */
+async function moveSectionOut(section) {
+  if (!section) return flashStatus(NO_SECTION);
+  if (project.kind !== "folder") return flashStatus("Open a folder to have more than one file.");
+  const { key, doc, sections, index } = section;
+  const { from, to } = ownText(doc, sections[index]);
+  if (!(await engineCaughtUp(5000))) return flashStatus(STILL_READING);
+  const changed = () => (key === syncKey() ? view.state : buffers.get(key)?.state)?.doc !== doc;
+  const ties = await invoke("find_ties", { path: key, from, to }).catch(() => null);
+  if (!ties || changed()) return flashStatus(TRY_AGAIN);
+  const broken = whatBreaks(ties, fileName(key));
+  if (broken) {
+    const message = "Move this section to another file?";
+    const buttons = { confirm: "Move Anyway", cancel: "Cancel" };
+    if (!(await ask({ type: "warning", message, detail: broken, ...buttons }))) return;
+  }
+  const own = doc.sliceString(from, to);
+  const file = relativePath(key);
+  const files = project.files.filter((f) => !f.is_dir).map((f) => f.rel_path);
+  const [heading] = fileOutline([doc.lineAt(from).text]);
+  await fileActions.createPart({
+    title: "Move the section to a file of its own",
+    value: pathForSection(heading?.text ?? "", doc.toString(), file, files),
+    text(rel) {
+      if (changed()) throw new Error(TRY_AGAIN);
+      const imports = ties.imports.map(([start, end]) => doc.sliceString(start, end));
+      return sectionFile({ section: own, imports, file, to: rel, files });
+    },
+    async made(rel) {
+      const insert = `#include "${writePath(rel, file)}"`;
+      const { head } = view.state.selection.main;
+      const inside = key === syncKey() && head >= from && head <= to;
+      const selection = inside ? { anchor: from + insert.length } : null;
+      const changes = new Map([[key, [{ from, to, insert, expect: own }]]]);
+      if (await changeFiles(changes, { userEvent: "move.section", selection })) {
+        flashStatus(`Moved to ${rel}`);
+      }
+    },
+  });
+}
+
 async function sectionMenu(event, item) {
   event.preventDefault();
   const { clientX, clientY } = event;
@@ -3419,6 +3463,12 @@ async function sectionMenu(event, item) {
       label: "Lower a Level",
       action: () => changeSectionLevel(section, 1),
       disabled: !changeLevel(doc, sections, index, 1),
+    },
+    "-",
+    {
+      label: "Move to a File of Its Own…",
+      action: () => moveSectionOut(section),
+      disabled: project.kind !== "folder",
     },
   ]);
 }
@@ -3958,7 +4008,7 @@ async function changeFiles(byFile, { userEvent = "input.replace", selection } = 
     const fits = ({ from, to = from, expect }) =>
       to <= doc.length && (expect === undefined || doc.sliceString(from, to) === expect);
     if (!doc || !changes.every(fits)) {
-      flashStatus("The text changed meanwhile. Try again.");
+      flashStatus(TRY_AGAIN);
       return false;
     }
   }
@@ -4419,6 +4469,7 @@ commands.bind({
   "edit.goToHeading": chooseHeading,
   "edit.sectionUp": () => sectionOf().then((section) => moveSectionBy(section, -1)),
   "edit.sectionDown": () => sectionOf().then((section) => moveSectionBy(section, 1)),
+  "edit.sectionOut": () => sectionOf().then(moveSectionOut),
   "edit.promote": () => sectionOf().then((section) => changeSectionLevel(section, -1)),
   "edit.demote": () => sectionOf().then((section) => changeSectionLevel(section, 1)),
   "edit.goToLine": goToLine,

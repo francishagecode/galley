@@ -313,6 +313,13 @@ impl Compiler {
             offset_utf16: u32,
             to: String,
         }
+        /// A part of a file, as UTF-16 offsets.
+        #[derive(Deserialize)]
+        struct PartArgs {
+            path: String,
+            from: usize,
+            to: usize,
+        }
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct ExportArgs {
@@ -383,6 +390,14 @@ impl Compiler {
                     Some(edits) => json(edits),
                     None => Err("There's no name here.".into()),
                 }
+            }),
+            "find_ties" => parse(args).and_then(|a: PartArgs| {
+                let (world, source) = self.source(Some(&a.path))?;
+                let at = |offset| source.lines().utf16_to_byte(offset);
+                let (Some(from), Some(to)) = (at(a.from), at(a.to)) else {
+                    return Err("that's past the end of the file".into());
+                };
+                json(names::ties(world, &source, from..to))
             }),
             "document_outline" => self
                 .compiled()

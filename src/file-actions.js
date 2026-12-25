@@ -140,6 +140,26 @@ export function createFileActions({
       if (file) await open(file.path);
     },
 
+    /**
+     * Asks where a part of a file should go (`value` to start with), and makes a
+     * file there with what `text(rel)` gives. `made(rel)` is called after.
+     */
+    async createPart({ title, value, text, made }) {
+      await askPath({
+        title,
+        submit: "Move",
+        value,
+        ext: ".typ",
+        hint: "The new file's path in the project. It's included where the section is now.",
+        async use(rel) {
+          if (!isTypst(rel)) throw new Error("It has to be a Typst file, ending in .typ.");
+          await invoke("create_file", { path: absolute(rel), content: text(rel) });
+          await made(rel);
+        },
+      });
+      await refresh();
+    },
+
     /** Renames or moves the file or folder at `path`. */
     async rename(path) {
       const { files, root } = project();
