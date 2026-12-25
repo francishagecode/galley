@@ -45,6 +45,7 @@ npm run test:device
 
 It never runs on a phone, as it starts by clearing the app's data. Every pull request
 goes through it on Android 14 and 16, and keeps a picture of each step with the run.
+There, the smaller build that's made for a release is tried as well.
 
 ## Building the app
 

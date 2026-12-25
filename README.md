@@ -52,8 +52,9 @@ thumb. It shares its code with the desktop app, so both get better together.
 - **Easy on the battery**, and on the eyes: pages are only drawn when you look at
   them, less often in battery saver, and white on black if you like.
 
-It runs on Android 11 and newer. See [`android/`](android/README.md) for how it's
-built, and how to work on it without a phone.
+It runs on Android 11 and newer, on phones with a 64-bit system, as nearly all have.
+See [`android/`](android/README.md) for how it's built, and how to work on it without
+a phone.
 
 ## Git
 
