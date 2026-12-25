@@ -81,6 +81,8 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     const web = await device.webView({ pkg: APP }, { timeout: 60_000 });
     page = await web.page();
     page.setDefaultTimeout(30_000);
+    // It'd pretend it's light, and that nobody has their animations off.
+    await page.emulateMedia({ colorScheme: null, reducedMotion: null });
     await page.locator("body.phone:not(.booting)").waitFor({ timeout: 60_000 });
   }
 
@@ -181,9 +183,22 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     shell("cmd statusbar expand-settings");
     await sleep(2000);
     shell(`cmd statusbar click-tile ${APP}/.NoteTile`);
-    await page.locator("dialog.sheet[open] textarea").waitFor();
+    const note = page.locator("dialog.sheet[open] textarea");
+    await note.waitFor();
     shell("cmd statusbar collapse");
     await backInGalley();
+    await page.locator("body.keyboard-open").waitFor();
+    await until("the note to be over the keyboard", () =>
+      note.evaluate((el) => {
+        const { height, bottom } = el.getBoundingClientRect();
+        return (
+          height > 40 &&
+          bottom < globalThis.innerHeight &&
+          globalThis.innerHeight < globalThis.screen.height * 0.8
+        );
+      }),
+    );
+    await sleep(1000); // for the picture of it
   });
 
   step("back closes a sheet", async () => {

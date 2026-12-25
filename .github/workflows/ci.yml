@@ -89,7 +89,8 @@ jobs:
           echo no | "$tools/avdmanager" create avd -n galley -k "$IMAGE" -d pixel_7
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           "$ANDROID_HOME/emulator/emulator" -avd galley -no-window -no-audio -no-boot-anim \
-            -no-snapshot -no-metrics -gpu swiftshader_indirect -cores 4 -memory 4096 \
+            -no-snapshot -no-metrics -cores 4 -memory 4096 \
+            -gpu swiftshader_indirect -feature -Vulkan `# which freezes Android 16` \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
           "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
             'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
