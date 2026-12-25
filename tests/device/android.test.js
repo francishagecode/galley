@@ -273,6 +273,8 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     await inSheet("Listen").click();
     // Past the title: what the voice said has come back to the page.
     await page.locator(".cm-marked", { hasText: "The water" }).waitFor({ timeout: 60_000 });
+    // A message comes in, for whose sound it holds; and then it goes on.
+    shell("cmd notification post -t Ada message 'Are you there?'");
     await page.locator("body:not(.listening)").waitFor({ timeout: 60_000 });
   });
 
@@ -347,19 +349,18 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
   });
 
   step("everything's there after a restart, and can be undone", async () => {
-    const line = page.locator(".cm-line", { hasText: "The water" });
-    const changed = page.locator(".cm-line", { hasText: "Always" });
+    const line = (text) => page.locator(".cm-line", { hasText: text });
     await page.getByRole("tab", { name: "Write" }).click();
-    await line.click();
+    await line("The water").click();
     await page.locator("body.keyboard-open").waitFor();
     shell("input text Always");
-    await changed.waitFor();
+    await line("Always").waitFor();
     await restart();
     await title("tides").waitFor();
-    await changed.waitFor();
+    await line("Always").waitFor();
     await page.locator(".top-undo").click();
-    await changed.waitFor({ state: "detached" });
-    await line.waitFor();
+    await line("Always").waitFor({ state: "detached" });
+    await line("The water").waitFor();
     await button("Projects").click();
     await page.locator(".project-card", { hasText: "Harbours" }).waitFor();
   });
