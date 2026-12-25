@@ -12,6 +12,7 @@ import { LIGHT_THEMES } from "../settings.js";
 import { menus } from "../ui.js";
 import { createBar, run } from "./bar.js";
 import { contextAt, contextField } from "./context.js";
+import { followEdges } from "./edges.js";
 import * as edits from "./edits.js";
 import { phoneSearch } from "./find.js";
 import { applyFocus, focusExtension, isFocused, setFocus } from "./focus.js";
@@ -45,6 +46,8 @@ export function createPhone(workspace) {
       target.style.height = `${target.scrollHeight + target.offsetHeight - target.clientHeight}px`;
     });
   }
+
+  followEdges((colors) => phone.colors(colors));
 
   const haptic = (kind = "key") => settings.haptics && phone.haptic(kind);
 
@@ -731,9 +734,16 @@ export function createPhone(workspace) {
     const errors = list.filter((d) => d.severity === "error");
     firstError = errors[0] ?? null;
     clearTimeout(errorTimer);
-    if (!firstError) return void (errorChip.hidden = true);
-    if (!body.classList.contains("writing")) errorChip.hidden = false;
-    else if (errorChip.hidden) errorTimer = setTimeout(() => (errorChip.hidden = false), 2000);
+    const show = (on) => {
+      errorChip.hidden = !on;
+      body.classList.remove("error-soon");
+    };
+    if (!firstError) return show(false);
+    if (!errorChip.hidden || !body.classList.contains("writing")) show(true);
+    else {
+      body.classList.add("error-soon");
+      errorTimer = setTimeout(show, 2000, true);
+    }
     const where = firstError.line ? `Line ${firstError.line}` : "";
     const file = !firstError.untitled && firstError.path !== workspace.activePath ? firstError.file : ""; // prettier-ignore
     const place = [file, where].filter(Boolean).join(", ");

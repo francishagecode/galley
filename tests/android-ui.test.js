@@ -250,7 +250,15 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
   });
 
   step("a blank page is called what it's about", async () => {
+    const bars = () => page.evaluate(() => globalThis.galleyDev.colors);
+    const usual = await bars();
     await button("New project").tap();
+    // The system's bars go with what's next to them.
+    await eventually(async () => {
+      const { top, bottom } = await bars();
+      assert.notEqual(top, usual.top);
+      assert.notEqual(top, bottom);
+    });
     await inSheet("Blank page").tap();
     await page.locator("body.writing").waitFor();
     assert.equal(await page.locator(".cm-hint").getAttribute("data-hint"), "Title");
@@ -262,11 +270,14 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await button("Projects").tap();
     await page.locator(".project-card", { hasText: "Birds of the coast" }).waitFor();
     assert.match(source("Birds of the coast/main.typ"), /^= Birds of the \*coast\*\nGulls/);
-    // One that nothing was written in isn't kept. This one's from the app's icon.
+    // One that nothing was written in isn't kept. This one's from the app's icon, on
+    // a phone that has its animations off.
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.evaluate(() =>
       globalThis.galleyDev.emit({ type: "launch", request: { kind: "page" } }),
     );
     await page.locator("body.writing").waitFor();
+    await page.emulateMedia({ reducedMotion: null });
     await button("Projects").tap();
     await eventually(() => assert.deepEqual(readdirSync(project()).sort(), ["Birds of the coast", "Notes", "Trip"])); // prettier-ignore
   });

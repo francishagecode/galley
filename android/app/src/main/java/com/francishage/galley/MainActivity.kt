@@ -10,7 +10,7 @@ import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -62,7 +62,7 @@ class MainActivity : Activity() {
         root.addView(web)
         root.setOnApplyWindowInsetsListener { _, insets -> fit(insets) }
         setContentView(root)
-        paint(getColor(R.color.background))
+        getColor(R.color.background).let { paint(it, it) }
         holdUntilReady()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -137,13 +137,20 @@ class MainActivity : Activity() {
         return WindowInsets.CONSUMED
     }
 
-    /** The colour around the page: that of its theme. */
-    fun paint(color: Int) {
-        window.setBackgroundDrawable(ColorDrawable(color))
-        val lightBars = APPEARANCE_LIGHT_STATUS_BARS or APPEARANCE_LIGHT_NAVIGATION_BARS
-        val isLight = Color.luminance(color) > 0.4
-        window.insetsController?.setSystemBarsAppearance(if (isLight) lightBars else 0, lightBars)
+    /** The colours around the page, which are those at its edges. */
+    fun paint(top: Int, bottom: Int) {
+        val halves = GradientDrawable()
+        halves.setColors(intArrayOf(top, top, bottom, bottom), floatArrayOf(0f, 0.5f, 0.5f, 1f))
+        window.setBackgroundDrawable(halves)
+        val both = APPEARANCE_LIGHT_STATUS_BARS or APPEARANCE_LIGHT_NAVIGATION_BARS
+        var light = 0
+        if (isLight(top)) light = light or APPEARANCE_LIGHT_STATUS_BARS
+        if (isLight(bottom)) light = light or APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(light, both)
     }
+
+    /** Whether what's on it is to be dark. */
+    private fun isLight(color: Int) = Color.luminance(color) > 0.18
 
     /** Keeps the splash screen up until there's something to see, though not for long. */
     private fun holdUntilReady() {

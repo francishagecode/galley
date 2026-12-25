@@ -9,15 +9,16 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use typst::diag::{Severity, SourceDiagnostic};
+use typst::diag::{Severity, SourceDiagnostic, SourceResult, Warned};
 use typst::introspection::PagedPosition;
 use typst::layout::{Abs, Frame, FrameItem, Point, Transform};
 use typst::syntax::{DiagSpan, FileId, LinkedNode, Side, Source, Span, SyntaxKind, VirtualRoot};
 use typst::{World, WorldExt};
 use typst_bundle::Bundle;
 use typst_html::HtmlDocument;
-use typst_layout::PagedDocument;
+use typst_layout::{Page, PagedDocument};
 
+use crate::fit::{self, Fit};
 use crate::typst_world::{untitled_id, EditorWorld, SharedAssets};
 use crate::visual::{self, ImageOp, Target};
 use crate::{export, Shared};
@@ -47,6 +48,8 @@ pub struct CompileArgs {
     /// Open files whose text changed since the last request.
     #[serde(default)]
     pub files: Vec<FileUpdate>,
+    /// Lays it out for a screen of this size, not for the document's own paper.
+    pub fit: Option<Fit>,
 }
 
 #[derive(Deserialize)]
@@ -121,6 +124,9 @@ pub struct CompileResult {
     /// Project files this compile read as Typst source: the entry and what it
     /// imports or includes.
     sources: Vec<String>,
+    /// The pages are laid out as `fit` asked for. They aren't when the document can't
+    /// be, as it counts on its paper.
+    fitted: bool,
     timing: CompileTiming,
 }
 
@@ -170,6 +176,10 @@ pub struct Compiler {
     world: Option<EditorWorld>,
     world_root: Option<PathBuf>,
     document: Option<Arc<PagedDocument>>,
+    /// The pieces a fitted document is shown in: the page each is from, and its top.
+    slices: Vec<(usize, Abs)>,
+    /// The size of the body text of the last fitted document.
+    body_text: f64,
 }
 
 const UNTITLED_KEY: &str = "";
@@ -184,6 +194,8 @@ impl Compiler {
             world: None,
             world_root: None,
             document: None,
+            slices: Vec::new(),
+            body_text: fit::USUAL_TEXT,
         }
     }
 
@@ -261,19 +273,19 @@ impl Compiler {
                 json(self.jump_from_cursor(a.path.as_deref(), a.offset_utf16)?)
             }),
             "page_layout" => parse(args).and_then(|a: PageArgs| {
-                let (world, doc) = self.compiled()?;
+                let (world, doc) = self.printed()?;
                 json(visual::page_layout(world, doc, a.page_index)?)
             }),
             "find_image" => parse(args).and_then(|target: Target| {
-                let (world, doc) = self.compiled()?;
+                let (world, doc) = self.printed()?;
                 json(visual::find_image(world, doc, &target))
             }),
             "asset_uses" => parse(args).and_then(|a: AssetArgs| {
-                let (world, doc) = self.compiled()?;
+                let (world, doc) = self.printed()?;
                 json(visual::asset_uses(world, doc, &a.file))
             }),
             "insert_block" => parse(args).and_then(|a: InsertArgs| {
-                let (world, _) = self.compiled()?;
+                let (world, _) = self.printed()?;
                 json(visual::insert_block(
                     world,
                     a.path.as_deref(),
@@ -284,7 +296,7 @@ impl Compiler {
                 )?)
             }),
             "edit_image" => parse(args).and_then(|a: ImageEditArgs| {
-                let (world, _) = self.compiled()?;
+                let (world, _) = self.printed()?;
                 json(visual::edit_image(world, &a.target, a.edit)?)
             }),
             "export_document" => {
@@ -393,7 +405,14 @@ impl Compiler {
 
         // ---- Compile.
         let t_compile = Instant::now();
-        let warned = typst::compile::<PagedDocument>(&*world);
+        let fitted = args
+            .fit
+            .and_then(|fit| compile_fitted(world, fit, &mut self.body_text));
+        let is_fitted = fitted.is_some();
+        let warned = fitted.unwrap_or_else(|| {
+            world.set_paper(None);
+            typst::compile::<PagedDocument>(&*world)
+        });
         let compile_ms = t_compile.elapsed().as_millis() as u64;
         comemo::evict(30);
 
@@ -412,6 +431,7 @@ impl Compiler {
         let mut result = CompileResult {
             hashes,
             sources,
+            fitted: is_fitted,
             ..Default::default()
         };
         let mut pages_ms = 0;
@@ -421,19 +441,24 @@ impl Compiler {
                 // hasn't seen as images, rasterized on demand.
                 let t_pages = Instant::now();
                 let mut store = HashMap::with_capacity(doc.pages().len());
-                result.pages = doc
-                    .pages()
-                    .iter()
-                    .map(|p| {
-                        let hash = format!("{:032x}", typst::utils::hash128(p));
-                        store.insert(hash.clone(), p.clone());
-                        PageData {
-                            hash,
-                            width_pt: p.frame.width().to_pt(),
-                            height_pt: p.frame.height().to_pt(),
-                        }
-                    })
-                    .collect();
+                let mut show = |page: &Page| {
+                    let hash = format!("{:032x}", typst::utils::hash128(page));
+                    store.insert(hash.clone(), page.clone());
+                    result.pages.push(PageData {
+                        hash,
+                        width_pt: page.frame.width().to_pt(),
+                        height_pt: page.frame.height().to_pt(),
+                    });
+                };
+                self.slices.clear();
+                if is_fitted {
+                    for slice in fit::slices(&doc) {
+                        show(&slice.piece);
+                        self.slices.push((slice.page, slice.top));
+                    }
+                } else {
+                    doc.pages().iter().for_each(show);
+                }
                 self.shared.pages.lock().replace(store);
                 pages_ms = t_pages.elapsed().as_millis() as u64;
                 self.document = Some(Arc::new(doc));
@@ -457,23 +482,44 @@ impl Compiler {
         Ok(result)
     }
 
-    /// The world and document of the last successful compile.
-    fn compiled(&self) -> Result<(&EditorWorld, &PagedDocument), String> {
+    /// The world and document of the last successful compile, if it was for the
+    /// document's own paper. A fitted one isn't there to be worked on.
+    fn printed(&self) -> Result<(&EditorWorld, &PagedDocument), String> {
         match (&self.world, &self.document) {
+            _ if self.is_fitted() => Err("the document isn't shown on its own paper".into()),
             (Some(world), Some(doc)) => Ok((world, doc)),
             _ => Err("nothing compiled yet".into()),
         }
     }
 
+    /// Whether the last compiled document is laid out for a screen.
+    fn is_fitted(&self) -> bool {
+        !self.slices.is_empty()
+    }
+
+    /// Where a place on a page of the document is on the pages shown.
+    fn shown(&self, mut pos: DocPosition) -> DocPosition {
+        let above = |&(page, top): &(usize, Abs)| (page, top.to_pt()) <= (pos.page, pos.y);
+        if let Some(piece) = self.slices.iter().rposition(above) {
+            pos.y -= self.slices[piece].1.to_pt();
+            pos.page = piece;
+        }
+        pos
+    }
+
     pub fn jump_from_click(&self, page_index: usize, x: f64, y: f64) -> Result<JumpResult, String> {
         let world = self.world.as_ref().ok_or("nothing compiled yet")?;
         let doc = self.document.as_ref().ok_or("nothing compiled yet")?;
-        if page_index >= doc.pages().len() {
+        let (page, top) = match self.slices.get(page_index) {
+            Some(&slice) => slice,
+            None => (page_index, Abs::zero()),
+        };
+        if page >= doc.pages().len() {
             return Err(format!("page {page_index} out of range"));
         }
         let click = PagedPosition {
-            page: NonZeroUsize::new(page_index + 1).expect("not zero"),
-            point: Point::new(Abs::pt(x), Abs::pt(y)),
+            page: NonZeroUsize::new(page + 1).expect("not zero"),
+            point: Point::new(Abs::pt(x), top + Abs::pt(y)),
         };
         let Some(jump) = typst_ide::jump_from_click(world, &**doc, &click) else {
             return Ok(JumpResult::default());
@@ -506,12 +552,12 @@ impl Compiler {
             },
             typst_ide::Jump::Position(pos) => JumpResult {
                 found: true,
-                position: Some(DocPosition {
+                position: Some(self.shown(DocPosition {
                     page: pos.page.get() - 1,
                     x: pos.point.x.to_pt(),
                     y: pos.point.y.to_pt(),
                     size: None,
-                }),
+                })),
                 ..Default::default()
             },
         })
@@ -539,12 +585,13 @@ impl Compiler {
         let Some(cursor) = source.lines().utf16_to_byte(offset_utf16 as usize) else {
             return Ok(vec![]);
         };
-        Ok(cursor_positions(doc, &source, cursor))
+        let positions = cursor_positions(doc, &source, cursor);
+        Ok(positions.into_iter().map(|pos| self.shown(pos)).collect())
     }
 
     /// Prepares an export to run on its own thread. PDF, SVG and PNG use the
-    /// last compiled document; HTML and bundles compile again, in a fork of
-    /// the world.
+    /// last compiled document, unless that's fitted to a screen; HTML and
+    /// bundles compile again, in a fork of the world.
     fn export(&self, request: export::Request) -> Result<Detached, String> {
         if matches!(request.format.as_str(), "html" | "bundle") {
             let world = self.world.as_ref().ok_or("nothing compiled yet")?.fork();
@@ -568,12 +615,41 @@ impl Compiler {
         }
         let world = self.world.as_ref().ok_or("nothing compiled yet")?.fork();
         let doc = self.document.clone().ok_or("nothing compiled yet")?;
+        let doc = (!self.is_fitted()).then_some(doc);
         Ok(Box::new(move || {
+            let doc = match doc {
+                Some(doc) => doc,
+                None => typst::compile::<PagedDocument>(&world)
+                    .output
+                    .map(Arc::new)
+                    .map_err(|diags| export::format_diags(&world, &diags))?,
+            };
             let result = export::paged(&doc, &request)
                 .map_err(|diags| export::format_diags(&world, &diags))?;
             serde_json::to_string(&result).map_err(|e| e.to_string())
         }))
     }
+}
+
+/// Compiles the document for a small screen. `None` when that can't be done.
+fn compile_fitted(
+    world: &mut EditorWorld,
+    fit: Fit,
+    body_text: &mut f64,
+) -> Option<Warned<SourceResult<PagedDocument>>> {
+    // How large its text is shows only once it's laid out. It's the same from then on.
+    for _ in 0..2 {
+        world.set_paper(Some(fit.paper(*body_text)));
+        let warned = typst::compile::<PagedDocument>(&*world);
+        let size = fit::body_text(warned.output.as_ref().ok()?);
+        if (size - *body_text).abs() < 0.5 {
+            return Some(warned);
+        }
+        *body_text = size;
+    }
+    world.set_paper(Some(fit.paper(*body_text)));
+    let warned = typst::compile::<PagedDocument>(&*world);
+    warned.output.is_ok().then_some(warned)
 }
 
 /// Where the character at byte `cursor` of `source` was laid out, on each page

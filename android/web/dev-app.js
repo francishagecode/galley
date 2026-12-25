@@ -72,7 +72,7 @@ function createDevApp() {
     "app.pick": pick,
     "app.photo": () => pick({ kind: "images" }),
     "app.clipboard": () => clipboard,
-    "app.colors": ({ color }) => void (document.documentElement.style.background = color),
+    "app.colors": (colors) => void Object.assign(window.galleyDev, { colors }),
   };
 
   // Where the keyboard would be. It comes with the focus, as on a phone, and "k"

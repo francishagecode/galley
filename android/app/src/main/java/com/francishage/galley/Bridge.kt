@@ -121,7 +121,10 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
             "app.leave" -> activity.moveTaskToBack(true)
             "app.restart" -> restart()
             "app.reveal" -> reveal()
-            "app.colors" -> activity.paint(Color.parseColor(args.getString("color")))
+            "app.colors" -> activity.paint(
+                Color.parseColor(args.getString("top")),
+                Color.parseColor(args.getString("bottom")),
+            )
             else -> throw IllegalArgumentException("unknown command: $command")
         }
         reply.done()

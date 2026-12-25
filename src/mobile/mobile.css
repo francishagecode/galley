@@ -504,6 +504,11 @@ body.phone {
   border-radius: 0;
 }
 
+/* Nor is what's still being written underlined. */
+.phone.error-soon .cm-editor .cm-lintRange-error {
+  text-decoration-color: transparent;
+}
+
 /* On its side, with the keyboard up, every line counts. */
 @media (max-height: 260px) {
   .phone.writing .error-chip {
@@ -2130,7 +2135,7 @@ button.sheet-row:active {
   .phone *::after,
   .phone *::backdrop {
     animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important; /* even a short one keeps what's shown unfocusable */
   }
 }
 

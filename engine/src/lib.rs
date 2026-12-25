@@ -20,6 +20,7 @@
 mod assets;
 mod compiler;
 mod export;
+mod fit;
 mod raster;
 mod typst_world;
 mod visual;

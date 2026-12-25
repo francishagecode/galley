@@ -283,7 +283,6 @@ window.galley = {
   onOpenRequest: () => {},
   onCloseRequested: () => {},
   closeWindow: () => call("app.leave"),
-  setTitleBarColors: ({ color }) => call("app.colors", { color }),
   pathForFile: () => "",
   pictures: {
     page: (name) => `/native/page/${name}`,
@@ -361,6 +360,8 @@ window.galley = {
     clipboard: () => call("app.clipboard"),
     openUrl: (url) => call("app.openUrl", { url }),
     keyboard: (show) => call("app.keyboard", { show }),
+    /** Those of the system's bars, `{ top, bottom }` as "#rrggbb". */
+    colors: (colors) => call("app.colors", colors),
     haptic: (kind = "tick") => call("app.haptic", { kind }),
     shortcuts: (list) => call("app.shortcuts", { list }),
     leave: () => call("app.leave"),

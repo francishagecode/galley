@@ -15,6 +15,8 @@ use typst_kit::files::{FileLoader, FileStore, FsRoot};
 use typst_kit::fonts::{self, FontStore};
 use typst_kit::packages::SystemPackages;
 
+use crate::fit::{Fitted, Paper};
+
 /// Shared, expensive-to-build state reused across compilations.
 pub struct SharedAssets {
     pub fonts: FontStore,
@@ -78,6 +80,8 @@ pub struct EditorWorld {
     files: FileStore<Loader>,
     assets: Arc<SharedAssets>,
     now: Time,
+    /// Set while the document is laid out for a small screen.
+    fitted: Option<Fitted>,
 }
 
 /// Loads a file from the editor's overlays, the project folder or a package.
@@ -135,12 +139,13 @@ impl EditorWorld {
             }),
             assets,
             now: Time::system(),
+            fitted: None,
         }
     }
 
     /// A copy that shares this world's files and assets but none of its
     /// caches, so it can compile on another thread (e.g. an HTML export) while
-    /// this one keeps compiling the live preview.
+    /// this one keeps compiling the live preview. It has the document's own paper.
     pub fn fork(&self) -> Self {
         let loader = self.files.loader();
         let mut world = Self::with_overlays(
@@ -154,6 +159,13 @@ impl EditorWorld {
 
     pub(crate) fn root(&self) -> &Path {
         &self.files.loader().root
+    }
+
+    /// Lays the document out for `paper` instead of its own.
+    pub fn set_paper(&mut self, paper: Option<Paper>) {
+        if self.fitted.as_ref().map(|f| f.paper) != paper {
+            self.fitted = paper.map(Fitted::new);
+        }
     }
 
     pub fn set_main(&mut self, id: FileId) {
@@ -206,7 +218,10 @@ impl typst_ide::IdeWorld for EditorWorld {
 
 impl World for EditorWorld {
     fn library(&self) -> &LazyHash<Library> {
-        &self.assets.library
+        match &self.fitted {
+            Some(fitted) => &fitted.library,
+            None => &self.assets.library,
+        }
     }
 
     fn book(&self) -> &LazyHash<FontBook> {
@@ -218,7 +233,11 @@ impl World for EditorWorld {
     }
 
     fn source(&self, id: FileId) -> FileResult<Source> {
-        self.files.source(id)
+        let source = self.files.source(id)?;
+        Ok(match &self.fitted {
+            Some(fitted) => fitted.source(source),
+            None => source,
+        })
     }
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
