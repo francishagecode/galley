@@ -80,7 +80,7 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
 
   step("a new project opens with its page", async () => {
     await button("New project").tap();
-    await inSheet("Project").tap();
+    await inSheet("From a template").tap();
     await page.getByRole("dialog").getByLabel("Name").fill("Trip");
     await button("Create").tap();
     await page.locator(".phone-top", { hasText: "Trip" }).waitFor();
@@ -185,11 +185,30 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await page.locator("dialog.sheet[open]").waitFor({ state: "detached" });
   });
 
+  step("a blank page is called what it's about", async () => {
+    await button("New project").tap();
+    await inSheet("Blank page").tap();
+    await page.locator("body.writing").waitFor();
+    await type("Birds of the *coast*");
+    await enter();
+    await type("Gulls, mostly.");
+    await page.locator(".phone-title", { hasText: "Birds of the coast" }).waitFor();
+    await button("Projects").tap();
+    await page.locator(".project-card", { hasText: "Birds of the coast" }).waitFor();
+    assert.match(source("Birds of the coast/main.typ"), /^= Birds of the \*coast\*\nGulls/);
+    // One that nothing was written in isn't kept.
+    await button("New project").tap();
+    await inSheet("Blank page").tap();
+    await page.locator("body.writing").waitFor();
+    await button("Projects").tap();
+    await eventually(() => assert.deepEqual(readdirSync(project()).sort(), ["Birds of the coast", "Notes", "Trip"])); // prettier-ignore
+  });
+
   step("a project goes to the trash and comes back", async () => {
     const card = page.locator(".project-card", { hasText: "Trip" });
     await card.getByRole("button").last().tap();
     await inSheet("Move to the trash").tap();
-    await eventually(() => assert.deepEqual(readdirSync(project()), ["Notes"]));
+    await eventually(() => assert.ok(!existsSync(project("Trip"))));
     await button("Undo").tap();
     await eventually(() => assert.ok(existsSync(project("Trip/main.typ"))));
     await card.waitFor();

@@ -163,7 +163,8 @@ export function createPhone(workspace) {
       : "Untitled";
     const folder = project.kind === "folder" ? project.root.split("/").pop() : "";
     const isMain = path && path === project.entry;
-    titleName.textContent = isMain ? folder || name : name;
+    const shown = isMain && screen.titleOf(project.root, view.state.sliceDoc(0, 2000));
+    titleName.textContent = shown || (isMain ? folder || name : name);
     const words = `${stats.words.toLocaleString()} word${stats.words === 1 ? "" : "s"}`;
     titleInfo.textContent = isMain || !folder ? words : `${folder} · ${words}`;
   }
@@ -766,6 +767,7 @@ export function createPhone(workspace) {
     if (what === "home") {
       view.contentDOM.blur();
       screen.reflect();
+      screen.nameNew().catch(failed);
     } else {
       showTitle();
       layoutChanged();
@@ -817,10 +819,8 @@ export function createPhone(workspace) {
     } else if (document.querySelector(".quickpick-input")) {
       escape(document.querySelector(".quickpick-input"));
     } else if (document.querySelector(".modal-scrim")) escape(document);
-    else if (home.visible) {
-      if (project.kind) workspace.goBack();
-      else phone.leave();
-    } else if (searchPanelOpen(view.state)) closeSearchPanel(view);
+    else if (home.visible) phone.leave();
+    else if (searchPanelOpen(view.state)) closeSearchPanel(view);
     else if (isFocused()) focusMode(false);
     else if (workspace.viewMode === "preview") setMode("editor");
     else workspace.goHome();

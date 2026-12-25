@@ -80,9 +80,7 @@ export function createNotes({ workspace, insert }) {
     const body = [tidyNote(text), await pictures(files)].filter((s) => s.trim()).join("\n\n");
     const next = addNote(source, noteTitle(), body);
     if (isOpen && workspace.activePath === file) {
-      const from = next.length - source.length;
       const at = /^== /m.exec(source)?.index ?? source.length;
-      void from;
       view.dispatch({ changes: { from: 0, to: source.length, insert: next }, selection: { anchor: at }, scrollIntoView: true, userEvent: "input.note" }); // prettier-ignore
       await workspace.saveAll();
     } else await phone.writeFile(file, next);

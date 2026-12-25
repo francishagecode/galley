@@ -5,7 +5,11 @@ import { ask, projects } from "../platform.js";
 import { h } from "../dom.js";
 import { timeAgo } from "../ui.js";
 import { icon } from "./icons.js";
+import { nameFrom } from "./names.js";
 import { actionSheet, openSheet, promptSheet, toast } from "./sheet.js";
+
+const UNNAMED_KEY = "galley.unnamed.v1";
+const BLANK = "= \n";
 
 export function createProjects({ workspace, notes, stats }) {
   const { home, project } = workspace;
@@ -28,6 +32,11 @@ export function createProjects({ workspace, notes, stats }) {
   const homeEl = document.getElementById("home");
   homeEl.prepend(top);
   homeEl.append(h("div", { class: "home-bottom" }, capture, add));
+  document.getElementById("home-empty").replaceChildren(
+    h("b", {}, "Nothing written yet"),
+    "Start with a blank page, or note down a thought below. Everything stays on this device.",
+    h("button", { type: "button", class: "primary-btn", on: { click: () => blank() } }, icon("pen"), "Start writing"), // prettier-ignore
+  );
 
   function reflect() {
     const goal = workspace.settings.dailyGoal;
@@ -39,23 +48,94 @@ export function createProjects({ workspace, notes, stats }) {
     );
   }
 
+  /* ----- Blank pages -----
+     They open right away, with the cursor in the title. The project is called what
+     the page is, from when it's left; one that's left empty isn't kept. */
+
+  let unnamed = [];
+  try {
+    unnamed = JSON.parse(localStorage.getItem(UNNAMED_KEY)) ?? [];
+  } catch {}
+  const setUnnamed = (list) => {
+    unnamed = list;
+    try {
+      localStorage.setItem(UNNAMED_KEY, JSON.stringify(list));
+    } catch {}
+  };
+  const named = (root) => setUnnamed(unnamed.filter((other) => other !== root));
+  let tracking = Promise.resolve();
+
+  async function blank() {
+    try {
+      const { projectsDir } = phone;
+      const name = await phone.freeName(projectsDir, "Untitled");
+      const files = { "main.typ": BLANK };
+      const root = await window.galley.createProject({ parent: projectsDir, name, files });
+      setUnnamed([...unnamed, root]);
+      if (!(await workspace.openFolderProject(root))) return;
+      workspace.setViewMode("editor");
+      const { view, settings } = workspace;
+      view.dispatch({ selection: { anchor: 2 } });
+      view.focus();
+      phone.keyboard(true);
+      if (settings.gitNewProjects) tracking = home.startTracking(root, settings.gitMedia);
+    } catch (e) {
+      say(e);
+    }
+  }
+
+  /** Names the blank pages that were left, or lets go of those with nothing in them. */
+  async function nameNew() {
+    if (!unnamed.length) return;
+    await tracking;
+    for (const root of [...unnamed]) {
+      const file = `${root}/main.typ`;
+      const open = project.root === root;
+      const text =
+        (open && workspace.textOf(file)) ?? (await phone.readFile(file).catch(() => null));
+      if (typeof text !== "string") {
+        named(root);
+        continue;
+      }
+      const name = nameFrom(text);
+      const empty = text.trim() === BLANK.trim() || !text.trim();
+      const alone = open
+        ? !project.files.some((other) => !other.is_dir && other.path !== file)
+        : false;
+      if (!name && !(empty && alone)) continue;
+      if (!home.visible || !(await letGo(root))) continue;
+      named(root);
+      if (name) await phone.renameProject(root, await phone.freeName(phone.projectsDir, name));
+      else await phone.deleteProject(root);
+      home.refresh();
+    }
+  }
+
+  /** What to call the project at `root`, when it hasn't got a name yet. */
+  const titleOf = (root, text) => (unnamed.includes(root) ? nameFrom(text) : null);
+
   /** Everything new, in one place. */
   function start() {
     actionSheet({
       title: "New",
       items: [
         {
-          icon: "plus",
-          label: "Project",
-          detail: "Blank, or from a template",
+          icon: "pen",
+          label: "Blank page",
+          detail: "Just write. It's named after its title",
+          action: blank,
+        },
+        {
+          icon: "outline",
+          label: "From a template",
+          detail: "Article, book or letter",
           action: () => home.newProject(),
         },
-        { icon: "note", label: "Quick note", detail: "Goes in Notes", action: () => notes.write() },
         "-",
         {
           icon: "files",
           label: "Open a file",
-          detail: "A Typst file or a ZIP archive, as a project of its own",
+          detail: "A Typst file, or a project as a ZIP archive",
           action: () => openPicked(() => phone.pickProject()),
         },
         {
@@ -116,6 +196,7 @@ export function createProjects({ workspace, notes, stats }) {
   async function rename(record) {
     const name = await promptSheet({ title: "Rename the project", value: record.name });
     if (!name || name === record.name) return;
+    named(record.id);
     const wasOpen = project.id === record.id;
     if (!(await letGo(record.id))) return;
     try {
@@ -276,7 +357,9 @@ export function createProjects({ workspace, notes, stats }) {
     return sheet;
   }
 
+  nameNew().catch((e) => console.warn("naming failed:", e));
+
   window.addEventListener("galley:projects", () => home.visible && home.refresh());
 
-  return { reflect, projectMenu, start, rename, showTrash, nameOf };
+  return { reflect, projectMenu, start, blank, nameNew, titleOf, rename, showTrash, nameOf };
 }

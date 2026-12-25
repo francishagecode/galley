@@ -213,7 +213,7 @@ export function createHome({
     recentWrap.hidden = recent.length === 0;
     emptyEl.hidden = records.length > 0;
     noMatchEl.hidden = records.length === 0 || visible.length > 0;
-    searchEl.parentElement.hidden = records.length < 2;
+    searchEl.parentElement.hidden = records.length < (isPhone ? 6 : 2);
   }
 
   function card(r) {
@@ -583,6 +583,7 @@ export function createHome({
       return !homeEl.hidden;
     },
     newProject,
+    startTracking,
     refresh,
   };
 }

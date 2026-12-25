@@ -110,7 +110,7 @@ listen("launch", ({ request }) => onLaunch(request));
 /** `name`, or `name 2`, `name 3`…, whichever is free in `dir`. */
 async function freeName(dir, name) {
   const taken = new Set((await readdir(dir).catch(() => [])).map((n) => n.toLowerCase()));
-  const ext = path.extname(name);
+  const ext = /\.\w{1,8}$/.exec(name)?.[0] ?? ""; // not the end of "Notes on v2. Draft"
   const base = path.basename(name, ext);
   for (let i = 1; ; i++) {
     const candidate = i === 1 ? name : `${base} ${i}${ext}`;
@@ -162,6 +162,15 @@ async function renameProject(id, name) {
   return to;
 }
 
+/** Whether a file is something other than text. */
+async function isBinary(file) {
+  try {
+    return (await readFile(file, "utf8")).slice(0, 8000).includes("\0");
+  } catch {
+    return true; // not UTF-8
+  }
+}
+
 /**
  * Makes a project of something that was picked or sent (a copy in the cache
  * folder): a folder, a Typst file or a ZIP archive. Resolves to the project.
@@ -183,6 +192,10 @@ async function adopt(file) {
     if (only) await rm(unpacked, { recursive: true, force: true });
     await rm(file, { force: true });
   } else {
+    if (await isBinary(file)) {
+      await rm(file, { force: true });
+      throw new Error("Galley opens Typst files, and projects as ZIP archives.");
+    }
     await mkdir(dir);
     await rename(file, path.join(dir, "main.typ"));
   }

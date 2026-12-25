@@ -9,6 +9,7 @@ const { parseTable, printTable } = await import("../src/mobile/table.js");
 const { entriesIn, labelsIn } = await import("../src/mobile/refs.js");
 const { countWords, streakOf } = await import("../src/mobile/stats.js");
 const { addNote, tidyNote } = await import("../src/mobile/notes.js");
+const { nameFrom } = await import("../src/mobile/names.js");
 const { slug } = await import("../src/mobile/insert.js");
 
 describe("reading calls", () => {
@@ -161,5 +162,25 @@ describe("quick notes", () => {
     assert.equal(one, "// Notes\n\n= Notes\n\n== Monday\nFirst\n");
     const two = addNote(one, "Tuesday", "Second\n");
     assert.equal(two, "// Notes\n\n= Notes\n\n== Tuesday\nSecond\n\n== Monday\nFirst\n");
+  });
+});
+
+describe("naming a page", () => {
+  test("it's called what its title says", () => {
+    assert.equal(nameFrom("= The *sea*, again <sea>\n\nText."), "The sea, again");
+    assert.equal(nameFrom('#set page(paper: "a4")\n\n== Later\n'), "Later");
+    assert.equal(nameFrom("= Notes on `x` and \\#1"), "Notes on x and #1");
+  });
+
+  test("without a title, how it begins", () => {
+    assert.equal(nameFrom("// a comment\n\nDear Ada.\nHow are you?"), "Dear Ada");
+    const long = nameFrom("When the tide goes out it leaves behind a line of shells and weed");
+    assert.equal(long, "When the tide goes out it leaves behind a line");
+  });
+
+  test("nothing to go by is no name", () => {
+    for (const text of ["", "= \n", "=\n\n", "- \n", "#set text(11pt)\n"]) {
+      assert.equal(nameFrom(text), "", JSON.stringify(text));
+    }
   });
 });

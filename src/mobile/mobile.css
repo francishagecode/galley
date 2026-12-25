@@ -1835,10 +1835,17 @@ button.sheet-row:active {
   border-color: var(--accent);
 }
 
+.phone .home-search-row {
+  margin-bottom: 18px;
+}
+
 .phone .home-search {
+  width: 100%;
   height: 46px;
-  padding: 0 16px;
+  padding: 0 16px 0 44px;
   border-radius: 15px;
+  background-position: 16px center;
+  background-size: 18px;
   font-size: 16px;
 }
 
@@ -1911,6 +1918,20 @@ button.sheet-row:active {
   padding: 40px 20px;
   font-size: 15px;
   line-height: 1.5;
+}
+
+.phone .home-empty > b {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--fg);
+  font-size: 18px;
+}
+
+.phone .home-empty > .primary-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 20px auto 0;
 }
 
 .home-bottom {
