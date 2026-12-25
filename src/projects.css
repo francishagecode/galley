@@ -48,7 +48,7 @@ body.home-visible #app {
 .home-back {
   position: fixed;
   top: 7px;
-  left: calc(env(titlebar-area-x, 0px) + 10px);
+  left: calc(var(--wco-left) + 10px);
   z-index: 3;
   max-width: min(360px, 50vw);
   color: var(--fg-dim);

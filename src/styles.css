@@ -31,10 +31,11 @@
   --ed-line: 1.6;
   --ed-ligatures: none;
 
-  /* Window Controls Overlay: the window buttons Electron draws over the
-     title bar. Both insets are 0 when the window has a normal frame. */
-  --wco-left: env(titlebar-area-x, 0px);
-  --wco-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  /* The room for the window buttons Electron draws over the title bar, which
+     chrome.js fills in. With env(titlebar-area-width) for it, Chromium restyles
+     everything at each step of resizing the window. */
+  --wco-left: 0px;
+  --wco-right: 0px;
 }
 
 /* =====================================================================

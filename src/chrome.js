@@ -40,3 +40,30 @@ new MutationObserver(syncTitleBar).observe(document.body, {
   attributes: true,
   attributeFilter: ["class", "style"], // the style has colors of the user's own
 });
+
+// How much room those buttons take, left or right. That's the same whatever size the
+// window has, but not when zoomed or full screen. While it's being resized the numbers
+// don't belong together yet, so this waits until that's over.
+const overlay = navigator.windowControlsOverlay;
+
+function makeRoomForButtons() {
+  const { x, width } = overlay.getTitlebarAreaRect();
+  const root = document.documentElement;
+  const room = overlay.visible ? { left: x, right: innerWidth - x - width } : { left: 0, right: 0 };
+  for (const [side, size] of Object.entries(room)) {
+    const value = `${Math.max(0, Math.round(size))}px`;
+    const name = `--wco-${side}`;
+    if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
+  }
+}
+
+if (overlay) {
+  let timer = null;
+  const later = () => {
+    clearTimeout(timer);
+    timer = setTimeout(makeRoomForButtons, 80);
+  };
+  makeRoomForButtons();
+  overlay.addEventListener("geometrychange", later);
+  addEventListener("resize", later);
+}
