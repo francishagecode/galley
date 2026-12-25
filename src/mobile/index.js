@@ -17,6 +17,7 @@ import { applyFocus, focusExtension, isFocused, setFocus } from "./focus.js";
 import { icon } from "./icons.js";
 import { createInsert } from "./insert.js";
 import { createNotes } from "./notes.js";
+import { pasteExtension } from "./paste.js";
 import { createProjects } from "./projects.js";
 import { createReader } from "./reader.js";
 import { createRefs } from "./refs.js";
@@ -298,6 +299,7 @@ export function createPhone(workspace) {
     contextField,
     phoneSearch(),
     focusExtension(),
+    pasteExtension(),
     Prec.high(
       keymap.of([
         { key: "Enter", run: () => settings.smartLists && run(view, edits.continueList) },
@@ -846,9 +848,12 @@ export function createPhone(workspace) {
   phone.onLaunch(async (request) => {
     try {
       if (request.kind === "note") notes.write();
+      else if (request.kind === "page") await screen.blank();
       else if (request.kind === "share") notes.write(request);
-      else if (request.kind === "project") await workspace.openFolderProject(request.path);
-      else if (request.kind === "open") {
+      else if (request.kind === "project") {
+        // Any app can ask for this, so it's only for what's in Projects.
+        if (screen.isProject(request.path)) await workspace.openFolderProject(request.path);
+      } else if (request.kind === "open") {
         const root = await phone.adopt(request.path);
         await workspace.openFolderProject(root);
       }

@@ -15,10 +15,9 @@ import { redo, redoDepth, toggleComment, undo, undoDepth } from "@codemirror/com
 import { h } from "../dom.js";
 import { contextAt } from "./context.js";
 import * as edits from "./edits.js";
+import { onHold } from "./hold.js";
 import { icon } from "./icons.js";
 import { isInTable } from "./table.js";
-
-const HOLD = 380; // ms until a key gives its variants
 
 /** Runs one of edits.js in the editor; whether it did anything. */
 export function run(view, edit, ...args) {
@@ -322,28 +321,9 @@ export function createBar({ view, actions, haptic }) {
       if (!held) perform(key);
       held = false;
     });
-    if (key.hold) onHold(button, (e) => ((held = true), showVariants(button, key.hold, e)));
+    if (key.hold)
+      onHold(button, (e) => ((held = true), haptic("hold"), showVariants(button, key.hold, e)));
     return button;
-  }
-
-  /** Calls `fn` when `button` is held rather than tapped or used to scroll. */
-  function onHold(button, fn) {
-    let timer = null;
-    let from = null;
-    const stop = () => clearTimeout(timer);
-    button.addEventListener("pointerdown", (e) => {
-      from = { x: e.clientX, y: e.clientY };
-      timer = setTimeout(() => {
-        haptic("hold");
-        fn(e);
-      }, HOLD);
-    });
-    button.addEventListener("pointermove", (e) => {
-      if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 10) stop();
-    });
-    for (const type of ["pointerup", "pointercancel", "pointerleave"]) {
-      button.addEventListener(type, stop);
-    }
   }
 
   /** The variants of a held key, over it: slide to one and let go, or tap it. */
@@ -468,6 +448,7 @@ export function createBar({ view, actions, haptic }) {
   function peekWhileHeld(button) {
     let peeking = false;
     onHold(button, () => {
+      haptic("hold");
       peeking = true;
       actions.peek(true);
     });

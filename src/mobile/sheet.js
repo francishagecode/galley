@@ -278,6 +278,8 @@ export function toast(message, action) {
         action.label,
       ),
   );
+  // A tap on it leaves the keyboard where it is.
+  el.addEventListener("mousedown", (e) => e.preventDefault());
   // Over a sheet or dialog, which would cover it otherwise.
   const dialogs = document.querySelectorAll("dialog[open]:not(.is-closing)");
   (dialogs[dialogs.length - 1] ?? document.body).append(el);

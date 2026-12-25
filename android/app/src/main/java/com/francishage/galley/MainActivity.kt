@@ -238,6 +238,7 @@ class MainActivity : Activity() {
         val request = JSONObject()
         when (intent.action) {
             ACTION_NOTE -> launched(request.put("kind", "note"))
+            ACTION_PAGE -> launched(request.put("kind", "page"))
             ACTION_PROJECT -> {
                 val path = intent.getStringExtra(EXTRA_PROJECT) ?: return
                 launched(request.put("kind", "project").put("path", path))
@@ -304,6 +305,7 @@ class MainActivity : Activity() {
     companion object {
         const val HOST = "galley.localhost"
         const val ACTION_NOTE = "com.francishage.galley.NOTE"
+        const val ACTION_PAGE = "com.francishage.galley.PAGE"
         const val ACTION_PROJECT = "com.francishage.galley.PROJECT"
         const val EXTRA_PROJECT = "project"
 

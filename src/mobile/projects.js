@@ -4,6 +4,7 @@
 import { ask, projects } from "../platform.js";
 import { h } from "../dom.js";
 import { timeAgo } from "../ui.js";
+import { onHold } from "./hold.js";
 import { icon } from "./icons.js";
 import { nameFrom } from "./names.js";
 import { actionSheet, openSheet, promptSheet, toast } from "./sheet.js";
@@ -28,7 +29,17 @@ export function createProjects({ workspace, notes, stats }) {
     icon("note"),
     h("span", {}, "What's on your mind?"),
   );
-  const add = h("button", { type: "button", class: "add-btn", "aria-label": "New project", on: { click: start } }, icon("plus")); // prettier-ignore
+  const add = h("button", { type: "button", class: "add-btn", "aria-label": "New project" }, icon("plus")); // prettier-ignore
+  // Held, it doesn't ask what.
+  let held = false;
+  onHold(add, () => {
+    held = true;
+    if (workspace.settings.haptics) phone.haptic("hold");
+    blank();
+  });
+  add.addEventListener("pointerdown", () => (held = false));
+  add.addEventListener("click", () => held || start());
+  add.addEventListener("contextmenu", (e) => e.preventDefault());
   const homeEl = document.getElementById("home");
   homeEl.prepend(top);
   homeEl.append(h("div", { class: "home-bottom" }, capture, add));
@@ -122,7 +133,7 @@ export function createProjects({ workspace, notes, stats }) {
         {
           icon: "pen",
           label: "Blank page",
-          detail: "Just write. It's named after its title",
+          detail: "Just write. Or hold the + next time",
           action: blank,
         },
         {
@@ -135,7 +146,7 @@ export function createProjects({ workspace, notes, stats }) {
         {
           icon: "files",
           label: "Open a file",
-          detail: "A Typst file, or a project as a ZIP archive",
+          detail: "Typst, Markdown, or a project as a ZIP archive",
           action: () => openPicked(() => phone.pickProject()),
         },
         {
@@ -183,7 +194,9 @@ export function createProjects({ workspace, notes, stats }) {
 
   const nameOf = (id) => id.split("/").pop();
   /** Whether it's one of ours, in the Projects folder, and not just seen here once. */
-  const isOurs = (record) => record.id.startsWith(`${phone.projectsDir}/`);
+  const isProject = (root) =>
+    root.startsWith(`${phone.projectsDir}/`) && !root.split("/").includes("..");
+  const isOurs = (record) => isProject(record.id);
 
   /** Closes the project if it's the one open, saving it; whether that worked. */
   async function letGo(id) {
@@ -361,5 +374,16 @@ export function createProjects({ workspace, notes, stats }) {
 
   window.addEventListener("galley:projects", () => home.visible && home.refresh());
 
-  return { reflect, projectMenu, start, blank, nameNew, titleOf, rename, showTrash, nameOf };
+  return {
+    reflect,
+    isProject,
+    projectMenu,
+    start,
+    blank,
+    nameNew,
+    titleOf,
+    rename,
+    showTrash,
+    nameOf,
+  };
 }

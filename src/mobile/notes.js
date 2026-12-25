@@ -3,6 +3,7 @@
 // newest on top; or go in the document that's open.
 import { ask } from "../platform.js";
 import { h } from "../dom.js";
+import { fromMarkdown, looksLikeMarkdown } from "../markdown.js";
 import { insertBlock } from "./edits.js";
 import { icon } from "./icons.js";
 import { KEEP_CLOSED, openSheet, toast } from "./sheet.js";
@@ -18,8 +19,10 @@ const START = `// Your quick notes. The newest go on top.
 /**
  * `text` as it was typed, made safe to compile: marks that open something and don't
  * close it are escaped, and so are hashtags and @names, but not calls and math.
+ * Markdown becomes Typst, under the note's own heading.
  */
 export function tidyNote(text) {
+  if (looksLikeMarkdown(text)) return fromMarkdown(text, { under: 2 });
   const urls = [];
   const paragraphs = text
     .replace(/https?:\/\/\S+/g, (url) => `\u0000${urls.push(url) - 1}\u0000`)

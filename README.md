@@ -30,6 +30,9 @@ thumb. It shares its code with the desktop app, so both get better together.
 - **Equations as you type them**, set by Typst, in a strip above the keyboard.
 - **Write, both or read**: pages are as wide as their text, not their margins. Tap a
   word on the page to edit it.
+- **Blank pages** that need no name: they take their title's.
+- **Pasted Markdown becomes Typst**, LaTeX math and all, whether from a chat, a notes
+  app or a README. Markdown files open the same way.
 - **Quick notes** from the home screen, the quick settings, a long press on the icon
   or another app's share menu. They land in a Typst document of their own.
 - **Tables as a grid**, photos straight from the camera (sized for a page), links,

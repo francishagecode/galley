@@ -115,6 +115,39 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await eventually(() => assert.match(source("Trip/main.typ"), /\*blue\*/)); // saved by itself
   });
 
+  step("what's pasted in Markdown becomes Typst, unless it shouldn't", async () => {
+    const paste = (text) =>
+      page.evaluate((text) => {
+        const data = new globalThis.DataTransfer();
+        data.setData("text/plain", text);
+        const event = { clipboardData: data, bubbles: true, cancelable: true };
+        globalThis.document.activeElement.dispatchEvent(
+          new globalThis.ClipboardEvent("paste", event),
+        );
+      }, text);
+    const markdown = "## Tides\n**High** at \\(t = \\frac{1}{2}\\)";
+    await page.keyboard.press("Control+End");
+    await enter();
+    await paste(markdown);
+    const lines = async () => (await editorText()).slice(-2);
+    await eventually(async () =>
+      assert.deepEqual(await lines(), ["== Tides", "*High* at $t = 1/2$"]),
+    );
+    await button("Keep it as it was").tap();
+    await eventually(async () => assert.deepEqual(await lines(), markdown.split("\n")));
+    await page.keyboard.press("Control+Z");
+    await eventually(async () => assert.equal((await lines())[0], "== Tides"));
+    await page.keyboard.press("Shift+Control+ArrowLeft");
+    await page.keyboard.press("Control+End");
+    await enter();
+    await type("the coast");
+    await page.keyboard.press("Shift+Control+ArrowLeft");
+    await paste("https://x.org");
+    await eventually(async () =>
+      assert.equal((await lines())[1], 'the #link("https://x.org")[coast]'),
+    );
+  });
+
   step("a table is made in a grid", async () => {
     await page.keyboard.press("Control+End");
     await button("Insert").tap();
@@ -206,9 +239,10 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await button("Projects").tap();
     await page.locator(".project-card", { hasText: "Birds of the coast" }).waitFor();
     assert.match(source("Birds of the coast/main.typ"), /^= Birds of the \*coast\*\nGulls/);
-    // One that nothing was written in isn't kept.
-    await button("New project").tap();
-    await inSheet("Blank page").tap();
+    // One that nothing was written in isn't kept. This one's from the app's icon.
+    await page.evaluate(() =>
+      globalThis.galleyDev.emit({ type: "launch", request: { kind: "page" } }),
+    );
     await page.locator("body.writing").waitFor();
     await button("Projects").tap();
     await eventually(() => assert.deepEqual(readdirSync(project()).sort(), ["Birds of the coast", "Notes", "Trip"])); // prettier-ignore

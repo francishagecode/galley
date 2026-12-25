@@ -7,6 +7,7 @@ import path from "node:path";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { Backend } from "../../host/backend.js";
 import { createProjectFolder } from "../../host/projects.js";
+import { fromMarkdown, looksLikeMarkdown } from "../../src/markdown.js";
 import { call, callSync, fromBase64, listen, setup } from "./native.js";
 import { createTrash } from "./trash.js";
 
@@ -173,7 +174,8 @@ async function isBinary(file) {
 
 /**
  * Makes a project of something that was picked or sent (a copy in the cache
- * folder): a folder, a Typst file or a ZIP archive. Resolves to the project.
+ * folder): a folder, a ZIP archive, a Typst file, or one in Markdown. Resolves to the
+ * project.
  */
 async function adopt(file) {
   await mkdir(dirs.projects, { recursive: true });
@@ -194,10 +196,15 @@ async function adopt(file) {
   } else {
     if (await isBinary(file)) {
       await rm(file, { force: true });
-      throw new Error("Galley opens Typst files, and projects as ZIP archives.");
+      throw new Error("Galley opens Typst and Markdown files, and projects as ZIP archives.");
     }
     await mkdir(dir);
-    await rename(file, path.join(dir, "main.typ"));
+    const main = path.join(dir, "main.typ");
+    const text = ext === ".typ" ? "" : await readFile(file, "utf8");
+    if (/^\.(md|markdown)$/.test(ext) || looksLikeMarkdown(text)) {
+      await writeFile(main, fromMarkdown(text));
+      await rm(file, { force: true });
+    } else await rename(file, main);
   }
   return dir;
 }
