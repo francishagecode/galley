@@ -293,8 +293,9 @@ function editorOptions() {
   };
 }
 
-function newEditorState(text) {
-  return createEditorState(text, handleEdit, editorOptions());
+function newEditorState(text, path = null) {
+  const undo = path && hooks.undoOf?.(path, text);
+  return createEditorState(text, handleEdit, { ...editorOptions(), undo });
 }
 
 const view = createEditor(document.getElementById("editor"), "", handleEdit, editorOptions());
@@ -1092,6 +1093,7 @@ function resetWorkspace() {
   // left off, and its latest first page.
   flushProjectState();
   saveThumbnail();
+  hooks.closing?.();
   buffers.clear();
   syncByFile.clear();
   session++;
@@ -1364,7 +1366,7 @@ async function ensureBuffer(path) {
   if (buffers.has(path)) return buffers.get(path);
   const content = await invoke("read_file_text", { path });
   if (buffers.has(path)) return buffers.get(path); // loaded meanwhile
-  const buf = { state: newEditorState(content), dirty: false, diskText: content };
+  const buf = { state: newEditorState(content, path), dirty: false, diskText: content };
   buffers.set(path, buf);
   trackSync(path, buf.state.doc.length);
   return buf;
@@ -3316,6 +3318,9 @@ export const workspace = {
   },
   textOf: (path) =>
     path === activePath ? getDocText(view) : buffers.get(path)?.state.doc.toString(),
+  /** The files that are open, as `[path, state]`. */
+  openStates: () =>
+    [...buffers].map(([path, buf]) => [path, path === activePath ? view.state : buf.state]),
   isCompiling: () => compiling || Boolean(compileTimer),
 };
 

@@ -9,7 +9,7 @@ import {
   dropCursor,
   rectangularSelection,
 } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from "@codemirror/commands"; // prettier-ignore
 import {
   bracketMatching,
   indentOnInput,
@@ -298,11 +298,19 @@ function buildExtensions(onChange, opts) {
   ];
 }
 
+/** `opts.undo` is what could be undone when this text was last open, as JSON. */
 export function createEditorState(initialDoc, onChange, opts = {}) {
-  return EditorState.create({
-    doc: initialDoc,
-    extensions: buildExtensions(onChange, opts),
-  });
+  const extensions = buildExtensions(onChange, opts);
+  if (opts.undo) {
+    const selection = EditorSelection.single(0).toJSON();
+    try {
+      const saved = { doc: initialDoc, selection, undo: opts.undo };
+      return EditorState.fromJSON(saved, { extensions }, { undo: historyField });
+    } catch (e) {
+      console.warn("restoring what can be undone failed:", e);
+    }
+  }
+  return EditorState.create({ doc: initialDoc, extensions });
 }
 
 export function createEditor(parent, initialDoc, onChange, opts = {}) {

@@ -380,6 +380,24 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await button("Projects").tap();
   });
 
+  step("what's deleted can still be undone after Android closed the app", async () => {
+    const birds = "Birds of the coast/main.typ";
+    await page.locator(".project-card", { hasText: "Birds of the coast" }).tap();
+    await page.locator(".cm-line", { hasText: "Gulls" }).tap();
+    const before = source(birds);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Backspace");
+    await eventually(() => assert.equal(source(birds).trim(), ""));
+    await page.evaluate(() => globalThis.galleyDev.emit({ type: "pause" }));
+    await page.waitForTimeout(300);
+    await page.reload();
+    await page.locator("body:not(.booting) .cm-content").waitFor();
+    await button("Undo").first().tap();
+    await page.locator(".cm-line", { hasText: "Gulls" }).waitFor();
+    await eventually(() => assert.equal(source(birds), before));
+    await button("Projects").tap();
+  });
+
   step("opened for something, it opens that and not what was last", async () => {
     await page.locator(".project-card", { hasText: "Birds of the coast" }).tap();
     await page.locator(".cm-content", { hasText: "Gulls" }).waitFor();

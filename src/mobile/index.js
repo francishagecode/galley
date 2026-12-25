@@ -31,6 +31,7 @@ import { actionSheet, askSheet, openSheet, promptSheet, toast } from "./sheet.js
 import { createStats } from "./stats.js";
 import { openSymbols } from "./symbols.js";
 import { openTable } from "./table.js";
+import { createUndo } from "./undo.js";
 
 export function createPhone(workspace) {
   const { hooks, view, settings, project, home } = workspace;
@@ -95,7 +96,8 @@ export function createPhone(workspace) {
   const share = createShare({ workspace, projectTitle });
   const stats = createStats({ workspace, onChange: () => (showTitle(), screen.reflect()) });
   const notes = createNotes({ workspace, insert, projectTitle });
-  const screen = createProjects({ workspace, notes, stats });
+  const undos = createUndo();
+  const screen = createProjects({ workspace, notes, stats, undos });
   const bar = createBar({
     view,
     haptic,
@@ -748,6 +750,8 @@ export function createPhone(workspace) {
     listen.edited(update);
   };
 
+  hooks.undoOf = undos.of;
+  hooks.closing = () => undos.keep(workspace.openStates());
   hooks.cursorMoved = (update) => listen.cursorMoved(update);
 
   // Half a line is often an error, so while someone's typing it can wait.
@@ -898,6 +902,7 @@ export function createPhone(workspace) {
     stats.settle();
     workspace.flushProjectState();
     await Promise.all([workspace.saveAll(), workspace.saveThumbnail()]);
+    undos.keep(workspace.openStates());
     await phone.flush();
   }
   phone.listen("pause", () => settle().catch((e) => console.warn("settling failed:", e)));

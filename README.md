@@ -44,8 +44,9 @@ thumb. It shares its code with the desktop app, so both get better together.
   another app's share menu. They land in a Typst document of their own.
 - **Tables as a grid**, photos straight from the camera (sized for a page), links,
   references and labels without typing their syntax.
-- **Everything offline and on the device**, saved as you write. Projects show up in
-  the system's Files app; PDFs go anywhere from the share menu.
+- **Everything offline and on the device**, saved as you write. Undo still works after
+  Android closed the app. Projects show up in the system's Files app; PDFs go anywhere
+  from the share menu.
 - **Easy on the battery**, and on the eyes: pages are only drawn when you look at
   them, less often in battery saver, and white on black if you like.
 

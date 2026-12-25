@@ -14,7 +14,7 @@ const BLANK = "= \n";
 const FIRST_VERSION = "Start"; // before it has a name
 const NEW_LOG = /^.*\): Start\n$/; // Git's log when there's no other
 
-export function createProjects({ workspace, notes, stats }) {
+export function createProjects({ workspace, notes, stats, undos }) {
   const { home, project } = workspace;
   const { phone } = window.galley;
   const say = (e) => toast(String(e.message ?? e));
@@ -118,7 +118,7 @@ export function createProjects({ workspace, notes, stats }) {
       if (!name && !(empty && alone)) continue;
       if (!home.visible || !(await letGo(root))) continue;
       named(root);
-      if (name) await phone.renameProject(root, await phone.freeName(phone.projectsDir, name));
+      if (name) await renameTo(root, await phone.freeName(phone.projectsDir, name));
       else {
         // For good, unless there once was something, which its versions have.
         const versions = await phone.readFile(`${root}/.git/logs/HEAD`).catch(() => "");
@@ -217,6 +217,12 @@ export function createProjects({ workspace, notes, stats }) {
     return true;
   }
 
+  async function renameTo(root, name) {
+    const id = await phone.renameProject(root, name);
+    undos.moved(root, id);
+    return id;
+  }
+
   async function rename(record) {
     const name = await promptSheet({ title: "Rename the project", value: record.name });
     if (!name || name === record.name) return;
@@ -224,7 +230,7 @@ export function createProjects({ workspace, notes, stats }) {
     const wasOpen = project.id === record.id;
     if (!(await letGo(record.id))) return;
     try {
-      const id = await phone.renameProject(record.id, name);
+      const id = await renameTo(record.id, name);
       if (wasOpen && !home.visible) await workspace.openFolderProject(id);
       else home.refresh();
     } catch (e) {
@@ -248,6 +254,7 @@ export function createProjects({ workspace, notes, stats }) {
     if (!(await letGo(record.id))) return;
     try {
       const item = await phone.deleteProject(record.id);
+      undos.forget(record.id);
       home.refresh();
       toast(`${record.name} is in the trash`, {
         label: "Undo",
