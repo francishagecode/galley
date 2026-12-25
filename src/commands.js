@@ -158,8 +158,6 @@ export const COMMANDS = COMMAND_ROWS.map(([id, title, group, where, ...keys]) =>
   keys,
 }));
 
-const BY_ID = new Map(COMMANDS.map((command) => [command.id, command]));
-
 // On a Mac, Option with an arrow moves the cursor by a word, and with other keys
 // it types characters.
 const MAC_KEYS = {
@@ -179,8 +177,10 @@ const same = (a, b) => a.length === b.length && a.every((keys, i) => keys === b[
  * called after. `available(where)` says whether commands of that kind can run
  * now, `typing()` whether something other than the editor has the keyboard, and
  * `taken(event)` whether a key is for something that goes before the shortcuts.
+ * `more` are commands besides the ones here (`{ id, title, group, where, keys }`).
  */
 export function createCommands({
+  more = [],
   overrides,
   changed,
   available,
@@ -188,17 +188,19 @@ export function createCommands({
   taken = () => false,
   mac = false,
 }) {
+  const list = [...COMMANDS, ...more];
+  const byId = new Map(list.map((command) => [command.id, command]));
   const actions = new Map();
   let byKeys = null;
   let recorder = null;
 
-  const defaultKeys = (id) => (mac && MAC_KEYS[id]) || (BY_ID.get(id)?.keys ?? []);
+  const defaultKeys = (id) => (mac && MAC_KEYS[id]) || (byId.get(id)?.keys ?? []);
 
   /** The shortcuts of a command. What the user chose for another isn't its own any more. */
   function keysFor(id) {
     if (overrides[id]) return overrides[id];
     // Without those of commands there aren't, which another version may have.
-    const known = Object.keys(overrides).filter((it) => BY_ID.has(it));
+    const known = Object.keys(overrides).filter((it) => byId.has(it));
     const chosen = known.flatMap((it) => overrides[it]);
     return defaultKeys(id).filter((keys) => !chosen.includes(keys));
   }
@@ -207,7 +209,7 @@ export function createCommands({
   function find(keys) {
     if (!byKeys) {
       byKeys = new Map();
-      for (const { id } of COMMANDS) {
+      for (const { id } of list) {
         for (const k of keysFor(id)) if (!byKeys.has(k)) byKeys.set(k, id);
       }
     }
@@ -216,7 +218,7 @@ export function createCommands({
 
   function canRun(id) {
     const action = actions.get(id);
-    return Boolean(action && available(BY_ID.get(id).where) && (action.enabled?.() ?? true));
+    return Boolean(action && available(byId.get(id).where) && (action.enabled?.() ?? true));
   }
 
   function run(id) {
@@ -234,7 +236,7 @@ export function createCommands({
     /** Fills in what commands do: `{ id: run }`, or `{ id: { run, enabled } }`. */
     bind(table) {
       for (const [id, action] of Object.entries(table)) {
-        if (!BY_ID.has(id)) throw new Error(`unknown command: ${id}`);
+        if (!byId.has(id)) throw new Error(`unknown command: ${id}`);
         actions.set(id, typeof action === "function" ? { run: action } : action);
       }
     },
@@ -256,7 +258,7 @@ export function createCommands({
     /** Hands every shortcut pressed to `callback` instead of running it; null to stop. */
     record: (callback) => (recorder = callback),
     /** The commands that do something. */
-    all: () => COMMANDS.filter(({ id }) => actions.has(id)),
+    all: () => list.filter(({ id }) => actions.has(id)),
     /** Runs the command a keydown event is the shortcut of, if there's one. */
     onKeyDown(e) {
       if (e.defaultPrevented || e.isComposing) return;
@@ -270,7 +272,7 @@ export function createCommands({
       }
       if (!keys || taken(e)) return;
       const id = find(keys);
-      const { where } = BY_ID.get(id);
+      const { where } = byId.get(id);
       if (!available(where) || (where === "text" && typing())) return;
       // Ours even when there's nothing to do just now, so it never falls
       // through to what the browser or CodeMirror would do instead.

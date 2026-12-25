@@ -630,6 +630,9 @@ const ROWS = PAGES.flatMap((page) => page.sections ?? [])
   .flatMap((section) => section.rows)
   .filter((row) => row.key);
 
+/** The settings that are on or off, which can have a shortcut. */
+export const SWITCHES = ROWS.filter((row) => row.control === "switch");
+
 function element(tag, className, props = {}) {
   return Object.assign(document.createElement(tag), { className, ...props });
 }
@@ -914,7 +917,8 @@ function buildShortcuts({ shortcuts }) {
   const list = h("div", { class: "settings-list" });
   const el = h("div", {}, h("div", { class: "settings-tools" }, filter, resetAll), note, list);
   let recording = null; // the id of the command waiting for a shortcut
-  filter.addEventListener("input", reflect);
+  let drawing = false;
+  filter.addEventListener("input", () => reflect());
 
   function stop() {
     recording = null;
@@ -986,7 +990,8 @@ function buildShortcuts({ shortcuts }) {
         on: {
           click: () => (waiting ? (stop(), (note.textContent = ""), reflect()) : start(command.id)),
           blur: () => {
-            if (recording !== command.id || !button.isConnected) return;
+            // Drawing the list again takes the keyboard from the button too.
+            if (recording !== command.id || drawing) return;
             stop();
             note.textContent = "";
             reflect();
@@ -1017,7 +1022,7 @@ function buildShortcuts({ shortcuts }) {
     );
   }
 
-  function reflect() {
+  function reflect({ all = true } = {}) {
     const commands = shortcuts();
     const query = filter.value.trim().toLowerCase().replace(/\s+/g, " ");
     const matches = ({ id, title, group }) =>
@@ -1026,9 +1031,11 @@ function buildShortcuts({ shortcuts }) {
     const groups = new Map();
     for (const command of commands.all()) {
       if (query && !matches(command)) continue;
+      if (!all && command.id.startsWith("setting.")) continue;
       if (!groups.has(command.group)) groups.set(command.group, []);
       groups.get(command.group).push(command);
     }
+    drawing = true;
     list.replaceChildren(
       ...[...groups].map(([group, items]) =>
         h(
@@ -1039,6 +1046,7 @@ function buildShortcuts({ shortcuts }) {
         ),
       ),
     );
+    drawing = false;
     if (!groups.size) list.append(h("p", { class: "settings-note" }, "No command matches."));
     resetAll.disabled = !commands.all().some(({ id }) => commands.isChanged(id));
   }
@@ -1050,7 +1058,7 @@ function buildShortcuts({ shortcuts }) {
     /** Lists the commands that match; for the search over all pages. */
     search(query) {
       filter.value = query;
-      reflect();
+      reflect({ all: !query }); // the settings are there themselves
       return list.querySelector(".settings-row") !== null;
     },
   };

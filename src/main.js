@@ -100,7 +100,7 @@ import { createPopOut } from "./pop-out.js";
 import { createPresenter } from "./present.js";
 import { createSearchPanel } from "./search-panel.js";
 import { createScrollAlong } from "./scroll-along.js";
-import { createSettingsMenu, THEMES } from "./settings.js";
+import { createSettingsMenu, SWITCHES, THEMES } from "./settings.js";
 import { insertOwnSnippet, snippetSource } from "./snippets.js";
 import { createTables } from "./tables.js";
 import { createStatusLine, pickSection } from "./status-line.js";
@@ -4852,7 +4852,16 @@ const git = createGit({
    Commands: the keyboard, the toolbar and the command palette
    --------------------------------------------------------------------- */
 
+const commandOf = ({ key }) => `setting.${key}`;
+
 const commands = createCommands({
+  more: SWITCHES.map((row) => ({
+    id: commandOf(row),
+    title: row.title,
+    group: "Settings, on or off",
+    where: "app",
+    keys: [],
+  })),
   overrides: settings.shortcuts,
   mac: isMac,
   changed() {
@@ -4875,7 +4884,9 @@ const commands = createCommands({
 let recentCommands = [];
 
 async function pickCommand() {
-  const list = commands.all().filter(({ id }) => id !== "app.commands" && commands.canRun(id));
+  const isListed = ({ id }) =>
+    id !== "app.commands" && !id.startsWith("setting.") && commands.canRun(id);
+  const list = commands.all().filter(isListed);
   const recency = ({ id }) => {
     const at = recentCommands.indexOf(id);
     return at < 0 ? recentCommands.length : at;
@@ -4905,6 +4916,7 @@ const settingItems = () =>
   settingsMenu.list().map((row) => ({
     label: row.title,
     detail: ["Setting", row.place[0], row.value].filter(Boolean).join(" · "),
+    keys: row.control === "switch" ? shortcutLabel(commands, commandOf(row)) : "",
     value: row,
   }));
 
@@ -5224,6 +5236,16 @@ function folderOfActive() {
   const rel = project.files.find((f) => f.path === activePath)?.rel_path ?? "";
   return rel.split("/").slice(0, -1).join("/");
 }
+
+const isInUse = ({ key }) => settingsMenu.list().some((row) => row.key === key);
+commands.bind(
+  Object.fromEntries(
+    SWITCHES.map((row) => [
+      commandOf(row),
+      { run: () => changeSetting(row), enabled: () => isInUse(row) },
+    ]),
+  ),
+);
 
 commands.bind({
   "app.commands": pickCommand,

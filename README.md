@@ -88,7 +88,8 @@ same panel, with the system's dialog.
 ## Keyboard
 
 `Ctrl+Shift+P` lists every command and its shortcut (`⌘` in place of `Ctrl` on a
-Mac), and finds settings to change right there. All of them can be changed under _Settings > Keyboard_. Some to know:
+Mac), and finds settings to change right there. All of them can be changed under _Settings >
+Keyboard_, where anything that can be switched on and off can have one too. Some to know:
 
 | Shortcut                     | What it does                                                                           |
 | ---------------------------- | -------------------------------------------------------------------------------------- |
