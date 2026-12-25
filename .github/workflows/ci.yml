@@ -50,10 +50,20 @@ jobs:
           path: android/app/build/outputs/apk/debug/*.apk
           retention-days: 14
       - run: npm run android -- --abi x86_64 --no-web
+      # A release leaves out code that seems unused, so that's to be tried as well.
+      - name: Build it like a release, with a key for only this run
+        working-directory: android
+        env:
+          GALLEY_KEYSTORE: ${{ runner.temp }}/galley.jks
+          GALLEY_KEYSTORE_PASSWORD: only-for-this-run
+        run: |
+          keytool -genkeypair -keystore "$GALLEY_KEYSTORE" -storepass "$GALLEY_KEYSTORE_PASSWORD" \
+            -alias galley -keyalg RSA -keysize 2048 -dname CN=test
+          ./gradlew assembleRelease
       - uses: actions/upload-artifact@v4
         with:
-          name: galley-debug-apk-emulator
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: galley-apks-emulator
+          path: android/app/build/outputs/apk/*/*.apk
           retention-days: 1
 
   # On the newest Android, and one that many phones still have.
@@ -77,8 +87,8 @@ jobs:
       - run: npm ci
       - uses: actions/download-artifact@v4
         with:
-          name: galley-debug-apk-emulator
-          path: android/app/build/outputs/apk/debug
+          name: galley-apks-emulator
+          path: android/app/build/outputs/apk
       - name: Start an emulator
         timeout-minutes: 8
         run: |
@@ -103,6 +113,8 @@ jobs:
           done
       - run: npm run test:device
         timeout-minutes: 15
+        env:
+          GALLEY_RELEASE_APK: android/app/build/outputs/apk/release/app-release.apk
       - name: Keep what happened
         if: always()
         run: |

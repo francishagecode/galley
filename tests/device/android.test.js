@@ -17,6 +17,7 @@ const APP = "com.francishage.galley";
 const ACTIVITY = `${APP}/.MainActivity`;
 const root = path.join(import.meta.dirname, "../..");
 const APK = path.join(root, "android/app/build/outputs/apk/debug/app-debug.apk");
+const RELEASE = process.env.GALLEY_RELEASE_APK; // to try as well, if there is one
 const SHOTS = path.join(root, "target/device-shots"); // one of each step
 
 const TYPST = "= Tides\n\nThe water *rises* twice a day: $h = a sin(omega t)$.\n";
@@ -232,6 +233,7 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
       await page.locator(".cm-line", { hasText: "Nearer" }).waitFor();
       await button("More").first().click();
       await inSheet("Save and sync").click();
+      await page.locator(".toast", { hasText: /^Sent / }).waitFor(); // before the server goes
       await until("the server to have it", () => server.read("main.typ").includes("Nearer"));
     } finally {
       server.close();
@@ -363,5 +365,20 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     await line("The water").waitFor();
     await button("Projects").click();
     await page.locator(".project-card", { hasText: "Harbours" }).waitFor();
+  });
+
+  step("it works like it's released, too", async () => {
+    if (!RELEASE) return;
+    adb("uninstall", APP); // which has another key
+    adb("install", path.resolve(root, RELEASE));
+    start(`-a ${APP}.PAGE`);
+    await until("the keyboard", () => shell("dumpsys input_method").includes("mInputShown=true"));
+    await sleep(2000);
+    shell("input text Harbours");
+    // Nobody can look into this one, but what's written is saved: by all its parts together.
+    adb("root");
+    await until("what's written", () =>
+      shell(`cat /data/data/${APP}/files/Projects/*/main.typ`).includes("Harbours"),
+    );
   });
 });
