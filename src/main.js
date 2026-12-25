@@ -53,6 +53,7 @@ import {
 } from "./editor.js";
 import { isMac, shortcutLabel, showShortcuts } from "./chrome.js";
 import { createCommands } from "./commands.js";
+import { isForVim, loadVim, vimLoaded } from "./vim.js";
 import { textChanges } from "./diff.js";
 import { dialogOpen } from "./dom.js";
 import { createGit } from "./git.js";
@@ -380,6 +381,11 @@ const view = createEditor(document.getElementById("editor"), "", handleEdit, edi
 // when it's shown.
 function applyEditorSettings() {
   applyPreferences(view, settings);
+  if (!settings.vimKeys || vimLoaded()) return;
+  loadVim({
+    write: { short: "w", run: () => commands.run("file.save") },
+    wall: { short: "wa", run: () => saveAll() },
+  }).then(applyEditorSettings, (err) => alertError("Vim keys couldn't be loaded", err));
 }
 
 /* =====================================================================
@@ -3716,7 +3722,8 @@ const commands = createCommands({
     return where === "app" || Boolean(project.kind && !home.visible);
   },
   // A text field other than the editor has the keyboard.
-  typing: () => document.activeElement?.matches("input, textarea, select, .tree-file") ?? false,
+  typing: () => document.activeElement?.matches("input, textarea, select, .tree-row") ?? false,
+  taken: (event) => isForVim(event, view),
 });
 
 // The commands run last, which the palette lists first.

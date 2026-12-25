@@ -28,6 +28,7 @@ export const DEFAULT_SETTINGS = {
   // Typing
   suggestWhileTyping: true,
   hoverInfo: true, // say what the thing under the pointer is
+  vimKeys: false,
   closeBrackets: true,
   continueLists: true,
   pasteFormatted: true, // tables, headings, links and the like, as Typst

@@ -123,9 +123,17 @@ const same = (a, b) => a.length === b.length && a.every((keys, i) => keys === b[
  * Runs commands and keeps their shortcuts. `overrides` (`{ id: [keys] }`)
  * holds the shortcuts that were changed, and is edited in place; `changed` is
  * called after. `available(where)` says whether commands of that kind can run
- * now, and `typing()` whether something other than the editor has the keyboard.
+ * now, `typing()` whether something other than the editor has the keyboard, and
+ * `taken(event)` whether a key is for something that goes before the shortcuts.
  */
-export function createCommands({ overrides, changed, available, typing, mac = false }) {
+export function createCommands({
+  overrides,
+  changed,
+  available,
+  typing,
+  taken = () => false,
+  mac = false,
+}) {
   const actions = new Map();
   let byKeys = null;
   let recorder = null;
@@ -198,7 +206,7 @@ export function createCommands({ overrides, changed, available, typing, mac = fa
         if (all.length) recorder(keys ?? all.at(-1));
         return;
       }
-      if (!keys) return;
+      if (!keys || taken(e)) return;
       const id = find(keys);
       const { where } = BY_ID.get(id);
       if (!available(where) || (where === "text" && typing())) return;

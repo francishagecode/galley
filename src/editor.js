@@ -36,10 +36,12 @@ import {
   typstHighlightStyle,
   typstWysiwygPlugin,
 } from "./typst-language.js";
+import { vimKeys, vimLoaded } from "./vim.js";
 
 // What the settings change. It's in a compartment, so it can be swapped at
 // runtime without rebuilding the whole state.
 const preferences = new Compartment();
+const vim = new Compartment();
 
 // The settings a state was given last, to tell whether it's up to date: files
 // that aren't showing keep the ones from when they were.
@@ -63,8 +65,12 @@ const PREFERENCES = {
 };
 
 function keyOf(settings) {
-  return JSON.stringify(Object.keys(PREFERENCES).map((k) => settings[k] ?? PREFERENCES[k]));
+  const values = Object.keys(PREFERENCES).map((k) => settings[k] ?? PREFERENCES[k]);
+  return JSON.stringify([...values, wantsVim(settings)]);
 }
+
+const wantsVim = (settings) => Boolean(settings.vimKeys && vimLoaded());
+const vimExtension = (settings) => (wantsVim(settings) ? vimKeys() : []);
 
 /** A key binding's `run` for a command from editing.js, which makes a transaction. */
 const running = (command) => (view) => {
@@ -247,6 +253,25 @@ const themedEditor = EditorView.theme(
       color: "var(--fg)",
       border: "none",
     },
+    // Vim's mode, and what's typed after ":" or "/" (see vim.js).
+    ".cm-vim-panel": {
+      padding: "4px 14px",
+      backgroundColor: "var(--bg)",
+      borderTop: "1px solid var(--line)",
+      color: "var(--fg-dim)",
+      fontFamily: "var(--ed-font)",
+      fontSize: "12px",
+    },
+    ".cm-vim-panel input": { color: "var(--fg)", font: "inherit" },
+    ".cm-fat-cursor": {
+      background: "var(--accent) !important",
+      color: "var(--bg) !important",
+    },
+    "&:not(.cm-focused) .cm-fat-cursor": {
+      background: "none !important",
+      outline: "1px solid var(--accent) !important",
+      color: "transparent !important",
+    },
     ".cm-panels.cm-panels-top": {
       position: "absolute",
       top: "0 !important",
@@ -418,6 +443,7 @@ const typstExtensions = (opts) => [
 
 function buildExtensions(onChange, opts) {
   return [
+    vim.of(vimExtension(opts.settings ?? {})),
     // Completions get Enter, Tab and the arrows first while they show.
     Prec.highest(keymap.of([...completionKeymap, { key: "Tab", run: acceptCompletion }])),
     isPlain.of(Boolean(opts.plain)),
@@ -473,7 +499,11 @@ export function showDiagnostics(view, diagnostics) {
 export function applyPreferences(view, settings) {
   if (view.state.facet(preferencesKey) === keyOf(settings)) return;
   const plain = view.state.facet(isPlain);
-  view.dispatch({ effects: preferences.reconfigure(preferenceExtensions(settings, plain)) });
+  const effects = [preferences.reconfigure(preferenceExtensions(settings, plain))];
+  // Vim's have a mode to stay in, so they're only touched to turn them on or off.
+  const vimIsOn = [vim.get(view.state)].flat().length > 0;
+  if (vimIsOn !== wantsVim(settings)) effects.push(vim.reconfigure(vimExtension(settings)));
+  view.dispatch({ effects });
 }
 
 function runAndFocus(view, tr) {

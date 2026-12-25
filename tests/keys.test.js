@@ -162,6 +162,15 @@ describe("commands", () => {
     assert.deepEqual(typed, []);
   });
 
+  it("leave keys to what goes before them", () => {
+    const { commands, ran } = make({}, { taken: (event) => event.key === "e" });
+    const taken = press("e", "c");
+    commands.onKeyDown(taken);
+    commands.onKeyDown(press("s", "c"));
+    assert.deepEqual(ran, ["file.save"]);
+    assert.deepEqual(taken.calls, []);
+  });
+
   it("leave the keys of text commands to the field being typed in", () => {
     const { commands, ran } = make({}, { typing: () => true });
     const bold = press("b", "c");

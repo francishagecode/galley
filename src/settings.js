@@ -238,6 +238,13 @@ const PAGES = [
             control: "switch",
           },
           {
+            key: "vimKeys",
+            title: "Vim keys",
+            description:
+              "Outside insert mode, Ctrl+D, Ctrl+F and the like do what they do in Vim. :w saves.",
+            control: "switch",
+          },
+          {
             key: "closeBrackets",
             title: "Close brackets and quotes",
             description: "And put them around what's selected.",

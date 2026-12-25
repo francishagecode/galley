@@ -73,6 +73,8 @@ Besides fonts, themes and what the editor does while you type, there are:
 
 - **When the preview updates**: as you type, after a pause, or on saving, which is
   calmer in a very long document.
+- **Vim keys**, in the editor. Outside insert mode `Ctrl+D`, `Ctrl+F` and the like
+  are Vim's; the other shortcuts stay.
 - **This Project**: what `sys.inputs` holds, and folders to look for fonts in.
   These are kept per project, on this computer.
 - **Taking them with you**: _Export…_ under _Settings > General_ writes everything
