@@ -156,6 +156,41 @@ describe("upper and lower case", () => {
     assert.equal(run("«UP»", changeCase, "upper"), null);
     assert.equal(run("a  |  b", changeCase, "upper"), null);
   });
+
+  it("leaves code as it is, unless that's all that's selected", () => {
+    const code = [
+      '#set text(font: "x", size: 1em)',
+      '#include "part.typ"',
+      '#import "a.typ": b as c',
+      "#let it = if x { y } else [z]".replace("[z]", "2"),
+      "#show heading: it => it",
+      '#figure(image("My photo (1).png", alt: f(g(h(1)))))',
+      "https://typst.app/docs",
+    ];
+    for (const line of code) {
+      assert.equal(run(`«a ${line}\nb»`, changeCase, "upper"), `«A ${line}\nB»`);
+    }
+    assert.equal(run('#f("«one»")', changeCase, "upper"), '#f("«ONE»")');
+  });
+
+  it("does it once for all the cursors in a word", () => {
+    const state = EditorState.create({
+      doc: "big word",
+      selection: EditorSelection.create([
+        EditorSelection.cursor(0),
+        EditorSelection.cursor(2),
+        EditorSelection.range(5, 6),
+        EditorSelection.cursor(8),
+      ]),
+      extensions: [typstLanguage, EditorState.allowMultipleSelections.of(true)],
+    });
+    const next = changeCase(state, "upper").state;
+    assert.equal(next.doc.toString(), "BIG WORD");
+    assert.deepEqual(
+      next.selection.ranges.map(({ from, to }) => [from, to]),
+      [[0, 0], [2, 2], [5, 6], [8, 8]], // prettier-ignore
+    );
+  });
 });
 
 describe("things with two ends", () => {

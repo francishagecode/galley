@@ -19,12 +19,29 @@ function goesOn(text, at, step) {
   return next.test(rest);
 }
 
+/** The parts of the text between `from` and `to` that are prose, each `[from, to]`. */
+export function proseParts(state, from, to, tree = syntaxTree(state)) {
+  const end = Math.min(to, tree.length); // what's after isn't parsed yet
+  const parts = [];
+  const add = (start, stop) => void (stop > start && parts.push([start, stop]));
+  let at = from;
+  tree.iterate({
+    from,
+    to: end,
+    enter(node) {
+      if (node.type.isTop || PROSE.test(node.name)) return;
+      add(at, Math.min(node.from, end));
+      at = Math.max(at, node.to);
+    },
+  });
+  add(at, end);
+  return parts;
+}
+
 /** The words to look up between `from` and `to`, each `{ word, from, to }`. */
 export function proseWords(state, from, to, tree = syntaxTree(state)) {
-  const end = Math.min(to, tree.length); // what's after isn't parsed yet
   const words = [];
-  const read = (start, stop) => {
-    if (stop <= start) return;
+  for (const [start, stop] of proseParts(state, from, to, tree)) {
     const text = state.sliceDoc(start, stop);
     for (const match of text.matchAll(WORD)) {
       const at = start + match.index;
@@ -36,20 +53,7 @@ export function proseWords(state, from, to, tree = syntaxTree(state)) {
       if (goesOn(around, before, -1) || goesOn(around, before + word.length, 1)) continue;
       words.push({ word: word.replaceAll("’", "'"), from: at, to: at + word.length });
     }
-  };
-  let at = from;
-  tree.iterate({
-    from,
-    to: end,
-    enter(node) {
-      if (node.type.isTop) return;
-      if (!PROSE.test(node.name)) {
-        read(at, Math.min(node.from, end));
-        at = Math.max(at, node.to);
-      }
-    },
-  });
-  read(at, end);
+  }
   return words;
 }
 

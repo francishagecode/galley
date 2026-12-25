@@ -104,6 +104,11 @@ describe("commands", () => {
     assert.equal(commands.find("Mod+Shift+L"), "edit.allMatches");
   });
 
+  it("aren't blocked by the shortcuts of a command there isn't", () => {
+    const { commands } = make({ "gone.command": ["Mod+B"] });
+    assert.equal(commands.find("Mod+B"), "format.bold");
+  });
+
   it("have ids and default shortcuts of their own", () => {
     const ids = COMMANDS.map((c) => c.id);
     assert.equal(new Set(ids).size, ids.length);

@@ -4,7 +4,8 @@
 // nothing to do (tested in tests/editing.test.js).
 
 import { EditorSelection } from "@codemirror/state";
-import { indentUnit, syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, indentUnit, syntaxTree } from "@codemirror/language";
+import { proseParts } from "./spelling.js";
 import { modeForInsert } from "./typst-language.js";
 
 const HEADING = /^(\s*)(=+)(?:\s+|$)/;
@@ -278,11 +279,6 @@ export function sortLines(state) {
   });
 }
 
-// What isn't prose in a text: functions and their arguments, math, raw text,
-// labels, references, addresses and escaped characters.
-const NOT_PROSE =
-  /#[\p{L}\p{N}_.-]+(?:\((?:[^()"]|"[^"]*"|\([^()]*\))*\))?|\$[^$]*\$|`[^`]*`|<[\w:.-]+>|@[\w:.-]+|https?:\/\/[^\s\])]+|\\./gu;
-
 const CASES = {
   upper: (text) => text.toLocaleUpperCase(),
   lower: (text) => text.toLocaleLowerCase(),
@@ -290,31 +286,45 @@ const CASES = {
     text.replace(/(?<![\p{L}\p{N}'’])\p{L}/gu, (letter) => letter.toLocaleUpperCase()),
 };
 
-/** Writes the selection, or the word at the cursor, in "upper", "lower" or "title" case. */
+/**
+ * Writes the selection, or the word at the cursor, in "upper", "lower" or "title" case.
+ * Of what's selected only the prose changes, as code would no longer work, unless it's
+ * all part of one thing, such as a string.
+ */
 export function changeCase(state, to) {
-  const change = CASES[to];
-  let any = false;
-  const spec = state.changeByRange((range) => {
+  const { ranges } = state.selection;
+  const last = Math.max(...ranges.map((range) => range.to));
+  const tree = ensureSyntaxTree(state, Math.min(last + 1, state.doc.length), 2000);
+  if (!tree) return null;
+  const parts = ranges.flatMap((range) => {
     const at = range.empty ? wordAround(state, range.head) : range;
-    if (!at) return { range };
-    const text = state.sliceDoc(at.from, at.to);
-    let insert = "";
-    let done = 0;
-    for (const { 0: other, index } of text.matchAll(NOT_PROSE)) {
-      insert += change(text.slice(done, index)) + other;
-      done = index + other.length;
-    }
-    insert += change(text.slice(done));
-    any ||= insert !== text;
-    const end = at.from + insert.length;
-    return {
-      changes: { from: at.from, to: at.to, insert },
-      range: range.empty
-        ? EditorSelection.cursor(Math.min(range.head, end))
-        : EditorSelection.range(at.from, end),
-    };
+    if (!at) return [];
+    const within = tree.resolveInner(at.from, 1);
+    const isOne = !within.type.isTop && within.to >= at.to;
+    return isOne ? [[at.from, at.to]] : proseParts(state, at.from, at.to, tree);
   });
-  return any ? state.update(spec, { userEvent: "input" }) : null;
+  const changes = [];
+  for (const [start, end] of parts.sort(([a], [b]) => a - b)) {
+    const from = Math.max(start, changes.at(-1)?.to ?? 0); // two cursors can be in a word
+    if (from >= end) continue;
+    // With the letter before it, which says whether a word starts here.
+    const before = state.sliceDoc(Math.max(0, from - 1), from);
+    const insert = CASES[to](before + state.sliceDoc(from, end)).slice(CASES[to](before).length);
+    changes.push({ from, to: end, insert });
+  }
+  if (!changes.some(({ from, to, insert }) => insert !== state.sliceDoc(from, to))) return null;
+  const set = state.changes(changes);
+  // Where a place in the text is afterwards: as far into the word as it was.
+  const moved = (pos) => {
+    const part = changes.find(({ from, to }) => from <= pos && pos <= to);
+    if (!part) return set.mapPos(pos, 1);
+    const { insert } = part;
+    const into = pos === part.to ? insert.length : Math.min(pos - part.from, insert.length);
+    return set.mapPos(part.from, -1) + into;
+  };
+  const after = ranges.map(({ anchor, head }) => EditorSelection.range(moved(anchor), moved(head)));
+  const selection = EditorSelection.create(after, state.selection.mainIndex);
+  return state.update({ changes: set, selection, userEvent: "input" });
 }
 
 /** Whether the cursor is between the two signs of an equation that's still empty. */

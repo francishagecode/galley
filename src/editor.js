@@ -609,12 +609,17 @@ export function foldHere(view) {
   const { state } = view;
   const { head } = state.selection.main;
   const folded = foldedRanges(state);
+  // The empty lines at the end of a section are part of it, but aren't folded.
+  let written = state.doc.lineAt(head);
+  while (written.number > 1 && !written.text.trim()) written = state.doc.line(written.number - 1);
+  const end = Math.min(head, written.to);
   for (let line = state.doc.lineAt(head); ; line = state.doc.line(line.number - 1)) {
     const range = foldable(state, line.from, line.to);
     let done = false;
     if (range)
       folded.between(range.from, range.from, (from) => void (done ||= from === range.from));
-    if (range && range.to >= head && !done) {
+    const isHeading = /^\s*=+\s/.test(line.text);
+    if (range && range.to >= (isHeading ? end : head) && !done) {
       // A cursor in what's folded would open it again.
       const selection = head > range.from ? { anchor: range.from } : undefined;
       view.dispatch({ effects: foldEffect.of(range), selection, scrollIntoView: true });

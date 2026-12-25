@@ -352,52 +352,61 @@ ipcMain.handle("galley:invoke", async (_event, command, args = {}) => {
   }
 });
 
+let questions = 0; // on screen now, so the window isn't to be closed
+
+/** Waits for what `dialog` is answered. */
+async function asking(dialog) {
+  questions++;
+  try {
+    return await dialog;
+  } finally {
+    questions--;
+  }
+}
+
 // A path, an array of paths with `multiple`, or null when cancelled.
 ipcMain.handle("galley:open", async (event, options = {}) => {
   const properties = [options.directory ? "openDirectory" : "openFile"];
   if (options.multiple) properties.push("multiSelections");
-  const { canceled, filePaths } = await dialog.showOpenDialog(
-    BrowserWindow.fromWebContents(event.sender),
-    {
+  const { canceled, filePaths } = await asking(
+    dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
       title: options.title,
       defaultPath: options.defaultPath,
       filters: options.filters,
       properties,
-    },
+    }),
   );
   if (canceled || filePaths.length === 0) return null;
   return options.multiple ? filePaths : filePaths[0];
 });
 
 ipcMain.handle("galley:save", async (event, options = {}) => {
-  const { canceled, filePath } = await dialog.showSaveDialog(
-    BrowserWindow.fromWebContents(event.sender),
-    { title: options.title, defaultPath: options.defaultPath, filters: options.filters },
+  const { canceled, filePath } = await asking(
+    dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: options.title,
+      defaultPath: options.defaultPath,
+      filters: options.filters,
+    }),
   );
   return canceled ? null : filePath;
 });
 
 // A question. With `confirm` and `cancel`, true when `confirm` is chosen; with
 // `buttons`, the index of the chosen one (`cancelId`, or else the last, cancels).
-let questions = 0; // on screen now
-
 ipcMain.handle("galley:ask", async (event, options) => {
   const buttons = options.buttons ?? [options.confirm, options.cancel];
   const win = BrowserWindow.fromWebContents(event.sender);
-  questions++;
-  try {
-    const { response } = await dialog.showMessageBox(win, {
+  const { response } = await asking(
+    dialog.showMessageBox(win, {
       type: options.type ?? "question",
       message: options.message,
       detail: options.detail,
       buttons,
       defaultId: 0,
       cancelId: options.cancelId ?? buttons.length - 1,
-    });
-    return options.buttons ? response : response === 0;
-  } finally {
-    questions--;
-  }
+    }),
+  );
+  return options.buttons ? response : response === 0;
 });
 
 ipcMain.handle("galley:reveal", (_event, target) => shell.showItemInFolder(target));

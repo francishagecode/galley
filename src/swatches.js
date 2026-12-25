@@ -54,6 +54,7 @@ class Swatch extends WidgetType {
     const input = h("input", { type: "color", tabIndex: -1, "aria-label": "Pick a color" });
     const el = h("span", { class: "cm-swatch" }, input);
     let before = null; // what was written, while a color is being picked
+    let picked = null; // and what's there instead by now
     const write = (insert, annotations) => {
       const from = view.posAtDOM(el);
       const changes = { from, to: from + el.swatch.length, insert };
@@ -62,22 +63,26 @@ class Swatch extends WidgetType {
     input.addEventListener("input", () => {
       const from = view.posAtDOM(el);
       before ??= view.state.sliceDoc(from, from + el.swatch.length);
-      write(`rgb("${input.value}${el.swatch.hex.slice(6)}")`, Transaction.addToHistory.of(false));
+      picked = `rgb("${input.value}${el.swatch.hex.slice(6)}")`;
+      write(picked, Transaction.addToHistory.of(false));
     });
-    // All the colors on the way there are one step to undo.
+    // All the colors on the way there are one step to undo. Not if this went away with its
+    // picker open, as the file changed or another one shows.
     const finish = () => {
       if (before === null) return;
-      const from = view.posAtDOM(el);
-      const picked = view.state.sliceDoc(from, from + el.swatch.length);
-      write(before, Transaction.addToHistory.of(false));
-      write(picked, isolateHistory.of("full"));
+      const from = el.isConnected ? view.posAtDOM(el) : 0;
+      if (el.isConnected && view.state.sliceDoc(from, from + picked.length) === picked) {
+        write(before, Transaction.addToHistory.of(false));
+        write(picked, isolateHistory.of("full"));
+      }
       before = null;
     };
     input.addEventListener("change", () => {
       finish();
       view.focus();
     });
-    input.addEventListener("blur", finish);
+    // Afterwards, as taking it out of the page is one way to lose the focus.
+    input.addEventListener("blur", () => setTimeout(finish));
     this.updateDOM(el);
     return el;
   }

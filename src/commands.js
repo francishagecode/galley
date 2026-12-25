@@ -174,7 +174,9 @@ export function createCommands({
   /** The shortcuts of a command. What the user chose for another isn't its own any more. */
   function keysFor(id) {
     if (overrides[id]) return overrides[id];
-    const chosen = Object.values(overrides).flat();
+    // Without those of commands there aren't, which another version may have.
+    const known = Object.keys(overrides).filter((it) => BY_ID.has(it));
+    const chosen = known.flatMap((it) => overrides[it]);
     return defaultKeys(id).filter((keys) => !chosen.includes(keys));
   }
 
