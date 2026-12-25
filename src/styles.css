@@ -1899,8 +1899,9 @@ body.sidebar-hidden .topbar {
 
 /* What's wrapped starts below the text of its line (see typst-language.js). */
 .cm-editor.cm-hangs .cm-line.cm-hang {
-  padding-left: calc(6px + var(--hang) * 1ch);
-  text-indent: calc(var(--hang) * -1ch);
+  /* In a narrow pane there's still to be room for the text. */
+  padding-left: calc(6px + min(var(--hang) * 1ch, 30%));
+  text-indent: calc(-1 * min(var(--hang) * 1ch, 30%));
 }
 
 /* =====================================================================
@@ -2004,5 +2005,10 @@ body.sidebar-hidden .topbar {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     transition-delay: 0s !important;
+  }
+
+  /* It's there for a moment, and doesn't fade. */
+  .sync-marker {
+    animation: none !important;
   }
 }

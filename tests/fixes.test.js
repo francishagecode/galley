@@ -206,5 +206,13 @@ describe("importing what's defined in another file", () => {
       run('#import "../lib/base.typ" as base\n#helper(1)'),
       '#import "../lib/base.typ" as base\n#import "../lib/base.typ": helper\n#helper(1)',
     );
+    // Imports over several lines, and what only looks like one.
+    const added = '#import "../lib/base.typ": helper\n';
+    const long = '#import "b.typ": ( // things\n  foo, // a )\n  bar,\n)\n';
+    assert.equal(run(`${long}#helper(1)`), `${long}${added}#helper(1)`);
+    const raw = '#let shown = ```\n#import "x.typ": y\n```\n';
+    assert.equal(run(`${raw}#helper(1)`), `${added}${raw}#helper(1)`);
+    const note = '/* #import "x.typ"\n*/\n#let a = [it\'s "5 [x] $[0,1)$ http://x.y]\n';
+    assert.equal(run(`${note}${long}\n#helper(1)`), `${note}${long}${added}\n#helper(1)`);
   });
 });

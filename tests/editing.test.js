@@ -153,7 +153,9 @@ describe("the ends of lines", () => {
     assert.equal(run('#f("a  \nb")|\n', tidyEnds), null);
     assert.equal(run("|a\nb\n", tidyEnds), null);
     assert.equal(run("|", tidyEnds), null);
-    assert.equal(run("a  |  \n", tidyEnds), "a|\n");
+    // There's more to come at the cursor, and "- " would be no list without its space.
+    assert.equal(run("a  |  \n", tidyEnds), "a  |\n");
+    assert.equal(run("b  \n- |\n", tidyEnds), "b\n- |\n");
   });
 });
 

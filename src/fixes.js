@@ -324,27 +324,59 @@ export function definedIn(name, file, texts) {
   );
 }
 
+const CLOSES = { "(": ")", "[": "]", "{": "}" };
+
+/**
+ * Where what starts at `start`, at the beginning of a line, ends: after the line on which
+ * all its brackets, strings, comments and raw text are closed.
+ */
+function endOfStatement(text, start) {
+  const open = [];
+  const skipTo = (what, from) => {
+    const at = text.indexOf(what, from);
+    return at < 0 ? text.length : at + what.length;
+  };
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    const isContent = open.at(-1) === "]";
+    if (c === "\n") {
+      if (!open.length) return i + 1;
+    } else if (c === "\\") i++;
+    else if (text.startsWith("//", i) && !(isContent && text[i - 1] === ":")) {
+      i = text.indexOf("\n", i) - 1;
+      if (i < 0) return text.length;
+    } else if (text.startsWith("/*", i)) i = skipTo("*/", i + 2) - 1;
+    else if (c === "`") {
+      const [ticks] = /^`+/.exec(text.slice(i, i + 100));
+      i = (ticks.length === 2 ? i + 2 : skipTo(ticks, i + ticks.length)) - 1;
+    } else if (c === "$") i = skipTo("$", i + 1) - 1;
+    else if (c === '"' && !isContent) {
+      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
+    } else if (CLOSES[c]) open.push(CLOSES[c]);
+    else if (c === open.at(-1)) open.pop();
+  }
+  return text.length;
+}
+
 /** Importing `name` from the file `target` into the text `doc` of `file`, for its use at `at`. */
 export function importFix(name, target, doc, file, at) {
   const title = `Import it from ${target}`;
+  const text = doc.sliceString(0, doc.lineAt(at).to);
   let after = 0;
-  for (let n = 1; n <= doc.lines; n++) {
-    const line = doc.line(n);
-    if (line.to >= at) break;
-    const match = /^#import\s+"([^"]+)"(\s*:\s*[^()*/]*[^()*/,\s;])?;?\s*(?:\/\/.*)?$/.exec(
-      line.text,
-    );
-    if (!match) {
-      // Its own lines, comments and settings come before the text.
-      if (line.text && !/^(?:#(?:import|set|show|let)\b|\/\/|[\s)\]}])/.test(line.text)) break;
-      if (/^#import\b.*[^(,]$/.test(line.text)) after = line.to + 1;
-      continue;
+  // Settings and definitions, with comments and empty lines between, come before the text.
+  for (let start = 0; start < text.length; ) {
+    const end = endOfStatement(text, start);
+    const said = text.slice(start, end).trimEnd();
+    if (end > at || !/^(?:#(?:import|set|show|let)\b|\/[/*]|$)/.test(said)) break;
+    if (said.startsWith("#import")) {
+      after = end;
+      const match = /^#import\s+"([^"]+)"(\s*:\s*[^()*/]*[^()*/,\s;])?;?\s*(?:\/\/.*)?$/.exec(said);
+      if (match?.[2] && resolvePath(match[1], file) === target) {
+        const from = start + said.indexOf(match[2]) + match[2].length;
+        return { title, changes: [{ from, to: from, insert: `, ${name}` }] };
+      }
     }
-    after = line.to + 1;
-    if (match[2] && resolvePath(match[1], file) === target) {
-      const from = line.from + line.text.indexOf(match[2]) + match[2].length;
-      return { title, changes: [{ from, to: from, insert: `, ${name}` }] };
-    }
+    start = end;
   }
   const insert = `#import "${writePath(target, file)}": ${name}\n`;
   return { title, changes: [{ from: after, to: after, insert }] };
@@ -356,9 +388,10 @@ export function importFix(name, target, doc, file, at) {
  * that text (as a CodeMirror `Text`) and `isCurrent(problem)` says whether a problem is
  * still one. `project()` is null, or has the project's `files` and `nameOf(key)`, the
  * path of a file in it, and `texts()` resolves to what's in its Typst files, by path.
- * `apply(key, doc, fix)` makes the changes.
+ * `apply(key, doc, fix)` makes the changes, unless the text isn't `doc` any more, and
+ * resolves to whether it did; `failed()` says that it couldn't be done.
  */
-export function createFixer({ complete, caughtUp, textOf, isCurrent, project, apply }) {
+export function createFixer({ complete, caughtUp, textOf, isCurrent, project, apply, failed }) {
   /** What can be done about `problem`, which is in the file `key`; `run()` does it. */
   async function fixesOf(problem, key) {
     if (problem.to == null || !(await caughtUp(5000)) || !isCurrent(problem)) return [];
@@ -384,7 +417,17 @@ export function createFixer({ complete, caughtUp, textOf, isCurrent, project, ap
       fixes.unshift(...imports.slice(0, 2));
     }
     if (!isCurrent(problem)) return [];
-    return fixes.map((fix) => ({ ...fix, run: () => apply(key, doc, fix) }));
+    return fixes.map((fix) => ({ ...fix, doc, run: () => run(fix, problem, key, doc) }));
+  }
+
+  /** Makes the changes of a fix that was worked out for `doc`; resolves to whether it did. */
+  async function run(fix, problem, key, doc, again = true) {
+    if (await apply(key, doc, fix)) return true;
+    // The text is another by now, and the problem may still be in it.
+    const now = again && (await fixesOf(problem, key)).find(({ title }) => title === fix.title);
+    if (now && (await run(now, problem, key, now.doc, false))) return true;
+    if (again) failed();
+    return false;
   }
 
   /** A row of buttons for them, which stays empty if there are none; `shown` is called if there are. */

@@ -279,7 +279,10 @@ export function sortLines(state) {
   });
 }
 
-/** Takes the spaces off the ends of lines, except in raw text and strings, and ends the last. */
+/**
+ * Takes the spaces off the ends of lines, except in raw text and strings and right before
+ * the cursor, where there's more to come, and ends the last line.
+ */
 export function tidyEnds(state) {
   const { doc } = state;
   const tree = ensureSyntaxTree(state, doc.length, 2000);
@@ -288,11 +291,14 @@ export function tidyEnds(state) {
     return name === "string" || name.startsWith("raw");
   };
   const changes = [];
+  const cursors = state.selection.ranges.map(({ head }) => head);
   let at = 0;
   for (const line of doc.iterLines()) {
     const end = at + line.trimEnd().length;
-    if (end < at + line.length && !(tree && isText(at + line.length))) {
-      changes.push({ from: end, to: at + line.length });
+    const to = at + line.length;
+    if (end < to && !(tree && isText(to))) {
+      const from = Math.max(end, ...cursors.filter((head) => head <= to));
+      if (from < to) changes.push({ from, to });
     }
     at += line.length + 1;
   }

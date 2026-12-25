@@ -829,14 +829,17 @@ const fixer = createFixer({
   caughtUp: engineCaughtUp,
   textOf: async (key) => openDoc(key) ?? Text.of((await readText(key)).split("\n")),
   isCurrent: (d) => Boolean(diagnosticsByKey.get(diagKey(d))?.includes(d)),
-  project: () => project.kind === "folder" && { files: projectPaths(), nameOf, texts: typstTexts },
+  project: () =>
+    project.kind === "folder" ? { files: projectPaths(), nameOf, texts: typstTexts } : null,
   async apply(key, doc, { changes }) {
     // Where the changes go was worked out for this text.
     const now = openDoc(key);
-    if (now && !now.eq(doc)) return flashStatus(TRY_AGAIN);
+    if (now && !now.eq(doc)) return false;
     await changeFiles(new Map([[key, changes]]), { userEvent: "input.fix" });
     view.focus();
+    return true;
   },
+  failed: () => flashStatus(TRY_AGAIN),
 });
 
 const tables = createTables({
@@ -881,11 +884,13 @@ async function fixProblem() {
     const items = fixes.map((fix) => ({ label: fix.title, value: fix }));
     const fix =
       fixes.length > 1 ? await quickPick({ placeholder: problem.message, items }) : fixes[0];
-    if (!fix) return;
-    await fix.run();
-    return flashStatus(fix.title);
+    if (fix && (await fix.run())) flashStatus(fix.title);
+    return;
   }
-  flashStatus("There's no quick fix for this one.");
+  const isBusy = !(await engineCaughtUp(0));
+  flashStatus(
+    isBusy ? "Galley is still busy with the text." : "There's no quick fix for this one.",
+  );
 }
 
 function renderErrorBox(list) {
@@ -2339,13 +2344,16 @@ async function saveFileAs() {
   return writeCurrent(path);
 }
 
+// Not where what's at the end of a line may mean something, as in Markdown and in a table
+// with tabs between its cells.
+const canTidy = (path) => isTypst(path) || /\.(?:bib|json|toml|ya?ml|xml|css)$/i.test(path);
+
 async function saveFile() {
   if (!project.kind) return false;
   if (!activePath) return saveFileAs();
   // Something half written can't be formatted, but it can be saved.
   if (settings.formatOnSave && isTypst(activePath)) await formatText().catch(() => {});
-  // Two spaces at the end of a line are a line break in Markdown.
-  if (settings.tidyOnSave && !/\.md$/i.test(activePath)) tidyLines(view);
+  if (settings.tidyOnSave && canTidy(activePath)) tidyLines(view);
   return writeCurrent(activePath);
 }
 

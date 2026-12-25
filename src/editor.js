@@ -76,16 +76,18 @@ const preferences = new Compartment();
 // Whether a file is indented with tabs (or spaces: false) when it's opened, which goes
 // before the setting; null if it isn't indented.
 const indentation = StateField.define({
-  create({ doc }) {
-    let tabs = 0;
-    for (const line of doc.iterLines(1, Math.min(doc.lines, 5000) + 1)) {
-      if (line[0] === "\t") tabs++;
-      else if (line.startsWith("  ")) tabs--;
-    }
-    return tabs ? tabs > 0 : null;
-  },
-  update: (value) => value,
+  create: ({ doc }) => usesTabs(doc),
+  update: (value, tr) => (tr.docChanged && tr.isUserEvent("format") ? usesTabs(tr.newDoc) : value),
 });
+
+function usesTabs(doc) {
+  let tabs = 0;
+  for (const line of doc.iterLines(1, Math.min(doc.lines, 5000) + 1)) {
+    if (line[0] === "\t") tabs++;
+    else if (line.startsWith("  ")) tabs--;
+  }
+  return tabs ? tabs > 0 : null;
+}
 const vim = new Compartment();
 
 // The settings a state was given last, to tell whether it's up to date: files

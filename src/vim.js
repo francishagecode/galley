@@ -50,6 +50,11 @@ export const hasVim = (view) => Boolean(stateOf(view));
 /** Whether it has them, and isn't in insert mode, where typing writes. */
 export const isCommanding = (view) => hasVim(view) && !stateOf(view).insertMode;
 
+/** Has it write what's typed, where that's what comes next. */
+export function startInserting(view) {
+  if (isCommanding(view)) loaded.Vim.handleKey(loaded.getCM(view), "i", "mapping");
+}
+
 /** Whether a keydown event in the editor is for Vim rather than a command. */
 export function isForVim(event, view) {
   const state = stateOf(view);

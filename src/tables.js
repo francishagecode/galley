@@ -7,6 +7,7 @@ import { EditorView } from "@codemirror/view";
 import { h } from "./dom.js";
 import { modeForInsert } from "./typst-language.js";
 import { showContextMenu } from "./ui.js";
+import { startInserting } from "./vim.js";
 
 const MOST = 8; // columns and rows to pick from; there can be more added later
 
@@ -87,17 +88,42 @@ function pickSize(at) {
   });
 }
 
+// Code after which there has to be more.
+const EXPECTS_VALUE =
+  /(?:[([{,:;=+*/<>]|\b(?:and|or|not|in|return|else|context|include)|[^\w)\]]-)$/;
+
+/** Whether `text` closes brackets that it didn't open. */
+function closesMore(text) {
+  let open = 0;
+  for (const c of text) {
+    if (/[([{]/.test(c)) open++;
+    else if (/[)\]}]/.test(c) && --open < 0) return true;
+  }
+  return false;
+}
+
 /**
  * Where a new table goes for the cursor at `pos`, after what's there: `{ at, before,
- * indent }`, with what to write before it, and in front of each further line.
+ * indent }`, with what to write before it, and in front of each further line besides what
+ * the line there begins with.
  */
 export function placeForTable(state, pos) {
   const line = state.doc.lineAt(pos);
-  const after = line.text.slice(pos - line.from);
-  // Within code it's a value of that code.
-  if (modeForInsert(state, pos) === "code") return { at: pos, before: "", indent: "" };
+  const isWithin = closesMore(line.text.slice(pos - line.from));
+  if (modeForInsert(state, pos) === "code") {
+    // It's a value of that code, if one is missing there.
+    const said = line.text
+      .slice(0, pos - line.from)
+      .trimEnd()
+      .replace(/(\bimport\b.*:\s*)\*$/, "$1all");
+    if (!said.trim() || EXPECTS_VALUE.test(said)) return { at: pos, before: "", indent: "" };
+    if (isWithin) return { at: pos, before: ", ", indent: "" };
+    const next = state.update({ changes: { from: line.to, insert: "\n" } }).state;
+    const hash = modeForInsert(next, line.to + 1) === "code" ? "" : "#";
+    return { at: line.to, before: `\n${hash}`, indent: "" };
+  }
   // Below the line rather than in the middle of it, unless that's out of some brackets.
-  if (!line.text.trim() || /[\])}]/.test(after)) return { at: pos, before: "#", indent: "" };
+  if (!line.text.trim() || isWithin) return { at: pos, before: "#", indent: "" };
   const marker = /^\s*((?:[-+]|\d+\.)\s+)/.exec(line.text)?.[1] ?? "";
   const indent = " ".repeat(marker.length); // so that it's part of the list's item
   const start = line.text.trim() === marker.trim() ? "" : `\n${indent}`;
@@ -106,6 +132,7 @@ export function placeForTable(state, pos) {
 
 /** Puts in a new table, after what's selected. */
 function insertTable(view, { columns, rows }) {
+  startInserting(view); // the first cell is there to be typed over, with Vim's keys too
   const { at, before, indent } = placeForTable(view.state, view.state.selection.main.to);
   const text = newTable(columns, rows).replaceAll("\n", `\n${indent}`);
   snippet(before + text)(view, null, at, at);

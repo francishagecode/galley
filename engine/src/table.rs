@@ -51,6 +51,8 @@ struct Edit {
 const NOT_WRITTEN: &str = "Some of this table's cells are computed, so its rows aren't known.";
 const MERGED: &str = "This table has merged cells, which have to be changed by hand.";
 const COLUMNS: &str = "How many columns this table has is computed.";
+const SET: &str = "How many columns this table has is set elsewhere. Write it in the table first.";
+const MIXED: &str = "A row of this table is partly in the parentheses and partly after them.";
 
 /// An argument without a name, or an item of an array.
 #[derive(Clone)]
@@ -66,6 +68,12 @@ struct Item {
 struct Row {
     cells: Vec<Item>,
     group: usize,
+}
+
+/// A header or a footer, as an argument of the table.
+struct Group {
+    whole: Item,
+    is_header: bool,
 }
 
 /// What `columns` says.
@@ -88,8 +96,8 @@ struct Table<'a> {
     /// The one with the height of each row.
     by_row: Option<Vec<Item>>,
     rows: Vec<Row>,
-    /// The arguments that are a header or footer, by group.
-    groups: Vec<Option<Item>>,
+    /// The rows belong to these: a header, a footer, or `None` for what's between.
+    groups: Vec<Option<Group>>,
     row: usize,
     column: usize,
 }
@@ -174,7 +182,11 @@ fn find(source: &Source, offset: u32) -> Result<Option<Table<'_>>, String> {
         while let Some(here) = node {
             if here.kind() == SyntaxKind::FuncCall {
                 if let Some(args) = table_arguments(&here) {
-                    return read(source.text(), &here, &args, cursor).map(Some);
+                    let table = read(source.text(), &here, &args, cursor)?;
+                    if matches!(table.columns, Columns::Missing) && sets_columns(&root) {
+                        return Err(SET.to_string());
+                    }
+                    return Ok(Some(table));
                 }
             }
             node = here.parent().cloned();
@@ -187,16 +199,36 @@ fn text_of(node: &LinkedNode) -> String {
     node.get().full_text().to_string()
 }
 
+/// Whether a set rule in here says how many columns tables have.
+fn sets_columns(node: &LinkedNode) -> bool {
+    if node.kind() == SyntaxKind::SetRule {
+        let mut parts = node.children();
+        let is_table = parts.any(|it| matches!(text_of(&it).as_str(), "table" | "grid"));
+        let mut args = parts.filter(|it| it.kind() == SyntaxKind::Args);
+        return is_table && args.any(|it| has_named(&it, &["columns"]));
+    }
+    node.children().any(|it| sets_columns(&it))
+}
+
+fn has_named(args: &LinkedNode, names: &[&str]) -> bool {
+    args.children()
+        .filter_map(|it| named(&it))
+        .any(|(name, _)| names.contains(&name.as_str()))
+}
+
 /// The arguments of a call that makes a table: `table`, `grid` or one's own with `columns`.
 fn table_arguments<'a>(call: &LinkedNode<'a>) -> Option<LinkedNode<'a>> {
     let callee = call.children().next()?;
     let args = call.children().find(|it| it.kind() == SyntaxKind::Args)?;
-    let is_table = matches!(
-        text_of(&callee).as_str(),
-        "table" | "grid" | "std.table" | "std.grid"
-    ) || args
-        .children()
-        .any(|it| named(&it).is_some_and(|(name, _)| name == "columns"));
+    let is_table = match text_of(&callee).as_str() {
+        "table" | "grid" | "std.table" | "std.grid" => true,
+        "page" | "std.page" => false,
+        // What takes labels too, as `subpar.grid` does, has them beside the cells.
+        _ => {
+            has_named(&args, &["columns"])
+                && !args.children().any(|it| it.kind() == SyntaxKind::Label)
+        }
+    };
     is_table.then_some(args)
 }
 
@@ -209,15 +241,18 @@ fn named<'a>(node: &LinkedNode<'a>) -> Option<(String, LinkedNode<'a>)> {
     Some((text_of(&name), value))
 }
 
-/// The name of the function a call is of, after the last dot: `header` for `table.header`.
+/// Which part of a table a call makes: `header` for `table.header`, or for `header` where
+/// that's imported.
 fn part_of(node: &LinkedNode) -> Option<String> {
     let callee = node
         .children()
         .next()
         .filter(|_| node.kind() == SyntaxKind::FuncCall)?;
     let name = text_of(&callee);
-    let (table, part) = name.rsplit_once('.')?;
-    matches!(table, "table" | "grid" | "std.table" | "std.grid").then(|| part.to_string())
+    let (table, part) = name.rsplit_once('.').unwrap_or(("table", &name));
+    let is_known = matches!(part, "cell" | "header" | "footer" | "hline" | "vline");
+    let is_table = matches!(table, "table" | "grid" | "std.table" | "std.grid");
+    (is_known && is_table).then(|| part.to_string())
 }
 
 /// The arguments without a name; `None` if there's a spread one.
@@ -316,21 +351,21 @@ fn read<'a>(
     let (columns, count) = columns;
 
     // Cells in the order they're in, with those of a header or a footer apart.
-    let mut groups: Vec<Option<Item>> = vec![];
+    let mut groups: Vec<Option<Group>> = vec![];
     let mut rows: Vec<Row> = vec![];
     let mut add = |group: usize, (node, item): (LinkedNode, Item)| -> Result<(), String> {
-        if part_of(&node).as_deref() == Some("cell") {
-            let args = node.children().find(|it| it.kind() == SyntaxKind::Args);
-            let names = args
-                .iter()
-                .flat_map(|args| args.children().filter_map(|it| named(&it)));
-            for (name, _) in names {
-                if matches!(name.as_str(), "colspan" | "rowspan" | "x" | "y") {
-                    return Err(MERGED.to_string());
-                }
+        // Whatever it's called here: `cell`, or a function of one's own.
+        if node.kind() == SyntaxKind::FuncCall {
+            let mut args = node.children().filter(|it| it.kind() == SyntaxKind::Args);
+            if args.any(|args| has_named(&args, &["colspan", "rowspan", "x", "y"])) {
+                return Err(MERGED.to_string());
             }
         }
         let is_full = |row: &Row| row.group != group || row.cells.len() == count;
+        let before = rows.last().filter(|row| !is_full(row));
+        if before.is_some_and(|row| row.cells[0].trails != item.trails) {
+            return Err(MIXED.to_string());
+        }
         if rows.last().is_none_or(is_full) {
             rows.push(Row {
                 cells: vec![],
@@ -342,11 +377,15 @@ fn read<'a>(
     };
     let mut in_body = false;
     for cell in positional(args).ok_or(NOT_WRITTEN)? {
-        match part_of(&cell.0).as_deref() {
+        let part = part_of(&cell.0);
+        match part.as_deref() {
             Some("hline" | "vline") => {}
             Some("header" | "footer") => {
                 in_body = false;
-                groups.push(Some(cell.1));
+                groups.push(Some(Group {
+                    whole: cell.1,
+                    is_header: part.as_deref() == Some("header"),
+                }));
                 let inner = cell.0.children().find(|it| it.kind() == SyntaxKind::Args);
                 for cell in inner
                     .map_or(Some(vec![]), |args| positional(&args))
@@ -430,12 +469,35 @@ impl Table<'_> {
         row.cells[0].range.start..row.cells[row.cells.len() - 1].range.end
     }
 
+    /// The comment after an item, on the rest of its line, without the comma between.
+    fn note(&self, item: &Item) -> Option<Range<usize>> {
+        let start = item.comma_after.map_or(item.range.end, |comma| comma + 1);
+        let rest = &self.text[start..self.range.end];
+        let line = rest[..rest.find('\n').filter(|_| !item.trails)?].trim_end();
+        let said = line.trim_start();
+        let is_note = said.starts_with("//")
+            || (said.starts_with("/*") && said.find("*/")? == said.len() - 2);
+        is_note.then(|| start..start + line.len())
+    }
+
     /// What to take out so that the items from `first` to `last` are gone, with a comma
-    /// and the space that go when they do.
+    /// and the space that go when they do. Comments between others stay.
     fn cut(&self, first: &Item, last: &Item) -> Range<usize> {
         let range = first.range.start..last.range.end;
         let space = self.space_before(range.start);
         let (before, after) = (first.comma_before, last.comma_after);
+        let start = range.start - space.len();
+        if space.contains('\n') {
+            // A comment beside what goes is about that.
+            if let Some(note) = self.note(last) {
+                return start..note.end;
+            }
+            if before.is_some_and(|comma| comma + 1 < start) && after.is_none() {
+                let rest = self.text[range.end..].trim_start_matches([' ', '\t']);
+                let ends_line = rest.starts_with(['\n', '\r']);
+                return if ends_line { start } else { range.start }..range.end;
+            }
+        }
         match (before, after) {
             (Some(before), _) if !space.contains('\n') => before..range.end,
             (Some(before), None) => before..range.end,
@@ -473,14 +535,13 @@ impl Table<'_> {
 
     /// Takes an item out of an array, which stays one.
     fn take(&self, items: &[Item], at: usize, splices: &mut Splices) {
-        let range = self.cut(&items[at], &items[at]);
-        if items.len() == 2 {
-            // `(1fr)` is no array, but `(1fr,)` is.
+        let mut range = self.cut(&items[at], &items[at]);
+        // `(1fr)` is no array, but `(1fr,)` is.
+        if items.len() == 2 && items[1].comma_after.is_none() {
             let end = items[1].range.end;
-            if items[1].comma_after.is_none() {
-                let other = self.text[items[1 - at].range.clone()].to_string();
-                splices.push((items[0].range.start..end, format!("{other},")));
-                return;
+            match items[1].comma_before.filter(|_| at == 1) {
+                Some(comma) => range.start = range.start.max(comma + 1),
+                None => splices.push((end..end, ",".to_string())),
             }
         }
         splices.push((range, String::new()));
@@ -507,23 +568,21 @@ impl Table<'_> {
         let row = &self.rows[self.row];
         let cursor = match change {
             Change::RowAbove | Change::RowBelow => {
-                let gap = self.cell_gap(row);
+                let next = self.rows.get(self.row + 1);
+                let is_last = next.is_none_or(|it| it.group != row.group);
+                let header = self.groups[row.group]
+                    .as_ref()
+                    .filter(|it| is_last && it.is_header && change == Change::RowBelow);
+                // What comes below a header isn't written after its name.
+                let gap = match (header, next) {
+                    (Some(_), Some(next)) if !next.cells[0].trails => self.cell_gap(next),
+                    (Some(_), _) => ", ".to_string(),
+                    _ => self.cell_gap(row),
+                };
                 let new = vec!["[]"; self.count].join(&gap);
                 let first = &row.cells[0];
                 // Where the cursor's column begins in what's new.
                 let into = self.column * (gap.len() + 2) + 1;
-                let is_last = self
-                    .rows
-                    .get(self.row + 1)
-                    .is_none_or(|it| it.group != row.group);
-                let header = self.groups[row.group].as_ref().filter(|it| {
-                    is_last
-                        && self.text[it.range.clone()]
-                            .split('(')
-                            .next()
-                            .unwrap()
-                            .ends_with("header")
-                });
                 if change == Change::RowAbove {
                     let text = format!("{new}{}", self.gap(first));
                     splices.push((first.range.start..first.range.start, text));
@@ -534,7 +593,7 @@ impl Table<'_> {
                 } else {
                     // Below a header is where the rest of the table starts.
                     let (at, gap_before) = match header {
-                        Some(header) => (header.range.end, self.gap(header)),
+                        Some(header) => (header.whole.range.end, self.gap(&header.whole)),
                         None => (self.row_range(row).end, self.gap(first)),
                     };
                     let missing = if header.is_some() {
@@ -543,8 +602,25 @@ impl Table<'_> {
                         self.count - row.cells.len()
                     };
                     let filled = format!("{gap}[]").repeat(missing);
-                    let ahead = filled.len() + gap_before.len();
-                    splices.push((at..at, format!("{filled}{gap_before}{new}")));
+                    let last = header.map_or(&row.cells[row.cells.len() - 1], |it| &it.whole);
+                    let note = self.note(last).filter(|_| gap_before.contains('\n'));
+                    let (at, ahead) = match note.filter(|_| missing == 0) {
+                        // A comment beside the row above stays there.
+                        Some(note) => {
+                            let space = &gap_before[1..];
+                            let has_comma = last.comma_after.is_some();
+                            if !has_comma {
+                                splices.push((at..at, ",".to_string()));
+                            }
+                            let comma = if has_comma { "," } else { "" };
+                            splices.push((note.end..note.end, format!("{space}{new}{comma}")));
+                            (note.end, space.len())
+                        }
+                        None => {
+                            splices.push((at..at, format!("{filled}{gap_before}{new}")));
+                            (at, filled.len() + gap_before.len())
+                        }
+                    };
                     if let Some(heights) = &self.by_row {
                         self.put_like(heights, self.row + 1, Some("auto"), &mut splices);
                     }
@@ -586,6 +662,10 @@ impl Table<'_> {
                 }
                 match row.cells.get(at) {
                     Some(cell) => moved(cell.range.start, &before(&splices, cell.range.start)) + 1,
+                    // The last row isn't finished, and gets nothing.
+                    None if row.cells.len() < self.count => {
+                        self.inside(&row.cells[self.column], &splices)
+                    }
                     None => {
                         let end = row.cells[row.cells.len() - 1].range.end;
                         moved(end, &before(&splices, end)) + self.cell_gap(row).len() + 1
@@ -598,7 +678,7 @@ impl Table<'_> {
                 }
                 let is_alone = self.rows.iter().filter(|it| it.group == row.group).count() == 1;
                 let range = match &self.groups[row.group] {
-                    Some(whole) if is_alone => self.cut(whole, whole),
+                    Some(it) if is_alone => self.cut(&it.whole, &it.whole),
                     _ => self.cut(&row.cells[0], &row.cells[row.cells.len() - 1]),
                 };
                 splices.push((range, String::new()));
@@ -657,7 +737,25 @@ impl Table<'_> {
                 }
                 let [above, below] = [a, b].map(|it| self.row_range(&self.rows[it]));
                 self.swap(above.clone(), below.clone(), &mut splices);
-                swapped(cursor, &above, &below)
+                // And the comments beside them, if both end their lines.
+                let [one, two] = [a, b].map(|it| {
+                    let last = &self.rows[it].cells[self.count - 1];
+                    let start = last.comma_after.map_or(last.range.end, |comma| comma + 1);
+                    let rest = self.text[start..].trim_start_matches([' ', '\t']);
+                    let ends_line = rest.starts_with(['\n', '\r']);
+                    self.note(last).or(ends_line.then_some(start..start))
+                });
+                let (one, two) = one.zip(two).unwrap_or((above.end..above.end, 0..0));
+                let more = two.len() as isize - one.len() as isize;
+                if !one.is_empty() || !two.is_empty() {
+                    self.swap(one, two, &mut splices);
+                }
+                let after = swapped(cursor, &above, &below);
+                if above.contains(&cursor) || cursor == above.end {
+                    after.saturating_add_signed(more)
+                } else {
+                    after
+                }
             }
             Change::MoveLeft | Change::MoveRight => {
                 let other = match change {
@@ -947,6 +1045,115 @@ mod tests {
         assert!(run(fill, Change::MoveDown).contains("[b], table.cell(fill: red)[a|]"));
     }
 
+    #[test]
+    fn knows_what_is_no_table_or_said_elsewhere() {
+        for (text, why) in [
+            ("#set table(columns: 3)\n#table([a|], [b], [c])", SET),
+            (
+                "#show table: set table(columns: 3)\n#table([a|], [b], [c])",
+                SET,
+            ),
+            (
+                "#import table: cell\n#table(columns: 2, cell(colspan: 2)[a|], [b], [c])",
+                MERGED,
+            ),
+            ("#table(columns: 2, [Name|])[Value]", MIXED),
+            ("#page(columns: 2)[a|]", "The cursor isn't in a table."),
+            (
+                "#subpar.grid(figure([a|]), <a>, figure([b]), <b>, columns: 2)",
+                "The cursor isn't in a table.",
+            ),
+        ] {
+            assert_eq!(run(text, Change::RowBelow), why, "{text}");
+        }
+        // One that says it itself isn't bothered.
+        assert_eq!(
+            run(
+                "#set table(columns: 3)\n#table(columns: 1, [a|])",
+                Change::RowBelow
+            ),
+            "#set table(columns: 3)\n#table(columns: 1, [a], [|])",
+        );
+        assert_eq!(
+            run("#set table(stroke: none)\n#table([a|])", Change::RowBelow),
+            "#set table(stroke: none)\n#table([a], [|])",
+        );
+        // The row that isn't finished gets no cell, and the cursor stays.
+        assert_eq!(
+            run(
+                "#table(\n  columns: 2,\n  [a], [b],\n  [c|],\n)",
+                Change::ColumnRight
+            ),
+            "#table(\n  columns: 3,\n  [a], [], [b],\n  [|c],\n)",
+        );
+    }
+
+    #[test]
+    fn keeps_comments_beside_what_they_are_about() {
+        // Those between other rows stay when the last one goes.
+        assert_eq!(
+            run(
+                "#table(\n  columns: 2,\n  [a], [b], // one\n  // [old], [row],\n  [c], [d|]\n)",
+                Change::DeleteRow
+            ),
+            "#table(\n  columns: 2,\n  [a], [|b], // one\n  // [old], [row],\n)",
+        );
+        assert_eq!(
+            run(
+                "#table(columns: 2, // two\n  [a], // the first\n  [b|])",
+                Change::DeleteColumn
+            ),
+            "#table(columns: 1, // two\n  [|a], // the first\n  )",
+        );
+        assert_eq!(
+            run(
+                "#table(columns: (1fr, // wide\n  auto), [a], [b|])",
+                Change::DeleteColumn
+            ),
+            "#table(columns: (1fr, // wide\n  ), [|a])",
+        );
+        // One beside a row goes where the row goes.
+        let rows =
+            "#table(\n  columns: 1,\n  [a|], // one\n  [b], // number two\n  [c] // three\n)";
+        assert_eq!(
+            run(rows, Change::MoveDown),
+            "#table(\n  columns: 1,\n  [b], // number two\n  [a|], // one\n  [c] // three\n)",
+        );
+        assert_eq!(
+            run(rows, Change::RowBelow),
+            "#table(\n  columns: 1,\n  [a], // one\n  [|],\n  [b], // number two\n  [c] // three\n)",
+        );
+        assert_eq!(
+            run(rows, Change::DeleteRow),
+            "#table(\n  columns: 1,\n  [|b], // number two\n  [c] // three\n)",
+        );
+        assert_eq!(
+            run(
+                "#table(\n  columns: 1,\n  [b],\n  [c|] // three\n)",
+                Change::RowBelow
+            ),
+            "#table(\n  columns: 1,\n  [b],\n  [c], // three\n  [|]\n)",
+        );
+    }
+
+    #[test]
+    fn puts_rows_below_a_header_with_its_cells_after_it() {
+        for header in [
+            "table.header",
+            "table.header(repeat: false)",
+            "std.table.header",
+            "header",
+        ] {
+            assert_eq!(
+                run(
+                    &format!("#table(columns: 2, {header}[*A*][*B*|], [c], [d])"),
+                    Change::RowBelow
+                ),
+                format!("#table(columns: 2, {header}[*A*][*B*], [], [|], [c], [d])"),
+            );
+        }
+    }
+
     /// Tables written in all sorts of ways, against what the change does to a grid.
     #[test]
     fn does_the_same_as_to_a_grid() {
@@ -971,6 +1178,9 @@ mod tests {
             ];
             let (within, between) = (gaps[pick(gaps.len())], gaps[pick(gaps.len())]);
             let has_header = rows > 1 && pick(3) == 0;
+            // Cells can also come after the parentheses, if they're blocks.
+            let header_trails = has_header && pick(2) == 0;
+            let body_trails = pick(6) == 0;
             let mut grid: Vec<Vec<String>> = vec![];
             for r in 0..rows {
                 let forms = [
@@ -981,8 +1191,15 @@ mod tests {
                     "[_@_ \n]",
                     "table.cell(fill: red)[@]",
                 ];
+                let is_header = has_header && r == 0;
+                let trails = if is_header {
+                    header_trails
+                } else {
+                    body_trails
+                };
+                let kinds = if trails { 2 } else { forms.len() };
                 let cell = |c, form: usize| forms[form].replace('@', &format!("{r}x{c}"));
-                grid.push((0..columns).map(|c| cell(c, pick(forms.len()))).collect());
+                grid.push((0..columns).map(|c| cell(c, pick(kinds))).collect());
             }
             let array =
                 |one: &str, last: &str| format!("({}{last})", vec![one; columns].join(", "));
@@ -1005,12 +1222,21 @@ mod tests {
                 args.push("stroke: none".to_string());
             }
             let mut lines: Vec<String> = grid.iter().map(|row| row.join(within)).collect();
-            if has_header {
+            if header_trails {
+                let start = ["table.header", "table.header(repeat: false)"][pick(2)];
+                lines[0] = format!("{start}{}", grid[0].concat());
+            } else if has_header {
                 lines[0] = format!("table.header({}{})", lines[0], ["", ","][pick(2)]);
             }
+            let body = if body_trails {
+                lines.truncate(usize::from(has_header));
+                grid[usize::from(has_header)..].concat().concat()
+            } else {
+                String::new()
+            };
             args.extend(lines);
             let end = ["", ",", "\n", ",\n", ", // end\n", " // end\n"][pick(6)];
-            let text = format!("é #table({}{end}) z", args.join(between));
+            let text = format!("é #table({}{end}){body} z", args.join(between));
 
             let (r, c) = (pick(rows), pick(columns));
             let at = text.find(&format!("{r}x{c}")).unwrap();
@@ -1092,6 +1318,13 @@ mod tests {
             assert_eq!(
                 after.text().contains("rows:"),
                 table.by_row.is_some(),
+                "{shown}"
+            );
+            // Comments stay, except beside what's deleted.
+            let notes = |text: &str| text.matches("// ").count();
+            let gone = notes(&text) - notes(after.text());
+            assert!(
+                gone == 0 || what == Change::DeleteRow || what == Change::DeleteColumn,
                 "{shown}"
             );
             // The cursor is in the cell that moved, or in the new one.

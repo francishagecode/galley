@@ -250,8 +250,9 @@ export function createExport({
         await openFile("pdf", file);
         return status(`Printing didn't work (${problem}), so it's open as a PDF`);
       }
-      const as = old ? " as it was before the error" : "";
-      status(printed ? `Sent to the printer${as}` : "Nothing was printed");
+      if (!printed) return status("Nothing was printed");
+      const what = from ? fileName(from) : "The document";
+      status(old ? `Printing ${what} as it was before the error` : "Sent to the printer");
     } catch (e) {
       failed(`Printing failed: ${e.message ?? e}`);
     } finally {

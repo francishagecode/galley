@@ -29,4 +29,15 @@ test("it goes below the line, into the item of a list, or where the code is", ()
   assert.equal(place("#figure([|])"), "#figure([#|])");
   assert.equal(place("#let t = |"), "#let t = |");
   assert.equal(place("#figure(|, caption: [x])"), "#figure(|, caption: [x])");
+  assert.equal(place("#figure(caption: [x], |)"), "#figure(caption: [x], |)");
+  // After code that's complete it goes below.
+  assert.equal(place("#set text(12pt)|\nmore"), "#set text(12pt)\n#|\nmore");
+  assert.equal(place("#show: doc => doc|"), "#show: doc => doc\n#|");
+  assert.equal(place('#import "lib.typ": a| // it'), '#import "lib.typ": a // it\n#|');
+  assert.equal(place('#import "lib.typ": *|'), '#import "lib.typ": *\n#|');
+  assert.equal(place("text #sym.arrow|"), "text #sym.arrow\n#|");
+  assert.equal(place("#{\n  let a = 1|\n}"), "#{\n  let a = 1\n|\n}");
+  assert.equal(place("#f(a|)"), "#f(a, |)");
+  // Brackets after the cursor only matter if it's within them.
+  assert.equal(place("This| is it (see [1])."), "This is it (see [1]).\n#|");
 });

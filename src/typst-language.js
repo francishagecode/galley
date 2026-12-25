@@ -649,8 +649,9 @@ export const typstHighlightStyle = HighlightStyle.define([
 ]);
 
 // Line decorations: scale heading lines, tag list lines, and tell how far what's
-// wrapped of a line is to be indented. Markers stay visible. Lines are classified from the syntax tree, so
-// a `= ` inside a raw block or a code argument is never mistaken for a heading.
+// wrapped of a line is to be indented. Markers stay visible. Lines are classified from
+// the syntax tree, so a `= ` inside a raw block or a code argument is never mistaken for
+// a heading.
 const headingLineDecos = [1, 2, 3, 4, 5, 6].map((n) => Decoration.line({ class: `cm-h${n}` }));
 const MOST_HANGING = 40; // columns, so that there's room for the text
 
@@ -687,7 +688,10 @@ function buildLineDecorations(view) {
           const marker = isItem ? /^\S+\s*/.exec(line.text.slice(indent))[0].length : 0;
           const isTerm = isItem && line.text.charAt(indent) === "/";
           const kind = isTerm ? "cm-list-line cm-term-line" : isItem ? "cm-list-line" : "";
-          const columns = countColumn(line.text, tabSize, indent) + marker;
+          const start = countColumn(line.text, tabSize, indent);
+          // Tabs go to stops that are counted from the text's edge, so that has to be one.
+          const beyond = line.text.slice(0, indent).includes("\t") ? marker % tabSize : 0;
+          const columns = start + marker - beyond;
           if (columns) builder.add(line.from, line.from, hangingDeco(`cm-hang ${kind}`, columns));
         }
       }
