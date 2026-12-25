@@ -58,6 +58,11 @@ const COMMAND_ROWS = [
   ["edit.copyLine", "Duplicate Line", "Edit", "text", "Alt+Shift+ArrowDown"],
   ["edit.deleteLine", "Delete Line", "Edit", "text", "Mod+Shift+K"],
 
+  ["edit.sectionUp", "Move Section Up", "Edit", "text"],
+  ["edit.sectionDown", "Move Section Down", "Edit", "text"],
+  ["edit.promote", "Raise Section a Level", "Edit", "text"],
+  ["edit.demote", "Lower Section a Level", "Edit", "text"],
+
   ["format.bold", "Bold", "Format", "text", "Mod+B"],
   ["format.italic", "Italic", "Format", "text", "Mod+I"],
   ["format.underline", "Underline", "Format", "text"],

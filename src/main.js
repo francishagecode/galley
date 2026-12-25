@@ -97,6 +97,14 @@ import {
   symbolMarkup,
 } from "./insert.js";
 import { createOutline, fileOutline, headingAt } from "./outline.js";
+import {
+  changeLevel,
+  moveSection,
+  placeBeside,
+  placesFor,
+  sectionAt,
+  sectionsOf,
+} from "./sections.js";
 import { createPlaces } from "./places.js";
 import { movedPath } from "./references.js";
 import { createSpelling, spellingTheme, wordList } from "./spelling.js";
@@ -2997,7 +3005,12 @@ let documentOutline = null;
 let outlineTimer = null;
 let documentOutlineTimer = null;
 
-const outline = createOutline(sidebarListEl, sidebarEmptyEl, { go: goToHeading });
+const outline = createOutline(sidebarListEl, sidebarEmptyEl, {
+  go: goToHeading,
+  menu: sectionMenu,
+  grab: grabSection,
+  step: (item, by) => sectionOf(item).then((section) => moveSectionBy(section, by)),
+});
 
 /** Whether the document is made of more than the main file. */
 const hasParts = () => {
@@ -3070,6 +3083,96 @@ async function goToHeading(item) {
   } else {
     await goToPlace(item);
   }
+}
+
+/* ----- Moving sections ----- */
+
+/** The section an item of the outline (or the cursor, without one) is about. */
+async function sectionOf(item) {
+  const key = item?.path === undefined ? syncKey() : (item.path ?? UNTITLED);
+  if (key !== syncKey() && key !== UNTITLED) await ensureBuffer(key);
+  const { doc } = key === syncKey() ? view.state : buffers.get(key).state;
+  const sections = sectionsOf(doc);
+  const at = Math.min(item ? item.offset : view.state.selection.main.head, doc.length);
+  const start = doc.lineAt(at).from;
+  const index = item
+    ? sections.findIndex(({ from }) => from === start)
+    : sectionAt(sections, doc.lineAt(at).to);
+  return index < 0 ? null : { key, doc, sections, index };
+}
+
+/** Moves a section to `at`, and the cursor with it if it's in there. */
+async function moveSectionTo({ key, doc, sections, index }, at) {
+  const moved = moveSection(doc, sections, index, at);
+  const { from, to } = sections[index];
+  const { head } = view.state.selection.main;
+  const inside = key === syncKey() && head >= from && head < Math.max(to, from + 1);
+  const length = ChangeSet.of(moved.changes, doc.length).newLength;
+  const selection = inside ? { anchor: Math.min(moved.from + head - from, length) } : null;
+  await changeFiles(new Map([[key, moved.changes]]), { userEvent: "move.section", selection });
+}
+
+const NO_SECTION = "The cursor isn't in a section.";
+
+async function moveSectionBy(section, by) {
+  if (!section) return flashStatus(NO_SECTION);
+  const at = placeBeside(section.sections, section.index, by);
+  if (at === null) return flashStatus(`There's no section to go ${by < 0 ? "before" : "after"}.`);
+  await moveSectionTo(section, at);
+}
+
+async function changeSectionLevel(section, by) {
+  if (!section) return flashStatus(NO_SECTION);
+  const changes = changeLevel(section.doc, section.sections, section.index, by);
+  if (!changes) return flashStatus(by < 0 ? "It's at the top level." : "That's as low as it goes.");
+  await changeFiles(new Map([[section.key, changes]]), { userEvent: "input.format" });
+}
+
+async function sectionMenu(event, item) {
+  event.preventDefault();
+  const { clientX, clientY } = event;
+  const section = await sectionOf(item);
+  if (!section) return;
+  const { sections, index, doc } = section;
+  const beside = (by) => placeBeside(sections, index, by) === null;
+  showContextMenu({ clientX, clientY, preventDefault() {} }, [
+    { label: "Move Up", action: () => moveSectionBy(section, -1), disabled: beside(-1) },
+    { label: "Move Down", action: () => moveSectionBy(section, 1), disabled: beside(1) },
+    "-",
+    {
+      label: "Raise a Level",
+      action: () => changeSectionLevel(section, -1),
+      disabled: !changeLevel(doc, sections, index, -1),
+    },
+    {
+      label: "Lower a Level",
+      action: () => changeSectionLevel(section, 1),
+      disabled: !changeLevel(doc, sections, index, 1),
+    },
+  ]);
+}
+
+/** Where in the outline a heading's section can be dropped. */
+async function grabSection(item) {
+  const section = await sectionOf(item);
+  if (!section) return [];
+  const { doc, sections, index } = section;
+  const { from, to } = sections[index];
+  const { items } = outline;
+  const here = (other) => other.offset != null && other.path === item.path;
+  const placeOf = (at) => {
+    if (at === doc.length) return items.findLastIndex(here) + 1;
+    return items.findIndex(
+      (other) => other.type === "heading" && here(other) && doc.lineAt(other.offset).from === at,
+    );
+  };
+  const places = placesFor(sections, index, doc.length).map((at) => ({
+    index: placeOf(at),
+    drop: () => moveSectionTo(section, at),
+  }));
+  // Beside where it is, it stays.
+  places.push({ index: placeOf(from) }, { index: placeOf(to) });
+  return places.filter((place) => place.index >= 0);
 }
 
 async function chooseHeading() {
@@ -3804,7 +3907,8 @@ const commands = createCommands({
     return where === "app" || Boolean(project.kind && !home.visible);
   },
   // A text field other than the editor has the keyboard.
-  typing: () => document.activeElement?.matches("input, textarea, select, .tree-row") ?? false,
+  typing: () =>
+    document.activeElement?.matches("input, textarea, select, .tree-row, .outline-item") ?? false,
   taken: (event) => isForVim(event, view),
 });
 
@@ -3971,6 +4075,10 @@ commands.bind({
   "edit.uses": findUses,
   "edit.rename": renameUses,
   "edit.goToHeading": chooseHeading,
+  "edit.sectionUp": () => sectionOf().then((section) => moveSectionBy(section, -1)),
+  "edit.sectionDown": () => sectionOf().then((section) => moveSectionBy(section, 1)),
+  "edit.promote": () => sectionOf().then((section) => changeSectionLevel(section, -1)),
+  "edit.demote": () => sectionOf().then((section) => changeSectionLevel(section, 1)),
   "edit.goToLine": goToLine,
   "edit.problems": chooseProblem,
   "edit.nextProblem": () => stepProblem(1),

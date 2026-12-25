@@ -740,6 +740,29 @@ export function modeForInsert(state, pos) {
   return { m: "markup", c: "code", $: "math" }[top(reading).t];
 }
 
+/**
+ * The headings of a document (its lines) that aren't inside of anything, each
+ * `{ from, level }` with where its line starts. Reads all of it.
+ */
+export function topHeadings(lines) {
+  const reading = typstStream.startState();
+  const headings = [];
+  let from = 0;
+  for (const text of lines) {
+    if (!text) typstStream.blankLine(reading);
+    const mark = /^(\s*)(=+)(?=\s|$)/.exec(text);
+    const stream = new StringStream(text, 2, 2);
+    while (!stream.eol()) {
+      stream.start = stream.pos;
+      const kind = typstStream.token(stream, reading);
+      const starts = kind === "headingMark" && stream.start === mark?.[1].length;
+      if (starts && reading.stack.length === 1) headings.push({ from, level: mark[2].length });
+    }
+    from += text.length + 1;
+  }
+  return headings;
+}
+
 /** Whether what's at `pos` is defined somewhere: a name, a reference or an imported file. */
 export function isName(state, pos) {
   const tree = syntaxTree(state);

@@ -49,11 +49,21 @@ export function headingAt(items, path, offset) {
   return found;
 }
 
-/** `go(item)` goes to a heading or page break. */
-export function createOutline(listEl, emptyEl, { go }) {
+// So that dropping a heading anywhere else does nothing.
+const SECTION_TYPE = "application/x-galley-section";
+
+/**
+ * `go(item)` goes to a heading or page break, and `menu(event, item)` shows what
+ * can be done with a heading. `grab(item)` resolves to where the section under it
+ * can be dragged, `[{ index, drop }]`: before which item, or after the last one,
+ * and what happens then (nothing where it is already). `step(item, by)` moves it
+ * by one, with Alt and the arrows.
+ */
+export function createOutline(listEl, emptyEl, { go, menu, grab, step: moveBy }) {
   let items = [];
   let drawn = null;
   let current = -1;
+  let moved = null; // the heading that was moved with the keyboard, which stays on it
 
   function element(item) {
     if (item.type === "pagebreak") {
@@ -72,6 +82,7 @@ export function createOutline(listEl, emptyEl, { go }) {
         class: `outline-item level-${Math.min(item.level, 6)}`,
         href: "#",
         tabIndex: 0,
+        draggable: item.offset != null,
         title: `${item.text}${page}`,
       },
       item.number && h("span", { class: "outline-number" }, item.number),
@@ -89,7 +100,71 @@ export function createOutline(listEl, emptyEl, { go }) {
     e.preventDefault();
     go(item);
   });
+  listEl.addEventListener("contextmenu", (e) => {
+    const item = itemOf(e.target);
+    if (item?.type === "heading" && item.offset != null) menu(e, item);
+  });
+
+  // --- Dragging a section somewhere else -------------------------------------
+
+  let dragged = null; // the places it can go, once they're known
+  const line = h("div", { class: "outline-drop" });
+
+  const edgeOf = (index) => {
+    const el = listEl.children[Math.min(index, items.length - 1)].getBoundingClientRect();
+    return index < items.length ? el.top : el.bottom;
+  };
+  const nearest = (y) =>
+    dragged?.reduce((best, place) => {
+      const away = Math.abs(edgeOf(place.index) - y);
+      return !best || away < best.away ? { ...place, away } : best;
+    }, null);
+  const endDrag = () => {
+    dragged = null;
+    line.remove();
+    listEl.querySelector(".is-dragged")?.classList.remove("is-dragged");
+  };
+
+  listEl.addEventListener("dragstart", async (e) => {
+    const item = itemOf(e.target);
+    if (!item) return;
+    e.dataTransfer.setData(SECTION_TYPE, "");
+    e.dataTransfer.effectAllowed = "move";
+    e.target.classList.add("is-dragged");
+    const places = await grab(item);
+    if (listEl.querySelector(".is-dragged")) dragged = places;
+  });
+  listEl.addEventListener("dragover", (e) => {
+    if (!e.dataTransfer.types.includes(SECTION_TYPE)) return;
+    e.preventDefault();
+    const place = nearest(e.clientY);
+    if (!place?.drop) return line.remove();
+    const { top } = listEl.parentElement.getBoundingClientRect();
+    line.style.top = `${edgeOf(place.index) - top}px`;
+    listEl.parentElement.append(line); // beside the list, whose children are the items
+  });
+  listEl.addEventListener("dragleave", (e) => {
+    if (!listEl.contains(e.relatedTarget)) line.remove();
+  });
+  listEl.addEventListener("drop", (e) => {
+    const place = nearest(e.clientY);
+    endDrag();
+    if (!place) return;
+    e.preventDefault();
+    place.drop?.();
+  });
+  listEl.addEventListener("dragend", endDrag);
+
   listEl.addEventListener("keydown", (e) => {
+    const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (e.altKey && by) {
+      const item = itemOf(e.target);
+      if (item?.type === "heading" && item.offset != null) {
+        moved = item;
+        moveBy(item, by);
+      }
+      return e.preventDefault();
+    }
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (step) {
       const at = [...listEl.children].indexOf(document.activeElement);
@@ -120,7 +195,11 @@ export function createOutline(listEl, emptyEl, { go }) {
       );
       if (now === drawn) return;
       drawn = now;
-      const at = [...listEl.children].indexOf(document.activeElement);
+      let at = [...listEl.children].indexOf(document.activeElement);
+      if (at >= 0 && moved) {
+        at = next.findIndex(({ text, level }) => text === moved.text && level === moved.level);
+      }
+      moved = null;
       listEl.replaceChildren(...next.map(element));
       emptyEl.hidden = next.length > 0;
       current = -1;
