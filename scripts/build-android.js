@@ -7,7 +7,7 @@
 //
 // The app is a shell in Kotlin (android/app) around three parts made here: the
 // interface (src/, android/web), the native side (engine/, android/native) and Git.
-import { copyFileSync, mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { build } from "vite";
 import { ABIS, androidHome, compilers, gitFor, jobs, root, run } from "./android-tools.js";
@@ -70,5 +70,21 @@ if (!flag("parts")) {
     cwd: android,
     env: { ANDROID_HOME: androidHome() },
   });
-  console.log(`\nIn ${path.join(android, "app/build/outputs")}`);
+  const outputs = path.join(android, "app/build/outputs");
+  if (flag("release")) {
+    // Next to the desktop's installers, under a name to publish them with.
+    const { version } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+    const signed = process.env.GALLEY_KEYSTORE ? "" : "-unsigned";
+    const to = path.join(root, "release");
+    mkdirSync(to, { recursive: true });
+    copyFileSync(
+      path.join(outputs, `apk/release/app-release${signed}.apk`),
+      path.join(to, `Galley-${version}${signed}.apk`),
+    );
+    copyFileSync(
+      path.join(outputs, "bundle/release/app-release.aab"),
+      path.join(to, `Galley-${version}${signed}.aab`),
+    );
+    console.log(`\nIn ${to}`);
+  } else console.log(`\nIn ${outputs}`);
 }

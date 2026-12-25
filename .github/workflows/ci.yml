@@ -1,0 +1,50 @@
+name: CI
+
+# Tests both apps on every pull request, and builds the Android one so a change
+# can be tried on a phone: the APK is among the run's artifacts.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+      - run: npm ci
+      - run: npm run fmt:check
+      - run: npm run lint
+      - run: npx vite build
+      - run: cargo test -p galley-engine -p galley-android
+      - run: npm test
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/android
+      - run: npm run android -- --abi arm64-v8a
+      - run: ./gradlew lintDebug
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: galley-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 14

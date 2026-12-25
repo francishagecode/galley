@@ -1,0 +1,212 @@
+// Writes a document the way one does on a phone: the Android app's interface in
+// Chrome, with the real engine, files and Git behind it (scripts/dev-android.js).
+// Skipped where there's no Chrome; GALLEY_CHROME says where it is if not in the
+// usual place.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import { chromium, devices } from "playwright-core";
+import { startAndroidDev } from "../scripts/dev-android.js";
+
+const chrome = [
+  process.env.GALLEY_CHROME,
+  "/opt/pw-browsers/chromium",
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+].find((file) => file && existsSync(file));
+
+describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
+  let dir, dev, browser, page;
+  const problems = [];
+
+  before(async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "galley-android-"));
+    dev = await startAndroidDev({ dir, port: 1530, env: gitSettings(dir) });
+    browser = await chromium.launch({ executablePath: chrome });
+    const context = await browser.newContext(devices["Pixel 7"]);
+    page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    page.on("pageerror", (e) => problems.push(e.stack));
+    await page.goto(dev.url);
+    await page.locator("body.phone:not(.booting)").waitFor();
+  });
+
+  after(async () => {
+    await browser?.close();
+    await dev?.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const project = (...parts) => path.join(dir, "data/Projects", ...parts);
+  const source = (file) => readFileSync(project(file), "utf8");
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const inSheet = (text) => page.locator("dialog.sheet[open]").getByText(text, { exact: true });
+  const back = () => page.evaluate(() => globalThis.galleyDev.emit({ type: "back" }));
+  const type = (text) => page.keyboard.type(text, { delay: 15 });
+  // CodeMirror waits a frame with it on Android, which nobody types faster than.
+  const enter = async () => {
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(50);
+  };
+  const editorText = () =>
+    page.locator(".cm-line").evaluateAll((lines) => lines.map((line) => line.textContent));
+
+  // Each step goes on from the one before, so after one that fails there's no point.
+  let failed = false;
+  function step(name, fn) {
+    test(name, async (t) => {
+      if (failed) return t.skip("a step before it failed");
+      failed = true;
+      await fn();
+      failed = false;
+    });
+  }
+
+  /** Waits until `check` doesn't throw any more. */
+  async function eventually(check) {
+    for (const end = Date.now() + 8000; ; ) {
+      try {
+        return await check();
+      } catch (e) {
+        if (Date.now() > end) throw e;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+  }
+
+  step("a new project opens with its page", async () => {
+    await button("New project").tap();
+    await inSheet("Project").tap();
+    await page.getByRole("dialog").getByLabel("Name").fill("Trip");
+    await button("Create").tap();
+    await page.locator(".phone-top", { hasText: "Trip" }).waitFor();
+    assert.ok(existsSync(project("Trip/main.typ")));
+  });
+
+  step("lists continue, and brackets close, as one types", async () => {
+    await page.locator(".cm-content").tap();
+    await page.locator("body.writing").waitFor();
+    await page.keyboard.press("Control+A");
+    await type("= The sea");
+    await enter();
+    await type("- shells");
+    await enter();
+    await type("salt");
+    await enter();
+    await enter();
+    await type("It is $x^2");
+    assert.deepEqual(await editorText(), ["= The sea", "- shells", "- salt", "It is $x^2$"]);
+  });
+
+  step("the bar's keys follow what's being written", async () => {
+    await button("x²").waitFor();
+    await button("Next").tap(); // out of the equation
+    await button("Bold").waitFor();
+    await type(" and ");
+    await button("Bold").tap();
+    await type("blue");
+    await eventually(async () =>
+      assert.equal((await editorText()).at(-1), "It is $x^2$ and *blue*"),
+    );
+    await eventually(() => assert.match(source("Trip/main.typ"), /\*blue\*/)); // saved by itself
+  });
+
+  step("a table is made in a grid", async () => {
+    await page.keyboard.press("Control+End");
+    await button("Insert").tap();
+    await inSheet("Table").tap();
+    const fields = page.locator(".table-grid textarea");
+    await fields.nth(0).fill("Day");
+    await fields.nth(3).fill("Monday");
+    await button("Insert").last().tap();
+    await eventually(() =>
+      assert.match(source("Trip/main.typ"), /table\.header\(\[Day\], \[\], \[\]\)/),
+    );
+  });
+
+  step("the pages show what was written", async () => {
+    await page.evaluate(() => globalThis.galleyDev.keyboard(false));
+    await page.getByRole("tab", { name: "Read" }).tap();
+    await page.locator(".page img").first().waitFor();
+    await page
+      .locator(".error-chip:visible")
+      .waitFor({ state: "detached" })
+      .catch(() => {});
+    const width = await page
+      .locator(".page img")
+      .first()
+      .evaluate((img) => img.naturalWidth);
+    assert.ok(width > 400, `a page ${width} pixels wide`);
+    await back();
+    await page.locator(".cm-content").waitFor();
+  });
+
+  step("a version is saved with Git in one go", async () => {
+    await button("More").tap();
+    await inSheet("Save this version").tap();
+    await eventually(() => {
+      const log = execFileSync("git", ["log", "--format=%an", "--name-only"], {
+        cwd: project("Trip"),
+        encoding: "utf8",
+      });
+      assert.match(log, /^Ada\n[\s\S]*main\.typ/);
+    });
+  });
+
+  step("a quick note goes in Notes, on top", async () => {
+    await button("Projects").tap();
+    for (const text of ["Buy #1 sunscreen", "Call the hotel @ 5"]) {
+      await page.locator(".capture").tap();
+      await page.locator("dialog.sheet[open] textarea").fill(text);
+      await page.locator("dialog.sheet[open] .note-send").tap();
+      await page.locator("dialog.sheet[open]").waitFor({ state: "detached" });
+    }
+    await eventually(() => {
+      const notes = source("Notes/main.typ");
+      assert.ok(notes.indexOf("hotel \\@ 5") < notes.indexOf("\\#1 sunscreen"), notes);
+    });
+  });
+
+  step("what's shared from another app becomes a note", async () => {
+    await page.evaluate(() =>
+      globalThis.galleyDev.emit({
+        type: "launch",
+        request: { kind: "share", text: "https://typst.app", files: [] },
+      }),
+    );
+    const field = page.locator("dialog.sheet[open] textarea");
+    await field.waitFor();
+    assert.match(await field.inputValue(), /https:\/\/typst\.app/);
+    await back();
+    await page.locator("dialog.sheet[open]").waitFor({ state: "detached" });
+  });
+
+  step("a project goes to the trash and comes back", async () => {
+    const card = page.locator(".project-card", { hasText: "Trip" });
+    await card.getByRole("button").last().tap();
+    await inSheet("Move to the trash").tap();
+    await eventually(() => assert.deepEqual(readdirSync(project()), ["Notes"]));
+    await button("Undo").tap();
+    await eventually(() => assert.ok(existsSync(project("Trip/main.typ"))));
+    await card.waitFor();
+  });
+
+  step("nothing went wrong along the way", () => assert.deepEqual(problems, []));
+});
+
+/** Git as it is on a phone: with nothing set up but a name. */
+function gitSettings(dir) {
+  return {
+    GIT_CONFIG_GLOBAL: path.join(dir, "gitconfig"),
+    GIT_CONFIG_SYSTEM: "/dev/null",
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "user.name",
+    GIT_CONFIG_VALUE_0: "Ada",
+    GIT_CONFIG_KEY_1: "user.email",
+    GIT_CONFIG_VALUE_1: "ada@example.com",
+  };
+}
