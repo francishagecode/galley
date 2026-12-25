@@ -29,3 +29,11 @@ dist-ssr
 # Electron native module build output
 native/*.node
 release
+
+# Android build output (see android/README.md)
+/android/.gradle/
+/android/.kotlin/
+/android/build/
+/android/app/build/
+/android/app/src/main/jniLibs/
+/android/local.properties

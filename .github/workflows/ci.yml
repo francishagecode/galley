@@ -1,0 +1,130 @@
+name: CI
+
+# Tests both apps on every pull request, and builds the Android one so a change
+# can be tried on a phone: the APK is among the run's artifacts. So are pictures of
+# the Android app on the emulators it's tested on.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+      - run: npm ci
+      - run: npm run fmt:check
+      - run: npm run lint
+      - run: npx vite build
+      - run: cargo test -p galley-engine -p galley-android
+      - run: npm test
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/android
+      - run: npm run android -- --abi arm64-v8a
+      - run: ./gradlew lintDebug
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: galley-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+      - run: npm run android -- --abi x86_64 --no-web
+      # A release leaves out code that seems unused, so that's to be tried as well.
+      - name: Build it like a release, with a key for only this run
+        working-directory: android
+        env:
+          GALLEY_KEYSTORE: ${{ runner.temp }}/galley.jks
+          GALLEY_KEYSTORE_PASSWORD: only-for-this-run
+        run: |
+          keytool -genkeypair -keystore "$GALLEY_KEYSTORE" -storepass "$GALLEY_KEYSTORE_PASSWORD" \
+            -alias galley -keyalg RSA -keysize 2048 -dname CN=test
+          ./gradlew assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: galley-apks-emulator
+          path: android/app/build/outputs/apk/*/*.apk
+          retention-days: 1
+
+  # On the newest Android, and one that many phones still have.
+  device:
+    name: device (${{ matrix.android }})
+    needs: android
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { android: 34, gpu: swiftshader }
+          - { android: 36, gpu: swangle } # with the other, the emulator crashes too often
+    env:
+      GPU: ${{ matrix.gpu }}
+      IMAGE: system-images;android-${{ matrix.android }};google_apis;x86_64
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: galley-apks-emulator
+          path: android/app/build/outputs/apk
+      - name: Start an emulator
+        timeout-minutes: 8
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME" target/device-shots
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$tools/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$tools/avdmanager" create avd -n galley -k "$IMAGE" -d pixel_7
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          PATH="$ANDROID_HOME/platform-tools:$PATH" .github/emulator.sh
+      - name: npm run test:device
+        timeout-minutes: 20
+        run: |
+          npm run test:device && exit
+          # The emulator itself crashes now and then, in its drawing. Only then, once more.
+          if pgrep qemu-system; then exit 1; fi
+          echo "::warning::The emulator crashed. Starting it again."
+          .github/emulator.sh
+          npm run test:device
+        env:
+          GALLEY_RELEASE_APK: android/app/build/outputs/apk/release/app-release.apk
+      - name: Keep what happened
+        if: always()
+        run: |
+          mkdir -p target/device-shots
+          cp "$RUNNER_TEMP/emulator.log" target/device-shots/
+          # Among this is why, when the emulator crashed.
+          (free -m; top -b -n 1 | head -20; sudo dmesg | tail -40) > target/device-shots/host.txt
+          timeout 20 adb logcat -d > target/device-shots/logcat.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-${{ matrix.android }}
+          path: target/device-shots
+          retention-days: 14

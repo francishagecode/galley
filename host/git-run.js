@@ -1,26 +1,14 @@
 // Running the system's Git: finding it, starting it, and turning what it prints
 // when it fails into something to show (and act on) in the UI.
-import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { GitError } from "./git-error.js";
+import { spawnProgram } from "./spawn.js";
+
+export { GitError };
 
 // `git switch`, `git restore` and `--pathspec-from-file` all work from here on.
 export const MIN_GIT = [2, 28];
-
-const MAX_OUTPUT = 128 * 1024 * 1024;
-
-/**
- * A failed Git operation. `code` says what kind, for the UI to offer a way on;
- * `detail` is Git's own output.
- */
-export class GitError extends Error {
-  constructor(code, message, info = {}) {
-    super(message);
-    this.code = code;
-    Object.assign(this, info);
-  }
-}
 
 /** The environment Git runs in: no prompts it can't show, and English to parse. */
 export function gitEnv(extra = {}) {
@@ -80,58 +68,8 @@ function gitCandidates() {
  * `stdout` a Buffer, whatever the exit code; rejects only when it can't be
  * started or was cancelled.
  */
-export function run(bin, args, { cwd = os.homedir(), env, input, onStderr, signal } = {}) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new GitError("cancelled", "Cancelled."));
-    const child = spawn(bin, args, {
-      cwd,
-      env: env ?? gitEnv(),
-      windowsHide: true,
-      // Its own session, so ssh can't sit waiting on a terminal Galley was
-      // started from, and so its helpers can be ended along with it.
-      detached: process.platform !== "win32",
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    const out = [];
-    const err = [];
-    let size = 0;
-    let failure = null;
-    const stop = (error) => {
-      failure ??= error;
-      try {
-        if (process.platform === "win32") child.kill();
-        else process.kill(-child.pid, "SIGTERM");
-      } catch {}
-    };
-    const onAbort = () => stop(new GitError("cancelled", "Cancelled."));
-    signal?.addEventListener("abort", onAbort, { once: true });
-
-    child.stdout.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > MAX_OUTPUT) stop(new GitError("too-large", "That's too large to show."));
-      else out.push(chunk);
-    });
-    child.stderr.on("data", (chunk) => {
-      err.push(chunk);
-      onStderr?.(chunk.toString("utf8"));
-    });
-    child.on("error", (e) => {
-      signal?.removeEventListener("abort", onAbort);
-      reject(
-        e.code === "ENOENT" ? new GitError("no-git", "Git isn't installed on this computer.") : e,
-      );
-    });
-    child.on("close", (code) => {
-      signal?.removeEventListener("abort", onAbort);
-      if (failure) reject(failure);
-      else {
-        resolve({ code, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString("utf8") });
-      }
-    });
-    child.stdin.on("error", () => {}); // it may not read its input
-    child.stdin.end(input ?? "");
-  });
-}
+export const run = (bin, args, options = {}) =>
+  spawnProgram(bin, args, { ...options, env: options.env ?? gitEnv() });
 
 /**
  * Finds Git (and Git LFS). Resolves to `{ bin, version, lfs }`, or
@@ -169,7 +107,7 @@ export const redact = (text) => text.replace(/(\w+:\/\/)[^/@\s'"]+@/g, "$1");
 // What Git (or the server) says → the kind of problem, and what to tell the
 // user. The first match counts, so the more particular ones come first.
 const PROBLEMS = [
-  [/dubious ownership/, "ownership", "This folder belongs to another user of this computer."],
+  [/dubious ownership/, "ownership", "This folder belongs to another user of this device."],
   [
     /GH001|exceeds GitHub's file size limit|file size limit/i,
     "too-big",
@@ -188,13 +126,13 @@ const PROBLEMS = [
   [
     /REMOTE HOST IDENTIFICATION HAS CHANGED/,
     "host-changed",
-    "The server isn't the one this computer connected to before, so nothing was sent.",
+    "The server isn't the one this device connected to before, so nothing was sent.",
   ],
-  [/Host key verification failed/i, "host-unknown", "This computer hasn't connected there before."],
+  [/Host key verification failed/i, "host-unknown", "This device hasn't connected there before."],
   [
     /Permission denied \([^)]*(publickey|password|keyboard)/i,
     "ssh-key",
-    "The server didn't accept this computer's SSH key. Add the key to your account there, or use the repository's https:// address.",
+    "The server didn't accept this device's SSH key. Add the key to your account there, or use the repository's https:// address.",
   ],
   [
     /could not read (Username|Password)|Authentication failed|Access denied|Invalid username or|terminal prompts disabled|returned error: 40[13]|Permission to \S+ denied|Authentication required|Authorization error|Credentials for .* not found/i,

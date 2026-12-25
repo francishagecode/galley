@@ -1,0 +1,7 @@
+<resources>
+    <!-- Those of the themes the app starts with (src/styles.css), until the page says otherwise. -->
+    <color name="background">#FFFFFF</color>
+    <color name="widget">#F4F5F8</color>
+    <color name="widget_text">#5C616C</color>
+    <color name="shortcut">#14224C</color>
+</resources>

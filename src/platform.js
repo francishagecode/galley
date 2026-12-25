@@ -1,4 +1,8 @@
-// The frontend's bridge to the Electron main process (see electron/preload.cjs).
+// The frontend's bridge to the app it runs in: Electron's main process (see
+// electron/preload.cjs), or the Android app (see android/web/host.js).
+
+/** Whether this is the phone app, whose layout is its own (see src/mobile/). */
+export const isPhone = window.galley.platform === "android";
 
 /** Runs a main-process command; rejects with the error message on failure. */
 export const invoke = (command, args) => window.galley.invoke(command, args);
@@ -32,7 +36,7 @@ export const paths = () => window.galley.paths();
  */
 export const createProject = (options) => window.galley.createProject(options);
 
-/** Recent projects, kept by the main process (see electron/projects.js). */
+/** Recent projects, kept by the main process (see host/projects.js). */
 export const projects = {
   /** All of them: pinned first, then most recent, each with `exists` and `thumb`. */
   list: () => window.galley.projects("list"),
@@ -68,8 +72,18 @@ export const onOpenRequest = (callback) => window.galley.onOpenRequest(callback)
 export const onCloseRequested = (callback) => window.galley.onCloseRequested(callback);
 export const closeWindow = () => window.galley.closeWindow();
 
+// Pictures come from the app by URL; on the desktop that's from schemes of its
+// own (see electron/main.js).
+const pictures = window.galley.pictures ?? {
+  page: (name) => `galley-page://localhost/${name}`,
+  asset: (path, size, version) =>
+    `galley-asset://localhost/thumb?path=${encodeURIComponent(path)}&size=${size}&v=${version}`,
+  version: (rev, path, size) =>
+    `galley-asset://localhost/version?rev=${encodeURIComponent(rev)}&path=${encodeURIComponent(path)}&size=${size}`,
+};
+
 /** URL of a preview page image rasterized by the engine (`<hash>-<width>.png`). */
-export const pageImageUrl = (name) => `galley-page://localhost/${name}`;
+export const pageImageUrl = (name) => pictures.page(name);
 
 /** Where a file dropped onto the window is on disk ("" for one that isn't a file). */
 export const pathForFile = (file) => window.galley.pathForFile(file);
@@ -79,11 +93,10 @@ export const pathForFile = (file) => window.galley.pathForFile(file);
  * pixels on its longer side. `version` (the file's modification time) makes
  * a changed file load afresh.
  */
-export const assetThumbUrl = (path, size, version = 0) =>
-  `galley-asset://localhost/thumb?path=${encodeURIComponent(path)}&size=${size}&v=${version}`;
+export const assetThumbUrl = (path, size, version = 0) => pictures.asset(path, size, version);
 
 /**
- * Git, for the project in `root` (see electron/git.js for what each method takes
+ * Git, for the project in `root` (see host/git.js for what each method takes
  * and gives). Rejects with an Error whose `code` says what kind of problem it
  * is, and whose `detail` is Git's own output.
  */
@@ -100,5 +113,4 @@ export const onGitProgress = (callback) => window.galley.onGitProgress(callback)
 export const onGitChanged = (callback) => window.galley.onGitChanged(callback);
 
 /** URL of a thumbnail of `path` (from the repository's top) in the version `rev`. */
-export const versionThumbUrl = (rev, path, size) =>
-  `galley-asset://localhost/version?rev=${encodeURIComponent(rev)}&path=${encodeURIComponent(path)}&size=${size}`;
+export const versionThumbUrl = (rev, path, size) => pictures.version(rev, path, size);

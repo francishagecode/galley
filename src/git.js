@@ -1,5 +1,5 @@
 // Git in the window: the sidebar's Git panel, the branch button in the title
-// bar, and what their buttons do. The work itself happens in electron/git.js;
+// bar, and what their buttons do. The work itself happens in host/git.js;
 // this keeps `status` (what it says about the open project) current, and shows
 // it. Dialogs are in git-dialogs.js, the versions window in versions.js.
 
@@ -87,8 +87,10 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
      Keeping up with the repository
      ----------------------------------------------------------------- */
 
+  let latest = null; // the look that began last
   /** Looks at the repository again; resolves once the panel shows it. */
-  async function refresh() {
+  const refresh = () => (latest = look());
+  async function look() {
     const here = root();
     const mine = ++asked;
     if (!here) {
@@ -102,7 +104,9 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
     } catch (e) {
       next = { state: "blocked", message: e.message, detail: e.detail };
     }
-    if (mine !== asked || here !== root()) return;
+    // Overtaken: the later one's answer is the one to go by, so that's to wait for.
+    if (mine !== asked) return latest;
+    if (here !== root()) return;
     const known = isReady() ? historyKey(status) : null;
     const place = isReady() ? placeKey(status) : null;
     status = next;
@@ -115,7 +119,7 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
         const { commits } = await git("log", here, { limit: RECENT }).catch(() => ({
           commits: [],
         }));
-        if (mine !== asked) return;
+        if (mine !== asked) return latest;
         recent = commits;
       }
     } else {
@@ -333,7 +337,7 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
   }
 
   /**
-   * Puts this computer and the server in step: gets what's new there, merges
+   * Puts this device and the server in step: gets what's new there, merges
    * it, and sends what's new here.
    */
   async function sync() {
@@ -588,6 +592,18 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
     },
   };
 
+  /** Commits everything that changed, and brings the server in step if there's one. */
+  async function saveAndSync() {
+    if (!isReady() || busy) return;
+    await host.saveAll();
+    await refresh();
+    if (!isReady()) return;
+    if (status.operation || !status.branch) return void host.show();
+    if (chosen().length && !(await commit())) return;
+    if (status.remotes.length) await sync();
+    else if (!status.changes.length) host.flash("Saved this version, on this device only");
+  }
+
   /** Opens the versions window: at a commit, a changed file, or one file's versions. */
   async function versions({ oid, file, only } = {}) {
     if (!isReady()) return;
@@ -737,7 +753,7 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
           [
             status.version
               ? `Git ${status.version} is too old: Galley needs 2.28 or newer. `
-              : "Git isn't installed on this computer. ",
+              : "Git isn't installed on this device. ",
             link(GIT_DOWNLOAD, "Get Git"),
           ],
           button("Check Again", refresh),
@@ -1011,7 +1027,7 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
         h(
           "p",
           { class: "git-note" },
-          `${plural(media.localOnly, "media file")} only on this computer. `,
+          `${plural(media.localOnly, "media file")} only on this device. `,
           h(
             "button",
             { type: "button", class: "link-button", on: { click: repositorySettings } },
@@ -1076,6 +1092,20 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
     get tracked() {
       return isReady() && status.head !== null;
     },
+    /** Whether the project is kept with Git, with or without versions yet. */
+    get ready() {
+      return isReady();
+    },
+    /** Whether there are versions to look at. */
+    get hasVersions() {
+      return isReady() && Boolean(status.head);
+    },
+    /** Whether there's a server to sync with. */
+    get shared() {
+      return isReady() && status.remotes.length > 0;
+    },
+    saveAndSync,
+    versions,
     /** Shows the versions of a file (its full path). */
     fileVersions(path) {
       const rel = path.slice(root().length).replace(/\\/g, "/").replace(/^\//, "");

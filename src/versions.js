@@ -3,7 +3,7 @@
 
 import { renderPatch } from "./diff.js";
 import { h, icon, iconButton } from "./dom.js";
-import { assetThumbUrl, git, versionThumbUrl } from "./platform.js";
+import { assetThumbUrl, git, isPhone, versionThumbUrl } from "./platform.js";
 import { timeAgo } from "./ui.js";
 
 const PAGE = 50;
@@ -39,19 +39,28 @@ export function showVersions({ root, status, oid = null, file = null, only = nul
   const detail = h("div", { class: "versions-detail" });
   const title = only ? `Versions of ${only.split("/").pop()}` : "Versions";
   const closeButton = iconButton("close", "Close", () => dialog.close(), { "data-tip": null });
+  // A phone shows the list and the version one at a time.
+  const backButton = isPhone && iconButton("chevron", "All versions", () => showDetail(false));
+  const showDetail = (on) => dialog.classList.toggle("shows-detail", on);
   const dialog = h(
     "dialog",
     { class: "settings versions", "aria-label": title },
     h(
       "div",
-      { class: "settings-window", tabIndex: -1 },
+      { class: "settings-window", tabIndex: -1, autofocus: true },
       h(
         "div",
         { class: "versions-side" },
-        h("header", { class: "versions-header" }, icon("history"), h("h2", {}, title)),
+        h(
+          "header",
+          { class: "versions-header" },
+          icon("history"),
+          h("h2", {}, title),
+          isPhone && iconButton("close", "Close", () => dialog.close()),
+        ),
         list,
       ),
-      h("div", { class: "versions-main" }, h("header", {}, closeButton), detail),
+      h("div", { class: "versions-main" }, h("header", {}, backButton, closeButton), detail),
     ),
   );
 
@@ -77,7 +86,7 @@ export function showVersions({ root, status, oid = null, file = null, only = nul
         role: "option",
         "data-id": id,
         "aria-selected": String(id === selected),
-        on: { click: () => select(id) },
+        on: { click: () => (select(id), showDetail(true)) },
       },
       ...content,
     );
@@ -368,7 +377,13 @@ export function showVersions({ root, status, oid = null, file = null, only = nul
     if (pressedBackdrop && e.target === dialog) dialog.close();
   });
   dialog.addEventListener("close", () => dialog.remove());
+  dialog.addEventListener("cancel", (e) => {
+    if (!isPhone || !dialog.classList.contains("shows-detail")) return;
+    e.preventDefault();
+    showDetail(false);
+  });
   document.body.append(dialog);
   dialog.showModal();
+  if (oid || file) showDetail(true);
   load(oid ?? "changes");
 }

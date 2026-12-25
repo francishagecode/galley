@@ -23,9 +23,11 @@
 mod assets;
 mod compiler;
 mod export;
+mod fit;
 mod fragments;
 mod live;
 mod raster;
+mod search;
 mod structure;
 mod typst_world;
 mod visual;
@@ -42,6 +44,8 @@ use serde::{Deserialize, Serialize};
 use compiler::{Compiler, Outcome};
 use raster::PageStore;
 use typst_world::SharedAssets;
+
+pub use typst_kit::downloader::Downloader;
 
 /// Receives a command's JSON result or error message.
 pub type Reply = Box<dyn FnOnce(Result<String, String>) + Send>;
@@ -90,14 +94,21 @@ pub struct Engine {
 
 impl Engine {
     /// Starts the engine's threads. `user_agent` identifies the app when
-    /// downloading Typst packages. Font discovery takes a few hundred
-    /// milliseconds and happens on the compile thread before its first job, so
-    /// it never delays app startup.
+    /// downloading Typst packages.
+    #[cfg(feature = "system-downloader")]
     pub fn new(user_agent: &str) -> Self {
+        let downloader = typst_kit::downloader::SystemDownloader::new(user_agent);
+        Self::with(downloader, Vec::new())
+    }
+
+    /// Starts the engine's threads, with `downloader` for Typst packages and
+    /// `font_dirs` to look for fonts in besides the system's. Font discovery
+    /// takes a few hundred milliseconds and happens on the compile thread before
+    /// its first job, so it never delays app startup.
+    pub fn with(downloader: impl Downloader, font_dirs: Vec<PathBuf>) -> Self {
         let shared = Arc::new(Shared::default());
         let (jobs, queue) = mpsc::channel::<Job>();
 
-        let user_agent = user_agent.to_owned();
         let compile_shared = shared.clone();
         std::thread::Builder::new()
             .name("galley-compile".into())
@@ -105,7 +116,7 @@ impl Engine {
             // 8 MiB main-thread stack the Typst CLI compiles on.
             .stack_size(32 << 20)
             .spawn(move || {
-                let assets = Arc::new(SharedAssets::new(&user_agent));
+                let assets = Arc::new(SharedAssets::new(downloader, &font_dirs));
                 let mut compiler = Compiler::new(assets, compile_shared);
                 for Job {
                     command,
@@ -186,13 +197,17 @@ impl Engine {
     /// Runs a command by name with JSON arguments (camelCase keys, as the
     /// frontend sends them); `reply` gets the JSON result.
     pub fn invoke(&self, command: String, args: String, reply: Reply) {
+        // These only read files, and needn't wait for a document.
         if command == "list_project_files" {
             std::thread::spawn(move || {
-                let result = serde_json::from_str::<ListArgs>(&args)
-                    .map_err(|e| e.to_string())
-                    .and_then(|a| list_project_files(&a.root))
-                    .and_then(|files| serde_json::to_string(&files).map_err(|e| e.to_string()));
-                reply(result)
+                let list = |a: ListArgs| list_project_files(&a.root);
+                reply(parse(&args).and_then(list).and_then(|files| json(&files)))
+            });
+            return;
+        }
+        if command == "search_projects" {
+            std::thread::spawn(move || {
+                reply(parse(&args).and_then(|args| json(&search::search(&args))))
             });
             return;
         }
@@ -321,6 +336,14 @@ impl Engine {
         );
         rx.recv().ok().flatten()
     }
+}
+
+fn parse<'a, T: Deserialize<'a>>(args: &'a str) -> Result<T, String> {
+    serde_json::from_str(args).map_err(|e| e.to_string())
+}
+
+fn json(value: &impl Serialize) -> Result<String, String> {
+    serde_json::to_string(value).map_err(|e| e.to_string())
 }
 
 fn crashed() -> String {

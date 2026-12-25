@@ -3,7 +3,7 @@
 // Shown at launch when nothing was open, and on top of the open project when
 // asked for, with a way back to it.
 
-import { createProject, git, open, paths, projects, reveal, ask } from "./platform.js";
+import { ask, createProject, git, invoke, isPhone, open, paths, projects, reveal } from "./platform.js"; // prettier-ignore
 import { check, h } from "./dom.js";
 import { TEMPLATES } from "./templates.js";
 import { showContextMenu, fuzzyScore, timeAgo } from "./ui.js";
@@ -16,6 +16,7 @@ const ICONS = {
   folder:
     '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   file: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="2.6"/></svg>',
   back: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
 };
 
@@ -98,7 +99,7 @@ function buildHome() {
         ).join("")}
       </div>
       <div class="home-search-row">
-        <input id="home-search" class="home-search" type="search" placeholder="Filter projects" spellcheck="false" aria-label="Filter projects" />
+        <input id="home-search" class="home-search" type="search" placeholder="Search" spellcheck="false" aria-label="Search projects and what's in them" />
       </div>
       <section id="home-pinned-wrap" class="home-section" hidden>
         <h2>Pinned</h2>
@@ -108,10 +109,14 @@ function buildHome() {
         <h2>Recent</h2>
         <div id="home-recent" class="project-grid"></div>
       </section>
+      <section id="home-found-wrap" class="home-section" hidden>
+        <h2>In the text</h2>
+        <div id="home-found" class="found-list"></div>
+      </section>
       <p id="home-empty" class="home-empty" hidden>
         Projects you open show up here, with a preview of their first page.
       </p>
-      <p id="home-no-match" class="home-empty" hidden>No projects match.</p>
+      <p id="home-no-match" class="home-empty" hidden>Nothing found.</p>
     </div>`;
   document.body.appendChild(home);
   return home;
@@ -120,16 +125,21 @@ function buildHome() {
 /**
  * Builds the projects screen. The callbacks open things; `openProject` gets a
  * record from `projects.list()` (or `{ kind, id }` for a new project), and
+ * `openAt` gets one with a file in it and an offset there, found in its text; and
  * `goBack` returns to the project that's still open underneath. `settings` has
  * whether new projects are tracked with Git, and how they keep media.
+ * `projectMenu`, if any, shows what can be done with a project instead of a
+ * context menu, and every card gets a button for it.
  */
 export function createHome({
   openProject,
+  openAt,
   openFolder,
   openFile,
   openScratch,
   cloneProject,
   goBack,
+  projectMenu = null,
   settings,
 }) {
   const homeEl = buildHome();
@@ -138,10 +148,13 @@ export function createHome({
   const pinnedEl = document.getElementById("home-pinned");
   const recentWrap = document.getElementById("home-recent-wrap");
   const recentEl = document.getElementById("home-recent");
+  const foundWrap = document.getElementById("home-found-wrap");
+  const foundEl = document.getElementById("home-found");
   const emptyEl = document.getElementById("home-empty");
   const noMatchEl = document.getElementById("home-no-match");
   const backEl = document.getElementById("home-back");
   let records = [];
+  let listed = false; // until then, there may well be some
   let current = null; // the project open underneath: { id, name }
 
   backEl.addEventListener("click", () => goBack());
@@ -152,18 +165,23 @@ export function createHome({
   document.getElementById("home-clone").addEventListener("click", () => cloneProject());
   document.getElementById("home-scratch").addEventListener("click", () => openScratch());
 
-  searchEl.addEventListener("input", render);
+  searchEl.addEventListener("input", () => {
+    render();
+    searchText();
+  });
   searchEl.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && searchEl.value) {
       e.preventDefault();
       searchEl.value = "";
       render();
+      searchText();
     } else if (e.key === "Enter") {
       const first = homeEl.querySelector(".project-card");
       if (first) activate(byId(first.dataset.id));
+      else foundEl.querySelector("button")?.click();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      homeEl.querySelector(".project-card")?.focus();
+      homeEl.querySelector(".project-card, .found-row")?.focus();
     }
   });
 
@@ -191,6 +209,7 @@ export function createHome({
       console.warn("listing projects failed:", e);
       records = [];
     }
+    listed = true;
     render();
   }
 
@@ -207,9 +226,49 @@ export function createHome({
     recentEl.replaceChildren(...recent.map(card));
     pinnedWrap.hidden = pinned.length === 0;
     recentWrap.hidden = recent.length === 0;
-    emptyEl.hidden = records.length > 0;
-    noMatchEl.hidden = records.length === 0 || visible.length > 0;
-    searchEl.parentElement.hidden = records.length < 2;
+    emptyEl.hidden = !listed || records.length > 0;
+    noMatchEl.hidden = records.length === 0 || visible.length > 0 || found.length > 0 || searching;
+    searchEl.parentElement.hidden = records.length < (isPhone ? 4 : 2);
+  }
+
+  /* ----- In what's written ----- */
+
+  let found = [];
+  let searching = null; // a timer, and then what's being looked for
+
+  function searchText() {
+    const query = searchEl.value.trim();
+    clearTimeout(searching);
+    searching = null;
+    // One letter is everywhere, but one of Chinese is a word.
+    if (query.length < 2 && !/\p{Lo}/u.test(query)) return showFound([]);
+    searching = setTimeout(async () => {
+      const asked = (searching = { query });
+      const roots = records.filter((r) => r.exists).map((r) => r.id);
+      const result = await invoke("search_projects", { roots, query }).catch(() => []);
+      if (searching !== asked) return;
+      searching = null;
+      showFound(result);
+    }, 200);
+  }
+
+  function showFound(result) {
+    found = result;
+    foundEl.replaceChildren(...found.map(foundRow));
+    foundWrap.hidden = !found.length;
+    render();
+  }
+
+  function foundRow(match) {
+    const record = byId(match.root);
+    const inside = match.rel_path && match.rel_path !== "main.typ" ? ` · ${match.rel_path}` : "";
+    const more = match.more ? h("small", {}, `+${match.more}`) : "";
+    return h(
+      "button",
+      { type: "button", class: "found-row", on: { click: () => openAt(record, match) } },
+      h("span", { class: "found-name" }, h("b", {}, record.name), inside, more),
+      h("span", { class: "found-text" }, match.before, h("mark", {}, match.found), match.after),
+    );
   }
 
   function card(r) {
@@ -253,23 +312,30 @@ export function createHome({
 
     const tools = document.createElement("div");
     tools.className = "project-tools";
-    tools.append(
-      tool(ICONS.pin, r.pinned ? "Unpin" : "Pin to top", "pin", () => setPinned(r, !r.pinned)),
-      tool(ICONS.close, "Remove from recents", "remove", () => remove(r)),
-    );
+    if (projectMenu) tools.append(tool(ICONS.more, "More", "more", () => projectMenu(r)));
+    else
+      tools.append(
+        tool(ICONS.pin, r.pinned ? "Unpin" : "Pin to top", "pin", () => setPinned(r, !r.pinned)),
+        tool(ICONS.close, "Remove from recents", "remove", () => remove(r)),
+      );
 
     el.append(thumb, meta, tools);
     el.addEventListener("click", () => activate(r));
     el.addEventListener("keydown", (e) => onCardKey(e, r, el));
-    el.addEventListener("contextmenu", (e) =>
+    el.addEventListener("contextmenu", (e) => {
+      if (projectMenu) {
+        e.preventDefault();
+        projectMenu(r);
+        return;
+      }
       showContextMenu(e, [
         { label: "Open", action: () => activate(r), disabled: !r.exists },
         { label: r.pinned ? "Unpin" : "Pin to Top", action: () => setPinned(r, !r.pinned) },
         { label: "Show in File Manager", action: () => reveal(r.id), disabled: !r.exists },
         "-",
         { label: "Remove from Recents", action: () => remove(r) },
-      ]),
-    );
+      ]);
+    });
     return el;
   }
 
@@ -388,7 +454,7 @@ export function createHome({
         <span>Name</span>
         <input name="name" required spellcheck="false" autocomplete="off" />
       </label>
-      <div class="field">
+      <div class="field" ${isPhone ? "hidden" : ""}>
         <span>Location</span>
         <div class="location">
           <span class="location-path"></span>
@@ -528,16 +594,17 @@ export function createHome({
     });
 
     choose(template);
+    if (isPhone) return; // the keyboard would hide the templates
     nameEl.focus();
     nameEl.select();
   }
 
   /** Tracks a new project with Git; it's there without, so failing only warns. */
-  async function startTracking(root, media) {
+  async function startTracking(root, media, message = `Start ${root.split(/[\\/]/).pop()}`) {
     try {
       // In a folder that's in a repository already, it's part of that one.
       if (await git("isTracked", root)) return;
-      await git("init", root, { media, message: `Start ${root.split(/[\\/]/).pop()}` });
+      await git("init", root, { media, message });
     } catch (e) {
       await ask({
         type: "warning",
@@ -557,8 +624,9 @@ export function createHome({
       homeEl.hidden = false;
       document.body.classList.add("home-visible");
       searchEl.value = "";
+      searchText();
       refresh().then(() => {
-        if (homeEl.hidden) return;
+        if (homeEl.hidden || isPhone) return;
         (homeEl.querySelector(".project-card") ?? document.getElementById("home-new")).focus();
       });
     },
@@ -571,5 +639,7 @@ export function createHome({
       return !homeEl.hidden;
     },
     newProject,
+    startTracking,
+    refresh,
   };
 }

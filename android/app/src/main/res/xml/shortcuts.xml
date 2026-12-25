@@ -1,0 +1,20 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@drawable/shortcut_note"
+        android:shortcutId="note"
+        android:shortcutShortLabel="@string/quick_note">
+        <intent
+            android:action="com.francishage.galley.NOTE"
+            android:targetClass="com.francishage.galley.MainActivity"
+            android:targetPackage="com.francishage.galley" />
+    </shortcut>
+    <shortcut
+        android:icon="@drawable/shortcut_page"
+        android:shortcutId="page"
+        android:shortcutShortLabel="@string/blank_page">
+        <intent
+            android:action="com.francishage.galley.PAGE"
+            android:targetClass="com.francishage.galley.MainActivity"
+            android:targetPackage="com.francishage.galley" />
+    </shortcut>
+</shortcuts>

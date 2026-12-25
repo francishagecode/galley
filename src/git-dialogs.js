@@ -3,7 +3,7 @@
 
 import { check, field, h, icon, iconButton, showDialog } from "./dom.js";
 import { parseConflicts } from "./diff.js";
-import { ask, git, onGitProgress, open, paths, versionThumbUrl } from "./platform.js";
+import { ask, git, isPhone, onGitProgress, open, paths, versionThumbUrl } from "./platform.js";
 import { showContextMenu, timeAgo } from "./ui.js";
 
 const PARENT_KEY = "galley.newProjectParent";
@@ -59,7 +59,7 @@ export async function askIdentity() {
   return showDialog({
     title: "Your name on commits",
     intro:
-      "Every commit says who made it. This is saved in Git's own settings, for all your projects on this computer.",
+      "Every commit says who made it. This is saved in Git's own settings, for all your projects on this device.",
     body: fields,
     submit: "Save",
     onSubmit: save,
@@ -112,7 +112,7 @@ export async function askSignIn({ host, signedInAs, problem } = {}) {
       type: "info",
       message: "You're signed in until Galley closes.",
       detail:
-        "This computer has no keychain to store the token safely, so Galley doesn't. A keyring such as GNOME Keyring or KWallet changes that.",
+        "This device has no keychain to store the token safely, so Galley doesn't. A keyring such as GNOME Keyring or KWallet changes that.",
       buttons: ["OK"],
     });
   }
@@ -138,7 +138,7 @@ export async function withHelp(fn) {
         const trust = await ask({
           message: `Connect to ${e.host}?`,
           detail:
-            "This computer hasn't connected there with SSH before, so it can't tell whether it's the real one. It will remember it from now on.",
+            "This device hasn't connected there with SSH before, so it can't tell whether it's the real one. It will remember it from now on.",
           confirm: "Connect",
           cancel: "Cancel",
         });
@@ -192,7 +192,7 @@ function mediaChoice({ value = "git", lfs, stats = { count: 0, bytes: 0, largest
     option(
       "local",
       "Not in Git",
-      "New images stay on this computer only. Nobody else gets them with the project, and they have no history.",
+      "New images stay on this device only. Nobody else gets them with the project, and they have no history.",
     ),
   );
   return {
@@ -215,7 +215,7 @@ export async function askStart({ root, name, stats, media }) {
   return showDialog({
     title: `Track ${name} with Git`,
     intro:
-      "Git keeps every version you commit, so you can look back, compare and undo. It all stays on this computer until you publish it.",
+      "Git keeps every version you commit, so you can look back, compare and undo. It all stays on this device until you publish it.",
     body: [
       h("h3", {}, "Images and other media", h("span", { class: "dim" }, mediaSummary(stats))),
       choice.el,
@@ -265,7 +265,7 @@ export async function askRepositorySettings({ root, status, stats, apply, publis
         : h(
             "p",
             { class: "modal-intro" },
-            "This project is only on this computer. ",
+            "This project is only on this device. ",
             h(
               "button",
               { type: "button", class: "link-button", id: "settings-publish" },
@@ -289,7 +289,7 @@ export async function askRepositorySettings({ root, status, stats, apply, publis
         if (!url) {
           const ok = await ask({
             message: "Disconnect this project from the server?",
-            detail: "It stays on this computer and on the server; they just stop being connected.",
+            detail: "It stays on this device and on the server; they just stop being connected.",
             confirm: "Disconnect",
             cancel: "Cancel",
           });
@@ -362,7 +362,7 @@ export async function askClone() {
       name,
       h(
         "div",
-        { class: "field" },
+        { class: "field", hidden: isPhone }, // it has one place for them
         h("span", {}, "Location"),
         h(
           "div",
@@ -404,8 +404,8 @@ export async function showNoGit({ version }) {
   await showDialog({
     title: version ? "Git is too old" : "Git isn't installed",
     intro: version
-      ? `This computer has Git ${version}, and Galley needs 2.28 or newer.`
-      : "Galley uses the Git on your computer, and couldn't find it.",
+      ? `This device has Git ${version}, and Galley needs 2.28 or newer.`
+      : "Galley uses the Git on your device, and couldn't find it.",
     body: [h("p", { class: "modal-intro" }, link(GIT_DOWNLOAD, "Get Git"), ", then try again.")],
     submit: null,
     cancel: "Close",
@@ -576,7 +576,7 @@ export function showBranches({ root, actions }) {
   async function remove(branch) {
     const ok = await ask({
       message: `Delete the branch ${branch.name}?`,
-      detail: "Only on this computer. A copy on the server stays there.",
+      detail: "Only on this device. A copy on the server stays there.",
       confirm: "Delete",
       cancel: "Cancel",
     });

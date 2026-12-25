@@ -49,6 +49,42 @@ deleting text around it leaves it alone.
 On the page, a letter is on screen within a frame or two, even in a document of
 hundreds of pages. Captions, footnotes and headers are edited where they are, and a double click
 on a formula opens its source.
+The projects screen searches every project at once, in what's written as well as
+in the names, and opens the file right there.
+
+## On Android
+
+Galley for Android is the same editor, engine and Git, made for writing with one
+thumb. It shares its code with the desktop app, so both get better together.
+
+![The projects, a document with its text, and the same one set for the screen](brand/android.webp)
+
+- **A bar over the keyboard** that follows what you write: formatting in prose,
+  symbols in math, brackets in code. Hold a key for its variants, or drag on the
+  trackpad key to move the cursor.
+- **Equations as you type them**, set by Typst, in a strip above the keyboard.
+- **Write, both or read**: pages are as wide as their text, not their margins. Tap a
+  word on the page to edit it.
+- **Reading that fits**: tap **Aa**, and Typst sets the document again for the screen:
+  one column, in the size you pinch it to. What you share stays as it was.
+- **Blank pages** that need no name: they take their title's.
+- **Pasted Markdown becomes Typst**, LaTeX math and all, whether from a chat, a notes
+  app or a README. Markdown files open the same way.
+- **Listen** to what you wrote, in the phone's own voice: what the eye skips, the ear
+  hears. Tap where something's wrong to put it right, and go on from there.
+- **Quick notes** from a widget, the quick settings, a long press on the icon or
+  another app's share menu. They land in a Typst document of their own.
+- **Tables as a grid**, photos straight from the camera (sized for a page), links,
+  references and labels without typing their syntax.
+- **Everything offline and on the device**, saved as you write. Undo still works after
+  Android closed the app. Projects show up in the system's Files app; PDFs go anywhere
+  from the share menu.
+- **Easy on the battery**, and on the eyes: pages are only drawn when you look at
+  them, less often in battery saver, and white on black if you like.
+
+It runs on Android 11 and newer, on phones with a 64-bit system, as nearly all have.
+See [`android/`](android/README.md) for how it's built, and how to work on it without
+a phone.
 
 ## Git
 
@@ -69,11 +105,11 @@ The sidebar's **Git** tab keeps a project's versions, without a terminal:
 Images and other media can be kept in three ways, chosen when a project starts
 and changed later under **⋯ > Repository Settings**:
 
-| Media         | What happens                                                                          |
-| ------------- | ------------------------------------------------------------------------------------- |
-| With the text | In the repository like everything else. Right for most projects.                      |
-| In Git LFS    | Git keeps a small stand-in, and the server stores the file. For large files.          |
-| Not in Git    | New media stays on this computer. Media that's in the repository already stays there. |
+| Media         | What happens                                                                        |
+| ------------- | ----------------------------------------------------------------------------------- |
+| With the text | In the repository like everything else. Right for most projects.                    |
+| In Git LFS    | Git keeps a small stand-in, and the server stores the file. For large files.        |
+| Not in Git    | New media stays on this device. Media that's in the repository already stays there. |
 
 The choice is written to the project's `.gitattributes` or `.gitignore`, so it
 holds for everyone who works on it, with or without Galley.
@@ -95,6 +131,11 @@ Download the latest release from the
 - **Other distros:** download the `.AppImage`, mark it executable
   (`chmod +x Galley-<version>.AppImage`), and run it.
 
+### Android
+
+Download the `.apk` on your phone and open it. Android asks once whether your
+browser may install apps.
+
 ## Build from source
 
 Prerequisites: [Rust](https://rustup.rs) (stable) and
@@ -105,20 +146,25 @@ npm install
 npm run native     # build the Rust engine as a Node module (once, and after Rust changes)
 npm run dev        # run with a hot-reloading UI
 npm run dist       # build installers for this platform into release/
-npm test           # test the Git integration (needs Git; Git LFS for some)
+npm run dev:android  # run the phone's interface in a browser
+npm run android      # build the Android app (see android/README.md)
+npm test           # run the tests (needs Git; Git LFS and Chrome for some)
 ```
 
 ## Layout
 
-| Path        | What                                                               |
-| ----------- | ------------------------------------------------------------------ |
-| `src/`      | The UI: editor, preview, file tree (bundled by Vite)               |
-| `electron/` | Main process and preload: window, dialogs, protocols               |
-| `engine/`   | Rust: Typst compiling, page rasterization, click-to-source, export |
-| `native/`   | Rust: the engine as a Node native module (`native/galley.node`)    |
-| `build/`    | App icons for packaging                                            |
-| `tests/`    | Tests of the Git integration and the editors                       |
-| `brand/`    | Logo, colours and typefaces                                        |
+| Path          | What                                                               |
+| ------------- | ------------------------------------------------------------------ |
+| `src/`        | The UI: editor, preview, file tree (bundled by Vite)               |
+| `src/mobile/` | What only the phone has                                            |
+| `host/`       | What's behind the UI, for both: projects, Git, accounts            |
+| `electron/`   | The desktop app: window, dialogs, protocols                        |
+| `android/`    | The Android app: Kotlin, and Rust in `android/native/`             |
+| `engine/`     | Rust: Typst compiling, page rasterization, click-to-source, export |
+| `native/`     | Rust: the engine as a Node native module (`native/galley.node`)    |
+| `build/`      | App icons for packaging                                            |
+| `tests/`      | Tests of Git, the editors, and the phone's UI                      |
+| `brand/`      | Logo, colours and typefaces                                        |
 
 The preview shows each page as a PNG rendered by the engine at the exact
 device-pixel size it's displayed at, served over the `galley-page:` protocol.

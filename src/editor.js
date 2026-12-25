@@ -9,7 +9,7 @@ import {
   dropCursor,
   rectangularSelection,
 } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from "@codemirror/commands"; // prettier-ignore
 import {
   bracketMatching,
   indentOnInput,
@@ -24,6 +24,7 @@ import {
 } from "@codemirror/autocomplete";
 import { search, searchKeymap, searchPanelOpen, openSearchPanel } from "@codemirror/search";
 import { setDiagnostics } from "@codemirror/lint";
+import { markedField } from "./marked.js";
 import { typstCompletions } from "./typst-complete.js";
 import { typstLanguage, typstHighlightStyle, typstWysiwygPlugin } from "./typst-language.js";
 import { pageMode } from "./page/mode.js";
@@ -254,6 +255,11 @@ const themedEditor = EditorView.theme(
       lineHeight: "1.45",
       whiteSpace: "pre-wrap",
     },
+    ".cm-marked": {
+      borderRadius: "4px",
+      backgroundColor: "var(--accent-3)",
+      boxDecorationBreak: "clone",
+    },
     ".cm-diagnostic-error": { borderLeft: "3px solid var(--error)" },
     ".cm-diagnostic-warning": { borderLeft: "3px solid var(--warn, #e0a84a)" },
   },
@@ -266,21 +272,23 @@ const commandKeys = [...defaultKeymap, ...historyKeymap].filter(
 );
 
 /** What a small editor for part of the text has in common with the main one. */
-const shared = [
-  drawSelection(),
+const shared = (opts = {}) => [
+  // On a touch screen the system's own selection has handles and a menu.
+  opts.touch ? [] : drawSelection(),
   closeBrackets(),
   typstLanguage,
   autocompletion({
-    override: [typstCompletions, referenceCompletions],
+    override: [typstCompletions, ...(opts.completions ?? [referenceCompletions])],
     activateOnTyping: true,
-    defaultKeymap: true,
+    // On a phone Enter is for lines: completions are picked by touching them.
+    defaultKeymap: !opts.touch,
     closeOnBlur: true,
     icons: true,
   }),
   themedEditor,
 ];
 
-export const cellExtensions = [shared, keymap.of([...closeBracketsKeymap, ...commandKeys])];
+export const cellExtensions = [shared(), keymap.of([...closeBracketsKeymap, ...commandKeys])];
 
 /**
  * What the settings decide. `opts.visual` is the visual editor's host (see
@@ -310,12 +318,15 @@ function settingsExtensions(opts) {
 
 function buildExtensions(onChange, opts) {
   return [
+    opts.extensions ?? [],
     settingsCompartment.of(settingsExtensions(opts)),
-    dropCursor(),
-    rectangularSelection(),
     history(),
-    shared,
-    search({ top: true }),
+    shared(opts),
+    // On a touch screen the system's own selection has handles and a menu.
+    opts.touch ? [] : [dropCursor(), rectangularSelection()],
+    markedField,
+    // The phone's search comes with its extensions.
+    opts.touch ? [] : search({ top: true }),
     // What's found isn't left under the panel.
     EditorView.scrollMargins.of((view) => {
       const panel = searchPanelOpen(view.state) && view.dom.querySelector(".cm-search");
@@ -325,7 +336,7 @@ function buildExtensions(onChange, opts) {
       ...closeBracketsKeymap,
       ...searchKeymap,
       ...commandKeys,
-      ...completionKeymap,
+      ...completionKeymap.filter(({ key }) => !opts.touch || key !== "Enter"),
       indentWithTab,
     ]),
     EditorView.lineWrapping,
@@ -337,11 +348,19 @@ function buildExtensions(onChange, opts) {
   ];
 }
 
+/** `opts.undo` is what could be undone when this text was last open, as JSON. */
 export function createEditorState(initialDoc, onChange, opts = {}) {
-  return EditorState.create({
-    doc: initialDoc,
-    extensions: buildExtensions(onChange, opts),
-  });
+  const extensions = buildExtensions(onChange, opts);
+  if (opts.undo) {
+    const selection = EditorSelection.single(0).toJSON();
+    try {
+      const saved = { doc: initialDoc, selection, undo: opts.undo };
+      return EditorState.fromJSON(saved, { extensions }, { undo: historyField });
+    } catch (e) {
+      console.warn("restoring what can be undone failed:", e);
+    }
+  }
+  return EditorState.create({ doc: initialDoc, extensions });
 }
 
 export function createEditor(parent, initialDoc, onChange, opts = {}) {
@@ -413,11 +432,11 @@ export function openFind(view) {
   openSearchPanel(view);
 }
 
-export function gotoOffset(view, offset) {
+export function gotoOffset(view, offset, { focus = true } = {}) {
   const clamped = Math.max(0, Math.min(view.state.doc.length, offset));
   view.dispatch({
     selection: EditorSelection.cursor(clamped),
     effects: EditorView.scrollIntoView(clamped, { y: "center" }),
   });
-  view.focus();
+  if (focus) view.focus();
 }

@@ -314,6 +314,27 @@ fn lists_project_files_off_the_compile_thread() {
     assert_eq!(rels, vec!["sub", "sub/ch.typ", "main.typ"]);
 }
 
+#[test]
+fn searches_the_sources_of_projects() {
+    let p = Project::new(&[
+        ("main.typ", "One\r\n\r\nThe lighthouse"),
+        ("sub/ch.typ", "nothing"),
+        ("data.csv", "lighthouse"),
+    ]);
+    let lone = Project::new(&[("lone.typ", "A Lighthouse, a lighthouse")]);
+    let lone = Path::new(&lone.root()).join("lone.typ");
+    let engine = Engine::new("galley-test");
+    let roots = json!([p.root(), lone, "/nowhere"]);
+    let args = json!({ "roots": roots, "query": " LIGHTHOUSE " });
+    let found = call(&engine, "search_projects", args);
+    let found = found.as_array().unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0]["rel_path"], "main.typ");
+    assert_eq!(found[0]["offset"], 9);
+    assert_eq!(found[1]["path"], json!(lone));
+    assert_eq!(found[1]["more"], 1);
+}
+
 /// Language features new in Typst 0.15 compile, so the bundled compiler is
 /// current.
 #[test]
@@ -953,4 +974,153 @@ fn joins_what_was_broken_over_lines() {
     assert_eq!(texts(&r)[0].replace(' ', ""), "𝑎+𝑏+𝑐+𝑑+𝑒+𝑓+𝑔+ℎ");
     assert!(f["height"].as_f64().unwrap() < 14.0, "{f}");
     assert!(f["width"].as_f64().unwrap() > 110.0, "{f}");
+}
+
+/// Compiles `text` as the only file of a project, for a screen 400 wide.
+fn compile_fitted(engine: &Engine, project: &Project, session: u64, text: &str) -> Value {
+    let main = project.path("main.typ");
+    call(
+        engine,
+        "compile_typst",
+        json!({
+            "session": session,
+            "root": project.root(),
+            "entry": main,
+            "files": [{ "path": main, "fullSource": text }],
+            "fit": { "width": 400, "margin": 16, "text": 16 },
+        }),
+    )
+}
+
+#[test]
+fn a_document_can_be_laid_out_for_a_screen() {
+    let text = "#set page(paper: \"a4\", margin: 4cm, columns: 2, header: [Übergröße 𝔸 of it])\n\
+                #set par(justify: true)\n\
+                #outline()\n#block(width: 30cm)[A wide block.]\n\n\
+                = Größe\nSome words to read, and more of them than fit on one line of it.\n";
+    let project = Project::new(&[("main.typ", text)]);
+    let engine = Engine::new("galley-test");
+
+    let result = compile_fitted(&engine, &project, 1, text);
+    assert_eq!(result["success"], true, "{result}");
+    assert_eq!(result["fitted"], true);
+    let pages = result["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 1);
+    // As wide as makes text of 11 points 16 pixels large, and as long as it takes.
+    assert!((pages[0]["width_pt"].as_f64().unwrap() - 275.0).abs() < 0.01);
+    assert!(pages[0]["height_pt"].as_f64().unwrap() < 200.0, "{result}");
+    assert_eq!(result["diagnostics"], json!([]));
+
+    // Places in the text and on the page still belong together.
+    let offset = utf16_offset(text, "words") + 2;
+    let at = |offset: u32| {
+        call(
+            &engine,
+            "jump_from_cursor",
+            json!({ "path": project.path("main.typ"), "offsetUtf16": offset }),
+        )
+    };
+    let place = &at(offset)[0];
+    let clicked = call(
+        &engine,
+        "jump_from_click",
+        json!({
+            "pageIndex": place["page"],
+            "x": place["x"].as_f64().unwrap() + 1.0,
+            "y": place["y"].as_f64().unwrap() - 2.0,
+        }),
+    );
+    assert_eq!(clicked["offset_utf16"], offset);
+    // The heading is in the contents, and further down.
+    let heading = at(utf16_offset(text, "Größe\nSome") + 1);
+    let heights: Vec<f64> = heading
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|place| place["y"].as_f64().unwrap())
+        .collect();
+    assert_eq!(heights.len(), 2, "{heading}");
+    assert!(heights[0] < heights[1], "{heading}");
+    // The header is gone, and with it the place its text had.
+    assert_eq!(at(utf16_offset(text, "of it])")), json!([]));
+
+    // What's exported is the document as it is.
+    let svg = project.path("out.svg");
+    call(
+        &engine,
+        "export_document",
+        json!({ "format": "svg", "path": svg }),
+    );
+    let svg = std::fs::read_to_string(svg).unwrap();
+    assert!(svg.contains("595.27"), "{}", &svg[..200]);
+
+    // And so is what's shown next.
+    let result = compile(
+        &engine,
+        1,
+        &project.root(),
+        &project.path("main.typ"),
+        json!([]),
+    );
+    assert_eq!(result["fitted"], false);
+    assert!(result["pages"][0]["width_pt"].as_f64().unwrap() > 595.0);
+}
+
+#[test]
+fn a_long_document_is_shown_in_pieces() {
+    let paragraph = |i: usize| format!("Number{i} {}\n\n", "word ".repeat(60));
+    let text: String = (0..80).map(paragraph).collect();
+    let text = format!("#set text(size: 9pt)\n{text}");
+    let project = Project::new(&[("main.typ", &text)]);
+    let engine = Engine::new("galley-test");
+
+    let result = compile_fitted(&engine, &project, 1, &text);
+    assert_eq!(result["fitted"], true, "{result}");
+    let pages = result["pages"].as_array().unwrap();
+    assert!(pages.len() > 10, "{}", pages.len());
+    let size = |page: &Value, side: &str| page[side].as_f64().unwrap();
+    for page in pages {
+        // Smaller text, so a narrower page to have it as large on the screen.
+        assert!((size(page, "width_pt") - 225.0).abs() < 0.01);
+        assert!(size(page, "height_pt") < 225.0 * 3.1);
+    }
+
+    // Each paragraph is somewhere, one after the other, and has its picture.
+    let mut last = (0, 0.0);
+    for i in 0..80 {
+        let found = call(
+            &engine,
+            "jump_from_cursor",
+            json!({
+                "path": project.path("main.typ"),
+                "offsetUtf16": utf16_offset(&text, &format!("Number{i} ")) + 1,
+            }),
+        );
+        let page = found[0]["page"].as_u64().unwrap() as usize;
+        let y = found[0]["y"].as_f64().unwrap();
+        assert!((page, y) > last, "{i}: {page} {y} after {last:?}");
+        assert!(y < size(&pages[page], "height_pt"));
+        last = (page, y);
+    }
+    assert_eq!(last.0, pages.len() - 1);
+    for page in pages {
+        let name = format!("{}-450.png", page["hash"].as_str().unwrap());
+        assert!(engine.page_png_blocking(&name).is_some());
+    }
+}
+
+#[test]
+fn a_document_that_counts_on_its_paper_keeps_it() {
+    let text = "#context { let half = page.height / 2; [Half: #half] }";
+    let project = Project::new(&[("main.typ", text)]);
+    let engine = Engine::new("galley-test");
+    let result = compile_fitted(&engine, &project, 1, text);
+    assert_eq!(result["success"], true, "{result}");
+    assert_eq!(result["fitted"], false);
+    assert!(result["pages"][0]["width_pt"].as_f64().unwrap() > 595.0);
+
+    // A mistake is reported as ever.
+    let result = compile_fitted(&engine, &project, 2, "#nothing");
+    assert_eq!(result["success"], false);
+    assert_eq!(result["diagnostics"].as_array().unwrap().len(), 1);
 }

@@ -15,15 +15,18 @@
   "desktopName": "galley.desktop",
   "scripts": {
     "dev": "node scripts/dev.js",
+    "dev:android": "node scripts/dev-android.js",
     "build": "vite build && npm run native",
     "native": "node scripts/build-native.js",
     "native:debug": "node scripts/build-native.js --debug",
+    "android": "node scripts/build-android.js",
     "start": "electron .",
     "dist": "npm run build && electron-builder",
     "fmt": "prettier --write .",
     "fmt:check": "prettier --check .",
     "lint": "eslint .",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "test:device": "node --test tests/device/*.test.js"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.2",
@@ -35,11 +38,14 @@
     "@codemirror/view": "^6.36.1",
     "@eslint/js": "9.39.4",
     "@fontsource/jetbrains-mono": "^5.3.1",
+    "buffer": "^6.0.3",
     "codemirror": "^6.0.1",
     "electron": "^44.5.1",
     "electron-builder": "^26.15.3",
     "eslint": "9.39.4",
     "globals": "17.6.0",
+    "path-browserify": "^1.0.1",
+    "playwright-core": "^1.63.0",
     "prettier": "3.8.3",
     "vite": "^6.0.7"
   }

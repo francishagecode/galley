@@ -5,6 +5,12 @@ description = "Typst compilation and page rendering for Galley, independent of t
 authors = ["Francis Hage"]
 edition = "2021"
 
+[features]
+default = ["system-downloader"]
+# Downloading packages with the system's TLS library, as the Typst CLI does. The
+# Android app brings its own downloader (see android/native).
+system-downloader = ["typst-kit/system-downloader"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -24,7 +30,6 @@ typst-kit = { version = "0.15", default-features = false, features = [
     "embedded-fonts",
     "scan-fonts",
     "system-packages",
-    "system-downloader",
     "datetime",
 ] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

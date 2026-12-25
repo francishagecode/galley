@@ -4,7 +4,7 @@
 //
 //   "git"    in the repository, like the text
 //   "lfs"    in Git LFS: the repository holds small pointers to them
-//   "local"  kept out of Git, on this computer only
+//   "local"  kept out of Git, on this device only
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 

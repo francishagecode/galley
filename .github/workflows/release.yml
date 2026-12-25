@@ -1,8 +1,11 @@
 name: Release
 
-# Builds Galley for Linux (x86_64), then publishes a draft GitHub Release with
-# the AppImage and .deb. Triggered by pushing a tag that starts with "v"
-# (e.g. v0.1.0).
+# Builds Galley for Linux (x86_64) and Android, then publishes a draft GitHub
+# Release with the AppImage, .deb, .apk and .aab. Triggered by pushing a tag that
+# starts with "v" (e.g. v0.1.0).
+#
+# The Android app is left out until the repository has a key to sign it with: see
+# "Releases" in android/README.md.
 
 on:
   push:
@@ -10,10 +13,11 @@ on:
       - "v*"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build:
-    permissions:
-      contents: write
+  linux:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +40,58 @@ jobs:
       - name: Build and package
         run: npm run dist -- --linux --publish never
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            release/*.AppImage
+            release/*.deb
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-24.04
+    env:
+      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      GALLEY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.KEYSTORE != ''
+
+      - uses: ./.github/actions/android
+        if: env.KEYSTORE != ''
+
+      - name: Build and sign
+        if: env.KEYSTORE != ''
+        run: |
+          export GALLEY_KEYSTORE="$RUNNER_TEMP/galley.jks"
+          base64 -d <<< "$KEYSTORE" > "$GALLEY_KEYSTORE"
+          npm run android -- --release --abi arm64-v8a
+          rm "$GALLEY_KEYSTORE"
+
+      - uses: actions/upload-artifact@v4
+        if: env.KEYSTORE != ''
+        with:
+          name: android
+          path: |
+            release/*.apk
+            release/*.aab
+          if-no-files-found: error
+
+      - name: Say why there's no Android app
+        if: env.KEYSTORE == ''
+        run: echo "::notice::No ANDROID_KEYSTORE secret, so no Android app. See android/README.md."
+
+  publish:
+    needs: [linux, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
       - name: Publish draft release
         uses: softprops/action-gh-release@v2
         with:
@@ -43,6 +99,4 @@ jobs:
           name: "Galley ${{ github.ref_name }}"
           body: "See the assets to download and install Galley."
           draft: true
-          files: |
-            release/*.AppImage
-            release/*.deb
+          files: release/*

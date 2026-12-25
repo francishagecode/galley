@@ -2,7 +2,6 @@
 // the state to reopen it as it was left, and a thumbnail of its first page.
 // Kept as JSON in the app's user-data folder, written shortly after each
 // change and on quit.
-import { app } from "electron";
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -18,12 +17,18 @@ const STATE_KEYS = [
   "pageLayout",
   "editorWidth",
   "viewMode",
+  "places", // on the phone, by the files' paths in the project
+  "fit",
 ];
 
-export const THUMB_SCHEME = "galley-thumb";
-
 export class ProjectStore {
-  constructor(dir) {
+  /**
+   * `thumbUrl(name, version)` is where the window finds a thumbnail, and
+   * `onOpened(path)` is told of each project as it's opened.
+   */
+  constructor(dir, { thumbUrl, onOpened = () => {} }) {
+    this.thumbUrl = thumbUrl;
+    this.onOpened = onOpened;
     this.file = path.join(dir, "projects.json");
     this.thumbDir = path.join(dir, "thumbnails");
     this.data = this.#load();
@@ -62,6 +67,20 @@ export class ProjectStore {
     return this.data.projects.find((p) => p.id === id);
   }
 
+  #add(id, kind) {
+    const p = {
+      id,
+      kind,
+      pinned: false,
+      entry: null,
+      state: {},
+      thumbAt: 0,
+      lastOpened: Date.now(),
+    };
+    this.data.projects.push(p);
+    return p;
+  }
+
   thumbName(id) {
     return `${createHash("sha1").update(id).digest("hex").slice(0, 20)}.png`;
   }
@@ -76,11 +95,10 @@ export class ProjectStore {
     const where = p.kind === "file" ? path.dirname(p.id) : p.id;
     return {
       ...p,
+      name: p.name ?? path.basename(p.id),
       exists,
       location: where.startsWith(home + path.sep) ? "~" + where.slice(home.length) : where,
-      thumb: p.thumbAt
-        ? `${THUMB_SCHEME}://localhost/${this.thumbName(p.id)}?v=${p.thumbAt}`
-        : null,
+      thumb: p.thumbAt ? this.thumbUrl(this.thumbName(p.id), p.thumbAt) : null,
     };
   }
 
@@ -103,18 +121,14 @@ export class ProjectStore {
 
   /** Records that `{ kind, path }` was opened; returns its record (with saved state). */
   open({ kind, path: id }) {
-    let p = this.#find(id);
-    if (!p) {
-      p = { id, kind, pinned: false, entry: null, state: {}, thumbAt: 0 };
-      this.data.projects.push(p);
-    }
+    const p = this.#find(id) ?? this.#add(id, kind);
     p.kind = kind;
     p.name = path.basename(id);
     p.lastOpened = Date.now();
     this.data.session = id;
     this.#trim();
     this.#changed();
-    app.addRecentDocument(id);
+    this.onOpened(id);
     return this.#describe(p, true);
   }
 
@@ -132,7 +146,8 @@ export class ProjectStore {
 
   /** Changes `pinned`, `entry`, or (merging) `state`. */
   update(id, patch = {}) {
-    const p = this.#find(id);
+    // On the phone, a project that was put there may be pinned before it's opened.
+    const p = this.#find(id) ?? (patch.pinned ? this.#add(id, "folder") : null);
     if (!p) return;
     if ("pinned" in patch) p.pinned = Boolean(patch.pinned);
     if ("entry" in patch) p.entry = typeof patch.entry === "string" ? patch.entry : null;
@@ -149,12 +164,30 @@ export class ProjectStore {
     await rm(path.join(this.thumbDir, this.thumbName(id)), { force: true });
   }
 
-  async saveThumbnail(id, png) {
+  /** `write(file)` writes the picture there; it resolves to whether it did. */
+  async saveThumbnail(id, write) {
     const p = this.#find(id);
-    if (!p || !png) return;
+    if (!p) return;
     await mkdir(this.thumbDir, { recursive: true });
-    await writeFile(path.join(this.thumbDir, this.thumbName(id)), png);
+    if (!(await write(path.join(this.thumbDir, this.thumbName(id))))) return;
     p.thumbAt = Date.now();
+    this.#changed();
+  }
+
+  /** Moves a project's record along when its folder or file is renamed. */
+  async rename(id, to) {
+    const p = this.#find(id);
+    if (!p) return;
+    this.data.projects = this.data.projects.filter((q) => q.id !== to);
+    await rm(path.join(this.thumbDir, this.thumbName(id)), { force: true });
+    const moved = (file) =>
+      file && file.startsWith(id + path.sep) ? to + file.slice(id.length) : file;
+    p.id = to;
+    p.name = path.basename(to);
+    p.thumbAt = 0;
+    p.entry = moved(p.entry);
+    p.state.activePath = moved(p.state.activePath);
+    if (this.data.session === id) this.data.session = to;
     this.#changed();
   }
 

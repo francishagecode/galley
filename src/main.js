@@ -13,6 +13,7 @@ import {
   editMenu,
   git as gitCall,
   invoke,
+  isPhone,
   onCloseRequested,
   onFilesChanged,
   onOpenRequest,
@@ -45,20 +46,22 @@ import { dialogOpen } from "./dom.js";
 import { createGit } from "./git.js";
 import { askClone, askIdentity } from "./git-dialogs.js";
 import { createHome } from "./home.js";
-import { createSettingsMenu, THEMES } from "./settings.js";
+import { pointOut } from "./marked.js";
+import { createSettingsMenu, LIGHT_THEMES, THEMES } from "./settings.js";
 import { quickPick, showContextMenu } from "./ui.js";
 import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
 import { createArrange, defaultWidth } from "./arrange.js";
 import {
   actionStates,
   cursorOffset,
-  goTo,
+  goTo as goToVisual,
   labelsIn,
   placeBlock,
   runAction,
 } from "./visual/actions.js";
 import { refreshVisual } from "./visual/index.js";
 import { createPageEditor } from "./page/index.js";
+import { PHONE_SETTINGS } from "./mobile/settings.js";
 
 const DEFAULT_DOC = `= Hello, Typst!
 
@@ -96,6 +99,7 @@ const DEFAULT_SETTINGS = {
   lineHeight: 16, // tenths -> 1.6
   tabSize: 2,
   theme: "midnight",
+  darkPages: false, // the preview's pages too, in a dark theme
   lineNumbers: true,
   editorMode: "visual", // or "page", on the pages, or "source", the Typst as it's written
   sidebarVisible: true,
@@ -107,6 +111,7 @@ const DEFAULT_SETTINGS = {
   gitMedia: "git", // how they keep media: "git", "lfs" or "local"
   gitAutoFetch: true, // look for new commits on the server now and then
   uiVersion: UI_VERSION,
+  ...(isPhone && PHONE_SETTINGS),
 };
 
 function loadSettings() {
@@ -141,10 +146,15 @@ function saveSettings(s) {
 
 const settings = loadSettings();
 
+// The phone has an editor of its own, for the source.
 /** Whether the text is shown the way it reads, rather than its source. */
-const isVisual = () => settings.editorMode !== "source";
+const isVisual = () => !isPhone && settings.editorMode !== "source";
 /** Whether that's on the pages themselves. */
-const isPage = () => settings.editorMode === "page";
+const isPage = () => !isPhone && settings.editorMode === "page";
+
+// What the phone's interface adds to the below; see `workspace` at the end. Each
+// is called when it's there, which on the desktop none of them is.
+const hooks = {};
 
 /* =====================================================================
    State
@@ -191,6 +201,7 @@ let previewCurrent = false;
 const buffers = new Map();
 
 let pageHashByIndex = [];
+let pageCount = 0; // on the document's own paper
 
 // What the engine has of each open file: `hash` names the text it last got
 // (null: send it in full), `pending` the edits made since. Every open file is
@@ -285,6 +296,7 @@ function handleEdit(update) {
   scheduleCompile();
   scheduleOutline();
   if (!reload) scheduleAutosave();
+  hooks.edited?.(update, { reload });
 }
 
 function onCursorMoved() {
@@ -357,15 +369,22 @@ function editorOptions() {
   return {
     lineNumbers: settings.lineNumbers,
     tabSize: settings.tabSize,
-    visual: settings.editorMode === "visual" ? visualHost : null,
+    visual: isVisual() && !isPage() ? visualHost : null,
     page: isPage() ? pageHost : null,
-    onCursor: onCursorMoved,
+    onCursor(update) {
+      onCursorMoved();
+      hooks.cursorMoved?.(update);
+    },
+    extensions: hooks.editorExtensions,
+    completions: hooks.completions,
+    touch: isPhone,
     domHandlers: { dragover: onEditorDragOver, drop: onEditorDrop, paste: onEditorPaste },
   };
 }
 
-function newEditorState(text) {
-  return createEditorState(text, handleEdit, editorOptions());
+function newEditorState(text, path = null) {
+  const undo = path && hooks.undoOf?.(path, text);
+  return createEditorState(text, handleEdit, { ...editorOptions(), undo });
 }
 
 // The editor starts out as another kind, as the page editor needs it to be there.
@@ -406,6 +425,9 @@ function applyEditorSettings() {
    Settings → DOM
    --------------------------------------------------------------------- */
 
+const lightMode = matchMedia("(prefers-color-scheme: light)");
+lightMode.addEventListener("change", applySettings);
+
 function applySettings() {
   const root = document.documentElement;
   root.style.setProperty("--ed-font", settings.fontFamily);
@@ -418,7 +440,10 @@ function applySettings() {
 
   if (!Object.hasOwn(THEMES, settings.theme)) settings.theme = DEFAULT_SETTINGS.theme;
   for (const t of Object.keys(THEMES)) document.body.classList.remove(`theme-${t}`);
-  document.body.classList.add(`theme-${settings.theme}`);
+  const light = settings.followSystem && lightMode.matches && settings.lightTheme;
+  const theme = light || settings.theme;
+  document.body.classList.add(`theme-${theme}`);
+  document.body.classList.toggle("dark-pages", settings.darkPages && !LIGHT_THEMES.has(theme));
 }
 
 applySettings();
@@ -426,12 +451,14 @@ applySettings();
 const settingsMenu = createSettingsMenu({
   settings,
   defaults: DEFAULT_SETTINGS,
-  git: { call: gitCall, askIdentity },
+  git: gitCall,
+  askIdentity,
   onChange(key) {
     applySettings();
     switchEditor();
     saveSettings(settings);
     if (key === "gitAutoFetch") git.refreshSoon();
+    hooks.settingChanged?.(key);
     if (key !== "autosave") return;
     // Turning autosave on saves what's unsaved already.
     if (!settings.autosave) cancelAutosave();
@@ -488,6 +515,7 @@ function setError(message) {
   errorBoxEl.textContent = message;
   statusEl.textContent = "Error";
   statusEl.classList.add("error");
+  hooks.flash?.(message);
 }
 
 /** Tells the user something went wrong when the error box isn't on screen. */
@@ -522,6 +550,7 @@ function setDiagnostics(list) {
     diagnosticsByKey.get(key).push(d);
   }
   refreshEditorDiagnostics();
+  hooks.diagnosticsChanged?.(list);
 }
 
 function refreshEditorDiagnostics() {
@@ -574,7 +603,7 @@ async function goToDiagnostic(d) {
   const offset = fromEngine(syncKey(), d.from);
   // What's wrong is in the source, and often nowhere on a page.
   if (isPage()) setEditorMode("source");
-  gotoOffset(offset);
+  goTo(offset);
 }
 
 // Live compiling hits half-typed markup constantly, so only surface a compile
@@ -612,17 +641,25 @@ function clearError() {
 // Compile as soon as possible rather than after a typing pause, so the preview
 // keeps up while typing. Edits that land mid-compile are folded into a single
 // follow-up run by triggerCompile(); the short delay batches keystroke bursts.
+//
+// The phone waits longer while the preview isn't showing, and then for a pause:
+// nothing is lost by it, and the battery lasts.
 function scheduleCompile() {
   // On the page there's nothing to see until it's compiled.
   if (isPage()) {
-    triggerCompile();
+    compileNow();
     return;
   }
-  if (compileTimer) return;
-  compileTimer = setTimeout(() => {
-    compileTimer = null;
-    triggerCompile();
-  }, 16);
+  const delay = hooks.compileDelay?.() ?? 16;
+  if (compileTimer && delay <= 16) return;
+  clearTimeout(compileTimer);
+  compileTimer = setTimeout(compileNow, delay);
+}
+
+function compileNow() {
+  clearTimeout(compileTimer);
+  compileTimer = null;
+  return triggerCompile();
 }
 
 async function triggerCompile() {
@@ -711,6 +748,7 @@ async function compile() {
     root: compileRoot(),
     entry: target,
     files: collectFileUpdates(),
+    fit: hooks.fit?.() ?? null, // on the phone, a screen to lay it out for
   });
   const run = () =>
     isPage() ? pageEditor.compile(request(), activePath) : invoke("compile_typst", request());
@@ -752,14 +790,17 @@ async function compile() {
     previewedPath = target;
     arrange.invalidate();
     requestAnimationFrame(() => {
+      hooks.pagesComing?.(result);
       renderPages(result.pages);
       arrange.compiled();
+      hooks.pagesChanged?.();
     });
     noteUsedImages(result.sources);
     if (isVisual()) refreshVisual(view);
     clearError();
     setDiagnostics(result.diagnostics);
     const n = result.pages.length;
+    if (!result.fitted) pageCount = n;
     const warnings = result.diagnostics.length;
     const t = result.timing;
     if (import.meta.env.DEV && t) {
@@ -773,7 +814,7 @@ async function compile() {
     // A passing message stays for its moment, and then this shows.
     if (!flashStatus.timer) statusEl.textContent = lastCompileStatus;
     updatePreviewTarget();
-    if (entryCompiled || project.kind === "file") noteThumbnail(result.pages);
+    if (!result.fitted && (entryCompiled || project.kind === "file")) noteThumbnail(result.pages);
   } else {
     showCompileError(result.diagnostics);
   }
@@ -943,6 +984,7 @@ function clearPreview() {
   arrange.clear();
   for (const slot of [...previewEl.children]) removePageSlot(slot);
   pageHashByIndex = [];
+  pageCount = 0;
 }
 
 function renderPages(pages, load = true) {
@@ -1018,7 +1060,8 @@ for (const type of ["wheel", "pointerdown", "touchstart", "keydown"]) {
 
 async function syncPreviewToCursor() {
   const isShown = isPage() && pageEditor.showsCursor();
-  if (!project.kind || isShown || (splitEl.classList.contains("view-editor") && !isPage())) {
+  const shown = hooks.previewShows?.() ?? (isPage() || !splitEl.classList.contains("view-editor"));
+  if (!project.kind || isShown || !shown) {
     cursorSyncPending = false;
     return;
   }
@@ -1028,17 +1071,24 @@ async function syncPreviewToCursor() {
   cursorSyncPending = false;
   const path = activePath;
   const generation = cursorSyncGeneration;
+  const { head } = view.state.selection.main;
   let positions;
-  try {
-    positions = await invoke("jump_from_cursor", {
-      path,
-      offsetUtf16: isVisual() ? cursorOffset(view) : view.state.selection.main.head,
-    });
-  } catch {
-    return;
+  const cursor = isVisual() ? cursorOffset(view) : head;
+  for (const offsetUtf16 of [cursor, ...(hooks.near?.(head) ?? [])]) {
+    try {
+      positions = await invoke("jump_from_cursor", { path, offsetUtf16 });
+    } catch {
+      return;
+    }
+    if (path !== activePath || generation !== cursorSyncGeneration) return;
+    if (positions.length) break;
   }
-  if (path !== activePath || generation !== cursorSyncGeneration || !positions.length) return;
-  revealInPreview(nearestToView(positions), { onlyIfHidden: true, mark: !isPage() });
+  if (!positions.length) return;
+  // After the pages the positions are on, which are shown in a frame of their own.
+  requestAnimationFrame(() => {
+    if (generation !== cursorSyncGeneration) return;
+    revealInPreview(nearestToView(positions), { onlyIfHidden: true, mark: !isPage() });
+  });
 }
 
 // The occurrence (text in a header repeats on every page) nearest what's on
@@ -1072,6 +1122,7 @@ function revealInPreview(pos, { onlyIfHidden = false, mark = true } = {}) {
   const top = page.top - viewport.top + (pos.y - size) * scale;
   const bottom = top + size * 1.3 * scale;
   const x = page.left - viewport.left + pos.x * scale;
+  if (hooks.reveal?.({ top, bottom, x })) return;
   const margin = 24;
   const hidden =
     top < margin ||
@@ -1101,11 +1152,13 @@ const ENTRY_FILE_CANDIDATES = ["main.typ", "book.typ", "index.typ"];
 
 const home = createHome({
   openProject: (record) => openRecord(record),
+  openAt: (record, place) => openAt(record, place),
   openFolder: () => openFolder(),
   openFile: () => openFile(),
   openScratch: () => openScratch(),
   cloneProject: () => cloneProject(),
   goBack: () => goBack(),
+  projectMenu: isPhone ? (record) => hooks.projectMenu?.(record) : null,
   settings,
 });
 
@@ -1113,6 +1166,18 @@ const home = createHome({
 function openRecord(record) {
   if (project.kind && record.id === project.id) return goBack();
   return record.kind === "file" ? openLoneFile(record.id) : openFolderProject(record.id);
+}
+
+/** Opens a record with something in one of its files pointed out. */
+async function openAt(record, { path, offset, found }) {
+  await openRecord(record);
+  if (project.id !== record.id) return;
+  if (path !== activePath && !(await loadFileIntoView(path))) return;
+  if (viewMode === "preview") applyViewMode("editor");
+  goTo(offset);
+  const { length } = view.state.doc; // of the file, which may have changed since
+  const to = Math.min(length, offset + found.length);
+  view.dispatch({ effects: pointOut({ from: Math.min(length, offset), to }) });
 }
 
 // Per-project view state, saved to the project's recents record.
@@ -1137,6 +1202,7 @@ function flushProjectState() {
         pageLayout,
         editorWidth: splitEl.style.getPropertyValue("--editor-w") || null,
         viewMode,
+        ...hooks.projectState?.(),
       },
     })
     .catch((e) => console.warn("saving project state failed:", e));
@@ -1145,7 +1211,8 @@ function flushProjectState() {
 function restoreViewState(state = {}) {
   if (state.editorWidth) splitEl.style.setProperty("--editor-w", state.editorWidth);
   else splitEl.style.removeProperty("--editor-w");
-  applyViewMode(["editor", "both", "preview"].includes(state.viewMode) ? state.viewMode : "both");
+  const modes = ["editor", "both", "preview"];
+  applyViewMode(modes.includes(state.viewMode) ? state.viewMode : isPhone ? "editor" : "both");
   zooms.single = typeof state.zoom === "number" ? state.zoom : 100;
   zooms.spread = typeof state.spreadZoom === "number" ? state.spreadZoom : null;
   // Projects saved before there were paired spreads have `spreads: true`.
@@ -1155,6 +1222,7 @@ function restoreViewState(state = {}) {
       ? "spread"
       : "single";
   setPageLayout(layout, { keepPlace: false });
+  hooks.stateRestored?.(state);
 }
 
 /** Forgets the open project's files and preview, leaving an empty editor. */
@@ -1164,6 +1232,7 @@ function resetWorkspace() {
   // left off, and its latest first page.
   flushProjectState();
   saveThumbnail();
+  hooks.closing?.();
   buffers.clear();
   syncByFile.clear();
   session++;
@@ -1204,11 +1273,13 @@ function showWorkspace() {
   renderOutline();
   triggerCompile();
   git.projectChanged();
+  hooks.shown?.("project");
 }
 
 function showHome() {
   document.body.classList.remove("booting");
   home.show();
+  hooks.shown?.("home");
 }
 
 // Picks which file to open first when a folder is loaded. Prefers a few
@@ -1338,6 +1409,7 @@ async function openLoneFile(path, { quiet = false } = {}) {
   applyEditorSettings();
   activePath = path;
   restoreViewState(record.state);
+  hooks.fileShown?.(path);
   // A lone file's imports resolve from its folder, so that's what to watch.
   watch(dirName(path));
   cursorSyncPending = true;
@@ -1370,13 +1442,15 @@ async function goHome() {
   await saveThumbnail();
   const name = project.kind === "file" ? fileName(project.id) : projectName();
   home.show({ open: { id: project.id ?? UNTITLED, name } });
+  hooks.shown?.("home");
 }
 
 /** Back from the projects screen to the project open underneath. */
 function goBack() {
   if (!project.kind || !home.visible) return;
   home.hide();
-  view.focus();
+  if (!isPhone) view.focus(); // there, that brings up the keyboard
+  hooks.shown?.("project");
 }
 
 function hasUnsaved() {
@@ -1434,7 +1508,7 @@ async function ensureBuffer(path) {
   if (buffers.has(path)) return buffers.get(path);
   const content = await invoke("read_file_text", { path });
   if (buffers.has(path)) return buffers.get(path); // loaded meanwhile
-  const buf = { state: newEditorState(content), dirty: false, diskText: content };
+  const buf = { state: newEditorState(content, path), dirty: false, diskText: content };
   buffers.set(path, buf);
   trackSync(path, buf.state.doc.length);
   return buf;
@@ -1470,6 +1544,7 @@ async function loadFileIntoView(path, opts = {}) {
   activePath = path;
   dirty = buf.dirty;
   refreshEditorDiagnostics();
+  hooks.fileShown?.(path);
   if (!opts.isInitial) {
     cursorSyncPending = true;
     saveProjectState();
@@ -1868,6 +1943,50 @@ async function newProjectFile() {
   }
 }
 
+/**
+ * Moves a file of the project to `to`, along with its open text and undo history.
+ * `move` does the moving on disk.
+ */
+async function moveFile(path, to, move) {
+  if (!(await saveAll())) throw new Error("The file couldn't be saved first.");
+  await move(path, to);
+  const wasEntry = project.entry === path;
+  const buf = buffers.get(path);
+  if (buf) {
+    buffers.delete(path);
+    syncByFile.delete(path);
+    buffers.set(to, buf);
+    if (activePath === path) activePath = to;
+    restartSync();
+  }
+  await refreshProjectFiles();
+  if (wasEntry) setEntry(to);
+  entrySources = null;
+  updateStatus();
+  if (activePath === to) hooks.fileShown?.(to);
+  triggerCompile();
+  saveProjectState();
+}
+
+/** Moves a file of the project (not the main one) to the trash; resolves to its id there. */
+async function trashFile(path) {
+  if (activePath === path) await loadFileIntoView(project.entry);
+  buffers.delete(path);
+  syncByFile.delete(path);
+  const id = await invoke("trash_file", { path });
+  restartSync();
+  await refreshProjectFiles();
+  triggerCompile();
+  return id;
+}
+
+/** Leaves the project for good, and shows the projects screen. */
+function closeProject() {
+  resetWorkspace();
+  watch(null);
+  showHome();
+}
+
 /** Makes `path` the file the preview compiles, and remembers it for the project. */
 function setEntry(path) {
   if (project.kind !== "folder" || path === project.entry) return;
@@ -2249,10 +2368,10 @@ for (const button of editorModeSeg.querySelectorAll("button")) {
 }
 showEditorMode();
 
-/** Puts the cursor at `offset`, in the middle of the pane. */
-function gotoOffset(offset) {
-  if (isVisual()) goTo(view, offset);
-  else gotoSource(view, offset);
+/** Puts the cursor at `offset`, in the middle of the pane; on a phone the keyboard stays as it was. */
+function goTo(offset) {
+  if (isVisual()) goToVisual(view, offset);
+  else gotoSource(view, offset, { focus: !isPhone });
 }
 
 /* =====================================================================
@@ -2268,6 +2387,7 @@ function applyViewMode(mode) {
   for (const btn of viewModeSeg.querySelectorAll("button")) {
     btn.classList.toggle("is-active", btn.dataset.mode === mode);
   }
+  hooks.modeChanged?.(mode);
 }
 
 for (const btn of viewModeSeg.querySelectorAll("button")) {
@@ -2351,7 +2471,9 @@ function setZoom(p) {
 /** Zooms so a page, or a spread, fills the preview's width; false while it's hidden. */
 function fitZoom() {
   const gap = spreads ? parseFloat(getComputedStyle(previewEl).columnGap) || 0 : 0;
-  const avail = previewScrollEl.clientWidth - 40 - gap;
+  const { paddingLeft, paddingRight } = getComputedStyle(previewScrollEl);
+  const padding = parseFloat(paddingLeft) + parseFloat(paddingRight);
+  const avail = previewScrollEl.clientWidth - padding - gap;
   if (avail <= 0) return false;
   setZoom((avail / (BASE_PAGE_WIDTH * (spreads ? 2 : 1))) * 100);
   return true;
@@ -2510,6 +2632,8 @@ window.addEventListener("keydown", (e) => {
    Reverse search (click preview → jump source)
    --------------------------------------------------------------------- */
 
+const AROUND = [0, -9, 9, -18, 18].flatMap((dy) => [0, -12, 12].map((dx) => [dx, dy])); // px
+
 previewEl.addEventListener("click", async (e) => {
   const pageEl = e.target.closest(".page");
   if (!pageEl) return;
@@ -2532,19 +2656,23 @@ previewEl.addEventListener("click", async (e) => {
   const rect = pageEl.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return;
 
-  const xPt = ((e.clientX - rect.left) / rect.width) * vbWidth;
-  const yPt = ((e.clientY - rect.top) / rect.height) * vbHeight;
-
   const pageIndex = Array.prototype.indexOf.call(previewEl.children, pageEl);
   if (pageIndex < 0) return;
 
   let result;
-  try {
-    result = await invoke("jump_from_click", { pageIndex, x: xPt, y: yPt });
-  } catch (err) {
-    console.warn("jump_from_click failed:", err);
-    return;
+  // A finger may land between two lines: then around it too.
+  for (const [dx, dy] of isPhone ? AROUND : [[0, 0]]) {
+    const x = ((e.clientX + dx - rect.left) / rect.width) * vbWidth;
+    const y = ((e.clientY + dy - rect.top) / rect.height) * vbHeight;
+    try {
+      result = await invoke("jump_from_click", { pageIndex, x, y });
+    } catch (err) {
+      console.warn("jump_from_click failed:", err);
+      return;
+    }
+    if (result?.found) break;
   }
+  if (result?.url) hooks.openUrl?.(result.url);
   if (!result?.found || result.url) return;
   // A link to elsewhere in the document.
   if (result.position) {
@@ -2552,11 +2680,15 @@ previewEl.addEventListener("click", async (e) => {
     return;
   }
   if (result.offset_utf16 == null) return;
-  // Possibly another file: the chapter the clicked text came from.
-  if (!result.untitled && result.path && result.path !== activePath) {
-    if (!(await loadFileIntoView(result.path))) return;
-  }
-  gotoOffset(fromEngine(syncKey(), result.offset_utf16));
+  const jump = async () => {
+    // Possibly another file: the chapter the clicked text came from.
+    if (!result.untitled && result.path && result.path !== activePath) {
+      if (!(await loadFileIntoView(result.path))) return;
+    }
+    goTo(fromEngine(syncKey(), result.offset_utf16));
+  };
+  if (hooks.previewTapped) hooks.previewTapped(e, jump);
+  else await jump();
 });
 
 /* =====================================================================
@@ -2642,6 +2774,7 @@ function fileRow(path, name, depth) {
       "Changed since the last commit";
     row.appendChild(mark);
   }
+  hooks.fileRow?.(row);
   return row;
 }
 
@@ -2711,6 +2844,7 @@ fileTreeEl.addEventListener("click", (e) => {
   if (file) {
     const path = file.dataset.path;
     if (path && path !== activePath) loadFileIntoView(path);
+    hooks.leavePanel?.();
   }
 });
 
@@ -2718,6 +2852,11 @@ fileTreeEl.addEventListener("contextmenu", (e) => {
   const row = e.target.closest(".tree-row");
   if (!row?.dataset.path) return;
   const path = row.dataset.path;
+  if (hooks.fileMenu) {
+    e.preventDefault();
+    if (row.classList.contains("tree-file")) hooks.fileMenu(path);
+    return;
+  }
   if (row.classList.contains("tree-folder")) {
     showContextMenu(e, [{ label: "Show in File Manager", action: () => reveal(path) }]);
     return;
@@ -2830,7 +2969,8 @@ sidebarListEl.addEventListener("click", (e) => {
   const target = e.target.closest("[data-offset]");
   if (!target) return;
   e.preventDefault();
-  gotoOffset(+target.dataset.offset);
+  hooks.leavePanel?.();
+  goTo(+target.dataset.offset);
 });
 
 sidebarListEl.addEventListener("keydown", (e) => {
@@ -2838,7 +2978,7 @@ sidebarListEl.addEventListener("keydown", (e) => {
   const target = e.target.closest("[data-offset]");
   if (!target) return;
   e.preventDefault();
-  gotoOffset(+target.dataset.offset);
+  goTo(+target.dataset.offset);
 });
 
 function applySidebarVisibility() {
@@ -2863,7 +3003,8 @@ const sidebarTabsEl = document.querySelector(".sidebar-tabs");
 const outlinePanelEl = document.getElementById("outline-panel");
 const resourcesPanelEl = document.getElementById("resources-panel");
 const gitPanelEl = document.getElementById("git-panel");
-const SIDEBAR_TABS = ["outline", "images", "git"];
+const filesPanelEl = fileTreeEl.closest("section"); // above them, on the desktop
+const SIDEBAR_TABS = ["outline", ...(isPhone ? ["files"] : []), "images", "git"];
 
 function applySidebarTab() {
   const tab = SIDEBAR_TABS.includes(settings.sidebarTab) ? settings.sidebarTab : "outline";
@@ -2876,6 +3017,7 @@ function applySidebarTab() {
   outlinePanelEl.hidden = tab !== "outline";
   resourcesPanelEl.hidden = tab !== "images";
   gitPanelEl.hidden = tab !== "git";
+  if (isPhone) filesPanelEl.hidden = tab !== "files";
 }
 
 function setSidebarTab(tab) {
@@ -2901,6 +3043,7 @@ applySidebarTab();
 
 /** Shows a passing message in the status bar. */
 function flashStatus(message) {
+  hooks.flash?.(message);
   updateStatus(message);
   clearTimeout(flashStatus.timer);
   flashStatus.timer = setTimeout(() => {
@@ -3170,7 +3313,8 @@ async function engineReady(timeout = 4000) {
       flashStatus("Fix the compile error first, then try again.");
       return false;
     }
-    if (idle) scheduleCompile();
+    if (compileTimer) compileNow();
+    else if (idle) scheduleCompile();
     if (performance.now() > until || !project.kind) {
       flashStatus("The preview is still catching up. Try again in a moment.");
       return false;
@@ -3314,6 +3458,7 @@ const findState = { path: null, index: 0 };
 async function showImageUses(asset) {
   let uses = [];
   try {
+    await hooks.asPrinted?.();
     uses = await invoke("asset_uses", { file: asset.path });
   } catch {}
   if (!uses.length) {
@@ -3371,6 +3516,7 @@ const resources = createResources(resourcesPanelEl, {
 
 /** Brings up the sidebar's Git panel. */
 function showGit() {
+  if (hooks.showPanel) return hooks.showPanel("git");
   if (!settings.sidebarVisible) sidebarToggleBtn.click();
   setSidebarTab("git");
 }
@@ -3429,7 +3575,8 @@ async function migrateLegacyProject() {
   return saved.root;
 }
 
-(async function boot() {
+/** Opens what was asked for, or was open last, or the projects screen. */
+export async function boot() {
   onOpenRequest(({ root, file }) => openFolderProject(root, file));
   try {
     const launch = await takeLaunchTarget();
@@ -3447,6 +3594,90 @@ async function migrateLegacyProject() {
     console.warn("restoring the last session failed:", e);
   }
   showHome();
-})();
+}
+
+/**
+ * What the phone's interface is built on (src/mobile/), which puts its own
+ * functions in `hooks`. The Android app calls `boot` once that's in place; see
+ * android/web/main.js.
+ */
+export const workspace = {
+  hooks,
+  view,
+  settings,
+  project,
+  home,
+  git,
+  resources,
+  settingsMenu,
+  get activePath() {
+    return activePath;
+  },
+  get viewMode() {
+    return viewMode;
+  },
+  get pageCount() {
+    return pageCount;
+  },
+  get zoom() {
+    return zoomPercent;
+  },
+  get pageLayout() {
+    return pageLayout;
+  },
+  get previewedPath() {
+    return previewedPath;
+  },
+  setViewMode(mode) {
+    if (mode === viewMode) return;
+    applyViewMode(mode);
+    saveProjectState();
+  },
+  saveSettings: () => saveSettings(settings),
+  applySettings,
+  setSidebarTab,
+  setZoom,
+  setPageLayout,
+  openFolderProject,
+  loadFileIntoView,
+  refreshProjectFiles,
+  saveAll,
+  saveFileAs,
+  saveProjectState,
+  flushProjectState,
+  saveThumbnail,
+  settleUnsaved,
+  setEntry,
+  moveFile,
+  trashFile,
+  closeProject,
+  trashImage,
+  showImageUses,
+  showSource,
+  newProjectFile,
+  chooseImages,
+  goHome,
+  goBack,
+  pickFile,
+  openSettings,
+  compileNow,
+  engineReady,
+  addImagePaths,
+  insertImagesInEditor,
+  blockFor,
+  goToDiagnostic,
+  syncPreviewToCursor() {
+    cursorSyncPending = true;
+    return syncPreviewToCursor();
+  },
+  textOf: (path) =>
+    path === activePath ? getDocText(view) : buffers.get(path)?.state.doc.toString(),
+  /** The files that are open, as `[path, state]`. */
+  openStates: () =>
+    [...buffers].map(([path, buf]) => [path, path === activePath ? view.state : buf.state]),
+  isCompiling: () => compiling || Boolean(compileTimer),
+};
+
+if (!isPhone) boot();
 
 if (import.meta.env.DEV) import("./bench.js");

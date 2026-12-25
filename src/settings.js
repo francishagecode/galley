@@ -3,7 +3,7 @@
 // what's in it; every change applies and is saved right away.
 
 import { h } from "./dom.js";
-import { ask } from "./platform.js";
+import { ask, isPhone } from "./platform.js";
 
 /** Themes by the name of their class in styles.css (`theme-<name>`). */
 export const THEMES = {
@@ -15,17 +15,24 @@ export const THEMES = {
   paper: "Paper",
   solar: "Solar",
 };
+export const LIGHT_THEMES = new Set(["paper", "solar"]);
 
-const FONTS = {
-  "'JetBrains Mono', ui-monospace, monospace": "JetBrains Mono",
-  "ui-monospace, 'SF Mono', Menlo, monospace": "System Mono",
-  "'Fira Code', ui-monospace, monospace": "Fira Code",
-  "'IBM Plex Mono', ui-monospace, monospace": "IBM Plex Mono",
-  "Menlo, ui-monospace, monospace": "Menlo",
-  "Monaco, ui-monospace, monospace": "Monaco",
-  "Consolas, ui-monospace, monospace": "Consolas",
-  "'Cascadia Code', ui-monospace, monospace": "Cascadia Code",
-};
+const FONTS = isPhone
+  ? {
+      "sans-serif": "System",
+      serif: "System serif",
+      "'JetBrains Mono', monospace": "JetBrains Mono",
+    }
+  : {
+      "'JetBrains Mono', ui-monospace, monospace": "JetBrains Mono",
+      "ui-monospace, 'SF Mono', Menlo, monospace": "System Mono",
+      "'Fira Code', ui-monospace, monospace": "Fira Code",
+      "'IBM Plex Mono', ui-monospace, monospace": "IBM Plex Mono",
+      "Menlo, ui-monospace, monospace": "Menlo",
+      "Monaco, ui-monospace, monospace": "Monaco",
+      "Consolas, ui-monospace, monospace": "Consolas",
+      "'Cascadia Code', ui-monospace, monospace": "Cascadia Code",
+    };
 
 const ICONS = {
   general:
@@ -34,6 +41,8 @@ const ICONS = {
   appearance:
     '<svg viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 1 10-10c0 2.8-2.2 4-4 4h-2.3a1.7 1.7 0 0 0-1.3 2.8c.9 1.1.2 3.2-2.4 3.2Z"/><path d="M13.5 6.5h.01M17.5 10.5h.01M8.5 7.5h.01M6.5 12.5h.01"/></svg>',
   git: '<svg viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
+  phone:
+    '<svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18.5h2"/></svg>',
   chevron: '<svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
   undo: '<svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
@@ -45,12 +54,14 @@ const ICONS = {
 
 // Each row changes the setting named `key`. Numbers show as `value / scale`,
 // with `min`, `max` and `step` as shown. A row whose `needs` setting is off is
-// disabled. A row with `git` instead of a `key` isn't a setting of Galley's: it
-// shows something kept elsewhere (see GIT_CONTROLS).
-const PAGES = [
+// disabled. A row with `other` instead of a `key` isn't a setting of Galley's: it
+// shows something kept elsewhere (see OTHER_CONTROLS). `on` is where there's such
+// a thing, when that's only the "phone" or the "desktop".
+const ALL_PAGES = [
   {
     id: "general",
     label: "General",
+    on: "desktop", // a phone saves all by itself
     sections: [
       {
         title: "Saving",
@@ -78,7 +89,7 @@ const PAGES = [
   },
   {
     id: "editor",
-    label: "Editor",
+    label: isPhone ? "Writing" : "Editor",
     sections: [
       {
         title: "Text",
@@ -86,7 +97,9 @@ const PAGES = [
           {
             key: "fontFamily",
             title: "Font",
-            description: "Fonts that aren't installed fall back to the system's.",
+            description: isPhone
+              ? "For writing. The document has its own."
+              : "Fonts that aren't installed fall back to the system's.",
             control: "select",
             options: FONTS,
           },
@@ -96,7 +109,7 @@ const PAGES = [
             description: "In pixels.",
             control: "number",
             min: 10,
-            max: 24,
+            max: isPhone ? 32 : 24,
             step: 1,
           },
           {
@@ -108,6 +121,51 @@ const PAGES = [
             min: 1.2,
             max: 2.2,
             step: 0.1,
+          },
+        ],
+      },
+      {
+        title: "Typing",
+        on: "phone",
+        rows: [
+          {
+            key: "autocorrect",
+            title: "Keyboard suggestions",
+            description: "Autocorrect, and a capital to start a sentence.",
+            control: "switch",
+          },
+          {
+            key: "smartLists",
+            title: "Continue lists",
+            description: "Enter starts the next item, and leaves the list on an empty one.",
+            control: "switch",
+          },
+          {
+            key: "liveMath",
+            title: "Show equations while typing",
+            description: "A strip above the keyboard, with the line as it will look.",
+            control: "switch",
+          },
+          {
+            key: "haptics",
+            title: "Vibrate on touch",
+            description: "A light tick for the keys over the keyboard.",
+            control: "switch",
+          },
+        ],
+      },
+      {
+        title: "Goal",
+        on: "phone",
+        rows: [
+          {
+            key: "dailyGoal",
+            title: "Words a day",
+            description: "0 for none.",
+            control: "number",
+            min: 0,
+            max: 5000,
+            step: 50,
           },
         ],
       },
@@ -153,6 +211,29 @@ const PAGES = [
             description: "Colors the whole window, including syntax highlighting.",
             control: "themes",
           },
+          {
+            key: "followSystem",
+            on: "phone",
+            title: "Light during the day",
+            description: "Changes to a light theme when the phone is in light mode.",
+            control: "switch",
+          },
+          {
+            key: "lightTheme",
+            on: "phone",
+            title: "Light theme",
+            description: "The one to change to.",
+            control: "select",
+            options: { paper: "Paper", solar: "Solar" },
+            needs: "followSystem",
+          },
+          {
+            key: "darkPages",
+            title: "Dark pages",
+            description:
+              "In dark themes, white pages are shown black and pictures in negative. Exports stay as they are.",
+            control: "switch",
+          },
         ],
       },
     ],
@@ -175,7 +256,7 @@ const PAGES = [
             key: "gitMedia",
             title: "Images and other media",
             description:
-              "With the text is simplest. Git LFS is for large files. Not in Git keeps them on this computer only. For a project you have, change it in its repository settings.",
+              "With the text is simplest. Git LFS is for large files. Not in Git keeps them on this device only. For a project you have, change it in its repository settings.",
             control: "select",
             options: { git: "With the text", lfs: "In Git LFS", local: "Not in Git" },
           },
@@ -185,14 +266,14 @@ const PAGES = [
         title: "You",
         rows: [
           {
-            git: "identity",
+            other: "identity",
             title: "Your name on commits",
             description: "Kept in Git's own settings, for all your projects.",
           },
           {
-            git: "accounts",
+            other: "accounts",
             title: "Signed in to",
-            description: "Galley asks when a server needs it. Your computer's keychain keeps it.",
+            description: "Galley asks when a server needs it. Your device's keychain keeps it.",
           },
         ],
       },
@@ -210,7 +291,54 @@ const PAGES = [
       },
     ],
   },
+  {
+    id: "phone",
+    label: "Phone",
+    on: "phone",
+    sections: [
+      {
+        title: "Fonts",
+        rows: [
+          {
+            other: "fonts",
+            title: "Your fonts",
+            description: "For documents, next to the ones that come with Galley and Android.",
+          },
+        ],
+      },
+      {
+        title: "Files",
+        rows: [
+          {
+            other: "files",
+            title: "Your projects",
+            description:
+              "They're folders on this phone. Other apps get at them through Android's Files app.",
+          },
+        ],
+      },
+      {
+        title: "Galley",
+        rows: [
+          { other: "version", title: "Version", description: "Free, and made for Typst." },
+          {
+            other: "restore",
+            title: "Default settings",
+            description: "Puts everything here back to how it was at first.",
+          },
+        ],
+      },
+    ],
+  },
 ];
+
+const isHere = ({ on }) => !on || on === (isPhone ? "phone" : "desktop");
+const PAGES = ALL_PAGES.filter(isHere).map((page) => ({
+  ...page,
+  sections: page.sections
+    .filter(isHere)
+    .map((section) => ({ ...section, rows: section.rows.filter(isHere) })),
+}));
 
 const ROWS = PAGES.flatMap((page) => page.sections.flatMap((section) => section.rows)).filter(
   (row) => row.key,
@@ -320,33 +448,73 @@ const CONTROLS = {
   },
 };
 
-// What the rows with `git` show. Each takes its element and `git` (`call`, which
-// asks the main process, and `askIdentity`), and fills it in; again after a change.
-const GIT_CONTROLS = {
-  async identity(el, git) {
-    const show = () => GIT_CONTROLS.identity(el, git);
-    const { name, email } = await git.call("identity");
+const smallButton = (label, onClick) =>
+  h("button", { type: "button", class: "btn-outline sm", on: { click: onClick } }, label);
+const shownValue = (text) => h("span", { class: "settings-value" }, text);
+
+// What the rows with `other` show. Each takes its element and `host` (`git`, which
+// asks the main process, `askIdentity` and `restore`), and fills it in; again after
+// a change.
+const OTHER_CONTROLS = {
+  async fonts(el) {
+    const { fonts, restart } = window.galley.phone;
+    const names = await fonts.list();
+    const show = () => OTHER_CONTROLS.fonts(el);
+    const changed = async () => {
+      await show();
+      el.append(smallButton("Restart to use them", restart));
+    };
+    el.replaceChildren(
+      ...names.map((name) =>
+        h(
+          "div",
+          { class: "settings-account" },
+          shownValue(name),
+          smallButton("Remove", () => fonts.remove(name).then(changed)),
+        ),
+      ),
+      smallButton("Add fonts…", async () => (await fonts.add()) && changed()),
+    );
+  },
+
+  async files(el) {
+    el.replaceChildren(
+      smallButton("Show", () => window.galley.reveal(window.galley.phone.projectsDir)),
+    );
+  },
+
+  async version(el) {
+    el.replaceChildren(shownValue(window.galley.phone.version));
+  },
+
+  async restore(el, host) {
+    el.replaceChildren(smallButton("Restore…", host.restore));
+  },
+
+  async identity(el, host) {
+    const show = () => OTHER_CONTROLS.identity(el, host);
+    const { name, email } = await host.git("identity");
     const change = h(
       "button",
       { type: "button", class: "btn-outline sm" },
       name ? "Change…" : "Set…",
     );
     change.addEventListener("click", async () => {
-      if (await git.askIdentity()) show();
+      if (await host.askIdentity()) show();
     });
     const text = name || email ? [name, email].filter(Boolean).join(" · ") : "Not set yet";
     el.replaceChildren(h("span", { class: "settings-value" }, text), change);
   },
 
-  async accounts(el, git) {
-    const accounts = await git.call("signedIn");
+  async accounts(el, host) {
+    const accounts = await host.git("signedIn");
     if (!accounts.length) {
       el.replaceChildren(h("span", { class: "settings-value" }, "Nowhere yet"));
       return;
     }
     const out = async (host) => {
-      await git.call("signOut", { host });
-      GIT_CONTROLS.accounts(el, git);
+      await host.git("signOut", { host });
+      OTHER_CONTROLS.accounts(el, host);
     };
     el.replaceChildren(
       ...accounts.map(({ host, username }) =>
@@ -368,9 +536,11 @@ const GIT_CONTROLS = {
 /**
  * Builds the settings screen over `settings`, which it changes in place:
  * `onChange(key)` is called after each change. `defaults` has the values the
- * reset buttons go back to. `git` is for the rows about Git (see GIT_CONTROLS).
+ * reset buttons go back to. `git` and `askIdentity` are for the rows about Git (see
+ * OTHER_CONTROLS).
  */
-export function createSettingsMenu({ settings, defaults, onChange, git }) {
+export function createSettingsMenu({ settings, defaults, onChange, git, askIdentity }) {
+  const host = { git, askIdentity, restore: restoreDefaults };
   const dialog = element("dialog", "settings");
   dialog.setAttribute("aria-label", "Settings");
   dialog.innerHTML = `
@@ -410,10 +580,10 @@ export function createSettingsMenu({ settings, defaults, onChange, git }) {
     reflect();
   }
 
-  function buildGitRow(row) {
-    const control = element("div", "settings-git");
+  function buildOtherRow(row) {
+    const control = element("div", `settings-git is-${row.other}`);
     reflectors.push(() => {
-      GIT_CONTROLS[row.git](control, git).catch((e) => {
+      OTHER_CONTROLS[row.other](control, host).catch((e) => {
         control.replaceChildren(h("span", { class: "settings-value" }, e.message));
       });
     });
@@ -426,7 +596,7 @@ export function createSettingsMenu({ settings, defaults, onChange, git }) {
   }
 
   function buildRow(row) {
-    if (row.git) return buildGitRow(row);
+    if (row.other) return buildOtherRow(row);
     const el = element("div", "settings-row");
     const text = element("div", "settings-row-text");
     const title = element("h3", "", { textContent: row.title });
@@ -444,6 +614,13 @@ export function createSettingsMenu({ settings, defaults, onChange, git }) {
       change(row.key, defaults[row.key]);
       control.focus(); // the button just went away
     });
+    // For a switch, the whole row will do.
+    if (row.control === "switch") {
+      el.classList.add("is-pressable");
+      el.addEventListener("click", (e) => {
+        if (!e.target.closest("button")) control.el.click();
+      });
+    }
     el.classList.toggle("is-stacked", Boolean(control.below));
     el.append(text, control.el);
 
@@ -496,8 +673,10 @@ export function createSettingsMenu({ settings, defaults, onChange, git }) {
     tabs[tabs.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
   });
 
-  restoreEl.addEventListener("click", async () => {
+  restoreEl.addEventListener("click", restoreDefaults);
+  async function restoreDefaults() {
     const changed = ROWS.filter(isChanged);
+    if (!changed.length) return;
     const ok = await ask({
       message: "Restore the default settings?",
       detail: `This resets: ${changed.map((row) => row.title).join(", ")}.`,
@@ -506,11 +685,12 @@ export function createSettingsMenu({ settings, defaults, onChange, git }) {
     });
     if (!ok) return;
     for (const { key } of changed) change(key, defaults[key]);
-  });
+  }
 
   function open() {
     // Not over another dialog or palette, which would still get its keys.
-    if (document.querySelector("dialog[open], .modal-scrim, .quickpick-scrim")) return;
+    if (document.querySelector("dialog[open]:not(.is-closing), .modal-scrim, .quickpick-scrim"))
+      return;
     reflect();
     dialog.showModal();
   }
