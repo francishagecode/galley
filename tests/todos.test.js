@@ -22,7 +22,7 @@ See https://x.y/TODO and \`// TODO no\`.
       [3, "FIXME this is wrong."],
       [4, "TODO and that"],
       [5, "TODO: Rewrite *all* [x] of it"],
-      [9, "TODO: red"],
+      [9, "TODO: y"],
       [9, "XXX"],
       [11, "TODO: open"],
     ],

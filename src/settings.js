@@ -308,7 +308,7 @@ const PAGES = [
         title: "Focus mode",
         rows: [
           number("focusWidth", {
-            title: "Widest line",
+            title: "Widest line in focus mode",
             description: "In characters. Focus mode has only the text on screen.",
             step: 5,
           }),
@@ -980,6 +980,7 @@ function buildShortcuts({ shortcuts }) {
     reflect();
   }
 
+  let isInSearch = false;
   const focus = (id) => list.querySelector(`[data-id="${id}"]`)?.focus();
 
   function row(command) {
@@ -1028,7 +1029,7 @@ function buildShortcuts({ shortcuts }) {
     );
   }
 
-  function reflect({ all = true } = {}) {
+  function reflect({ all = !isInSearch } = {}) {
     const commands = shortcuts();
     const query = filter.value.trim().toLowerCase().replace(/\s+/g, " ");
     const matches = ({ id, title, group }) =>
@@ -1064,7 +1065,8 @@ function buildShortcuts({ shortcuts }) {
     /** Lists the commands that match; for the search over all pages. */
     search(query) {
       filter.value = query;
-      reflect({ all: !query }); // the settings are there themselves
+      isInSearch = Boolean(query); // the settings are there themselves
+      reflect();
       return list.querySelector(".settings-row") !== null;
     },
   };
@@ -1335,7 +1337,8 @@ export function createSettingsMenu({
     const el = key && found.find(({ row }) => row.key === key)?.el;
     if (!el) return;
     el.scrollIntoView({ block: "center" });
-    el.querySelector(":is(input, select, textarea, button):not(.settings-reset)")?.focus();
+    const field = el.querySelector("input, select, textarea");
+    (field ?? el.querySelector("button:not(.settings-reset)"))?.focus();
   }
 
   function close() {

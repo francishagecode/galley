@@ -9,7 +9,7 @@ const WORD = String.raw`\b(?:TODO|FIXME|XXX)\b`;
 // Raw text, which is passed over; a comment; or a call. "https://" isn't a comment.
 const PLACES = new RegExp(
   [
-    /(`{3,})(?!`)[^]*?\1|`[^`\n]*`/,
+    /(?<!`)(`{3,})(?!`)[^]*?\1|`[^`\n]*`/,
     /(?<!:)\/\/(?<line>.*)|\/\*(?<block>[^]*?)\*\//,
     /#(?:[\w-]+\.)?(?<call>(?:inline-)?todo)(?=[[(])/,
   ]
@@ -50,7 +50,11 @@ export function todosIn(text) {
   for (const place of text.matchAll(PLACES)) {
     const { line: rest, block, call } = place.groups;
     if (call) {
-      const said = argumentsAt(text, place.index + place[0].length);
+      const at = place.index + place[0].length;
+      const given = argumentsAt(text, at);
+      // What it says comes after how it looks: `#todo(position: "inline")[Fix this]`.
+      const after = at + given.length + 2;
+      const said = text[at] === "(" && text[after] === "[" ? argumentsAt(text, after) : given;
       add(place.index, `TODO: ${said}`);
       continue;
     }
@@ -80,12 +84,12 @@ export const todoMarks = ViewPlugin.fromClass(
       this.marks = matcher.createDeco(view);
     }
     update(update) {
-      // Whether it's a comment is only known once the text was read that far.
+      // Whether it's a comment is only known once the text was read that far, and what's
+      // written may begin or end one around the lines after it.
       const isRead = syntaxTree(update.startState) !== syntaxTree(update.state);
-      this.marks =
-        isRead && !update.docChanged
-          ? matcher.createDeco(update.view)
-          : matcher.updateDeco(update, this.marks);
+      this.marks = isRead
+        ? matcher.createDeco(update.view)
+        : matcher.updateDeco(update, this.marks);
     }
   },
   { decorations: (it) => it.marks },

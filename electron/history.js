@@ -75,7 +75,7 @@ export class FileHistory {
     const names = await readdir(folder).catch(() => []);
     return names
       .map((name) => Number(VERSION.exec(name)?.[1]))
-      .filter(Boolean)
+      .filter((at) => !Number.isNaN(at))
       .sort((a, b) => b - a);
   }
 
@@ -119,21 +119,27 @@ export class FileHistory {
   }
 
   async #add(file, at, data, now) {
-    this.last.set(file, now);
     const folder = this.#folderOf(file);
     const times = await this.#times(folder);
     if (times.length) {
       const newest = await readFile(path.join(folder, `${times[0]}.gz`)).then(unpack, () => null);
-      if (newest?.equals(data)) return;
+      if (newest?.equals(data)) return void this.last.set(file, now);
     } else {
       await mkdir(folder, { recursive: true, mode: 0o700 });
       await writeFile(path.join(folder, "about.json"), JSON.stringify({ file }), { mode: 0o600 });
     }
     while (times.includes(at)) at++;
     const made = path.join(folder, `${at}.gz`);
-    await writeFile(`${made}.tmp`, await pack(data), { mode: 0o600 });
-    await utimes(`${made}.tmp`, now / 1000, now / 1000);
-    await rename(`${made}.tmp`, made);
+    try {
+      await writeFile(`${made}.tmp`, await pack(data), { mode: 0o600 });
+      await utimes(`${made}.tmp`, now / 1000, now / 1000);
+      await rename(`${made}.tmp`, made);
+    } catch (e) {
+      await rm(`${made}.tmp`, { force: true });
+      throw e;
+    }
+    // Only now, so that one that couldn't be written is tried again at the next save.
+    this.last.set(file, now);
     await this.#thin(folder, now);
   }
 
@@ -193,8 +199,12 @@ export class FileHistory {
         const target = this.#folderOf(now);
         await mkdir(target, { recursive: true, mode: 0o700 });
         // Another file may have had that name before; its versions stay there too.
+        const taken = new Set(await this.#times(target));
         for (const at of await this.#times(folder)) {
-          await rename(path.join(folder, `${at}.gz`), path.join(target, `${at}.gz`));
+          let free = at;
+          while (taken.has(free)) free++;
+          taken.add(free);
+          await rename(path.join(folder, `${at}.gz`), path.join(target, `${free}.gz`));
         }
         await writeFile(path.join(target, "about.json"), JSON.stringify({ file: now }), {
           mode: 0o600,

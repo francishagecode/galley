@@ -36,8 +36,8 @@ export function tabNames(paths) {
 }
 
 /**
- * Tabs in `el`. `open(path)` shows a file, `close(path)` closes its tab, `move(path,
- * target)` puts it where another one is, and `menu(event, path)` shows what else there is.
+ * Tabs in `el`. `open(path)` shows a file, `close(path)` closes its tab (with `true`
+ * after the path if it's by the mouse), `move(path, target)` puts it where another one is, and `menu(event, path)` shows what else there is.
  */
 export function createFileTabs(el, { open, close, move, menu }) {
   const drawn = new Map(); // path -> { key, tab }: what a tab was drawn from, and as
@@ -49,12 +49,12 @@ export function createFileTabs(el, { open, close, move, menu }) {
 
   el.addEventListener("click", (e) => {
     const path = pathOf(e.target);
-    if (path) (e.target.closest(".file-tab-close") ? close : open)(path);
+    if (path) (e.target.closest(".file-tab-close") ? close : open)(path, true);
   });
   // The middle button closes, as in a browser, rather than start to scroll.
   el.addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault());
   el.addEventListener("auxclick", (e) => {
-    if (e.button === 1 && pathOf(e.target)) close(pathOf(e.target));
+    if (e.button === 1 && pathOf(e.target)) close(pathOf(e.target), true);
   });
   el.addEventListener("contextmenu", (e) => pathOf(e.target) && menu(e, pathOf(e.target)));
   el.addEventListener("keydown", (e) => {

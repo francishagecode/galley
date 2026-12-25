@@ -941,8 +941,8 @@ const projectPaths = () => project.files.filter((f) => !f.is_dir).map((f) => f.r
 const nameOf = (key) => project.files.find((f) => f.path === key)?.rel_path ?? null;
 
 /** What's in the project's Typst files, by their paths in it. */
-async function typstTexts() {
-  const files = project.files.filter((f) => !f.is_dir && isTypst(f.path)).slice(0, 500);
+async function typstTexts(most = 500) {
+  const files = project.files.filter((f) => !f.is_dir && isTypst(f.path)).slice(0, most);
   const read = async ({ path, rel_path }) => {
     const text = openDoc(path)?.toString() ?? (await readText(path).catch(() => ""));
     return [rel_path, text];
@@ -1106,7 +1106,7 @@ async function findUses() {
 /** Lists what the project's files say is still to be done, this one's first. */
 async function chooseTodo() {
   const here = todosIn(getDocText(view)).map((it) => ({ ...it, path: activePath }));
-  const texts = project.kind === "folder" ? await typstTexts() : new Map();
+  const texts = project.kind === "folder" ? await typstTexts(5000) : new Map();
   const elsewhere = project.files
     .filter(({ path, rel_path }) => path !== activePath && texts.has(rel_path))
     .flatMap(({ path, rel_path }) => todosIn(texts.get(rel_path)).map((it) => ({ ...it, path })));
@@ -2138,6 +2138,7 @@ async function openFolderProject(root, preferredActive = null, { quiet = false }
   project.entry = has(record.entry) ? record.entry : pickInitialFile(files);
   project.tabs = (record.state?.tabs ?? []).filter(has);
   closedTabs = [];
+  unlisted.clear();
   restoreViewState(record.state);
   watch(root);
 
@@ -2457,6 +2458,7 @@ async function loadFileIntoView(path, opts = {}) {
   view.dispatch({ effects: buf.scroll ?? scrollToCursor(buf.state) });
   activePath = path;
   if (hasTabs()) project.tabs = withTab(project.tabs, path, previousPath);
+  if (project.kind === "folder" && !project.files.some((f) => f.path === path)) unlisted.add(path);
   recentFiles = [path, ...recentFiles.filter((other) => other !== path)].slice(0, 30);
   dirty = buf.dirty;
   refreshEditorDiagnostics();
@@ -3097,6 +3099,7 @@ const exporting = createExport({
    --------------------------------------------------------------------- */
 
 let viewMode = "both";
+let isKeyInPopOut = false; // while a shortcut that was pressed there is looked at
 
 function applyViewMode(mode) {
   viewMode = mode;
@@ -3176,7 +3179,9 @@ const popOut = createPopOut({
     };
   },
   onKey(e) {
+    isKeyInPopOut = true;
     commands.onKeyDown(e);
+    isKeyInPopOut = false;
     // What a command asks is asked in the main window.
     if (e.defaultPrevented) setTimeout(() => dialogOpen() && window.focus(), 50);
   },
@@ -3581,19 +3586,44 @@ const fileTree = createFileTree(fileTreeEl, {
 const fileTabsEl = document.getElementById("file-tabs");
 let closedTabs = []; // the last one last
 
+let closingTab = Promise.resolve();
+// Files that are open but not in the file tree, like ones in a folder it leaves out.
+const unlisted = new Set();
+
 const hasTabs = () => settings.fileTabs && project.kind === "folder";
 
+/** The tabs there are now. One whose file is away, say on another branch, comes back with it. */
+function shownTabs() {
+  const there = new Set(project.files.map((f) => f.path));
+  for (const path of unlisted) if (there.has(path)) unlisted.delete(path);
+  return project.tabs.filter(
+    (path) =>
+      path === activePath ||
+      !there.size ||
+      there.has(path) ||
+      unlisted.has(path) ||
+      buffers.get(path)?.dirty,
+  );
+}
+
 const fileTabs = createFileTabs(fileTabsEl, {
-  open: (path) => path !== activePath && loadFileIntoView(path),
-  close: closeTab,
+  async open(path, isPointer) {
+    if (path !== activePath) await loadFileIntoView(path);
+    if (isPointer) view.focus();
+  },
+  async close(path, isPointer) {
+    await closeTab(path);
+    if (isPointer) view.focus();
+  },
   move(path, target) {
     project.tabs = movedTab(project.tabs, path, target);
     saveProjectState();
     renderTabs();
   },
   menu(event, path) {
-    const others = project.tabs.filter((it) => it !== path);
-    const after = project.tabs.slice(project.tabs.indexOf(path) + 1);
+    const tabs = shownTabs();
+    const others = tabs.filter((it) => it !== path);
+    const after = tabs.slice(tabs.indexOf(path) + 1);
     showContextMenu(event, [
       { label: "Close", action: () => closeTab(path), disabled: !others.length },
       { label: "Close Others", action: () => closeTabs(others, path), disabled: !others.length },
@@ -3603,7 +3633,7 @@ const fileTabs = createFileTabs(fileTabsEl, {
         disabled: !after.length,
       },
       "-",
-      { label: "Show in File Manager", action: () => reveal(path) },
+      ...pathItems(path),
     ]);
   },
 });
@@ -3614,11 +3644,11 @@ function renderTabs() {
   const there = new Map(project.files.map((f) => [f.path, f.rel_path]));
   // One that was open before there were tabs, or that's new, has none yet.
   if (activePath) project.tabs = withTab(project.tabs, activePath);
-  if (there.size) project.tabs = project.tabs.filter((it) => it === activePath || there.has(it));
-  const paths = project.tabs.map((path) => there.get(path) ?? fileName(path));
+  const tabs = shownTabs();
+  const paths = tabs.map((path) => there.get(path) ?? fileName(path));
   const names = tabNames(paths);
   fileTabs.show(
-    project.tabs.map((path, i) => ({
+    tabs.map((path, i) => ({
       path,
       ...names[i],
       title: paths[i],
@@ -3631,7 +3661,8 @@ function renderTabs() {
 /** Closes tabs; `next` is the file to show if the one that's open is among them. */
 async function closeTabs(paths, next) {
   if (paths.includes(activePath) && !(await loadFileIntoView(next))) return;
-  const unsaved = paths.filter((path) => buffers.get(path)?.dirty);
+  // With autosave, they're on their way.
+  const unsaved = settings.autosave ? [] : paths.filter((path) => buffers.get(path)?.dirty);
   project.tabs = project.tabs.filter((path) => !paths.includes(path));
   closedTabs = [...closedTabs.filter((path) => !paths.includes(path)), ...paths].slice(-30);
   saveProjectState();
@@ -3644,9 +3675,30 @@ async function closeTabs(paths, next) {
   }
 }
 
-function closeTab(path = activePath) {
-  // There's always a file in the editor.
-  if (project.tabs.length > 1) return closeTabs([path], neighbor(project.tabs, path));
+/** Closes the tab for `path`, or else the one that's open once those before it are closed. */
+function closeTab(path) {
+  const close = () => {
+    const tabs = shownTabs();
+    const it = path ?? activePath;
+    // There's always a file in the editor.
+    if (tabs.length > 1 && tabs.includes(it)) return closeTabs([it], neighbor(tabs, it));
+  };
+  closingTab = closingTab.then(close).catch((e) => console.warn("closing a tab failed:", e));
+  return closingTab;
+}
+
+/** After files were moved to the trash: their tabs go, and the next one shows. */
+async function filesRemoved(paths) {
+  const gone = new Set(paths);
+  const tabs = shownTabs();
+  if (hasTabs() && gone.has(activePath) && !dirty) {
+    const at = tabs.indexOf(activePath);
+    const next = [...tabs.slice(at + 1), ...tabs.slice(0, at).reverse()].find(
+      (it) => !gone.has(it),
+    );
+    if (next) await loadFileIntoView(next);
+  }
+  project.tabs = project.tabs.filter((it) => it === activePath || !gone.has(it));
 }
 
 function reopenTab() {
@@ -3657,7 +3709,7 @@ function reopenTab() {
 }
 
 function stepTab(step) {
-  const { tabs } = project;
+  const tabs = shownTabs();
   const path = tabs.at((tabs.indexOf(activePath) + step) % tabs.length);
   if (path !== activePath) loadFileIntoView(path);
 }
@@ -3693,17 +3745,28 @@ function renderFileTree() {
   );
 }
 
+/** For the menus of files: where `path` is, for elsewhere. */
+const pathItems = (path) => [
+  {
+    label: "Copy Path",
+    async action() {
+      await navigator.clipboard.writeText(path);
+      flashStatus("Copied the path.");
+    },
+  },
+  { label: "Show in File Manager", action: () => reveal(path) },
+];
+
 function showFileMenu(e, { path, rel, folder }) {
-  const show = { label: "Show in File Manager", action: () => reveal(path) };
   const earlier = { label: "Earlier Versions…", action: () => showEarlier(path) };
-  if (project.kind !== "folder") return showContextMenu(e, [earlier, show]);
+  if (project.kind !== "folder") return showContextMenu(e, [earlier, ...pathItems(path)]);
   const change = [
     "-",
     { label: "Rename or Move…", action: () => fileActions.rename(path) },
     ...(folder ? [] : [{ label: "Duplicate", action: () => fileActions.duplicate(path) }]),
     { label: "Move to Trash…", action: () => fileActions.remove(path) },
     "-",
-    show,
+    ...pathItems(path),
   ];
   if (folder) {
     return showContextMenu(e, [
@@ -3752,6 +3815,7 @@ async function filesMoved(from, to) {
   activePath &&= now(activePath);
   recentFiles = recentFiles.map(now);
   project.tabs = project.tabs.map(now);
+  closedTabs = closedTabs.map(now);
   keeper.touch();
   if (project.entry && now(project.entry) !== project.entry) {
     project.entry = now(project.entry);
@@ -3773,6 +3837,7 @@ const fileActions = createFileActions({
   hold: holdProject,
   read: readText,
   moved: filesMoved,
+  removed: filesRemoved,
   async edit(byPath) {
     if (!(await changeFiles(byPath))) return;
     await Promise.all([...byPath.keys()].map((path) => saveBuffer(path)));
@@ -4900,7 +4965,7 @@ const commands = createCommands({
   available(where) {
     if (where === "anywhere") return true;
     if (dialogOpen()) return false;
-    if (where === "tabs" && !hasTabs()) return false;
+    if (where === "tabs" && (!hasTabs() || viewMode === "preview" || isKeyInPopOut)) return false;
     return where === "app" || Boolean(project.kind && !home.visible);
   },
   // A text field other than the editor has the keyboard.

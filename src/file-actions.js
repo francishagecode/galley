@@ -69,7 +69,8 @@ export function pathProblem(rel, files, self) {
  * runs `fn` with everything saved and the editor held still. `read(path)` gives
  * a file's text. `moved(from, to)` is called (in `hold`) once a file or folder is
  * at its new path, both relative to the project, and resolves to a function
- * from old to new full paths. `edit(byPath)` makes edits in files, and saves them.
+ * from old to new full paths. `removed(paths)` is called (in `hold`) once those are in the
+ * trash. `edit(byPath)` makes edits in files, and saves them.
  * `uses(path)` tells whether the document has it in it.
  */
 export function createFileActions({
@@ -78,6 +79,7 @@ export function createFileActions({
   hold,
   read,
   moved,
+  removed,
   edit,
   uses,
   refresh,
@@ -220,7 +222,11 @@ export function createFileActions({
         confirm: "Move to Trash",
         cancel: "Cancel",
       });
-      if (ok) await hold(() => invoke("trash_file", { path }));
+      if (!ok) return;
+      await hold(async () => {
+        await invoke("trash_file", { path });
+        await removed([path, ...inside.map((f) => f.path)]);
+      });
     },
 
     /** Puts what the file at `path` holds in the document, at the cursor of `into`. */

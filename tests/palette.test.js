@@ -16,6 +16,10 @@ test("the palette finds things by some of their letters, the best first", () => 
     "Edit Format Document",
   );
   assert.equal(best("intro", "in the room", "introduction")[0], "introduction");
+  // How a name begins comes before the first letters of its words.
+  assert.equal(best("ma", "my-article.typ", "main.typ")[0], "main.typ");
+  assert.equal(best("th", "to-home.typ", "theme.typ")[0], "theme.typ");
+  assert.equal(best("in", "images/notes.typ", "intro.typ")[0], "intro.typ");
   assert.equal(fuzzyScore("", "anything"), 0);
   assert.equal(fuzzyScore("xyz", "main.typ"), -1);
 });
