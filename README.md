@@ -46,6 +46,8 @@ bundles.
   (_Settings > Snippets_).
 - **Format** a document with `Alt+Shift+F` (`⌃⇧F` on a Mac), or whenever you save it. This is
   [typstyle](https://typstyle-rs.github.io/typstyle/), built in.
+- **Tables**: the toolbar's button asks for a size, and `Tab` goes from cell to cell.
+  With the cursor in a table, it can insert, move and delete rows and columns.
 - **Paste** tables from a spreadsheet, or formatted text from a web page or a
   word processor, and it becomes Typst. An address pasted over text makes it a link. `Ctrl+Shift+V` pastes
   only the text.

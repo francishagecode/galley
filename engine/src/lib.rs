@@ -28,6 +28,7 @@ mod raster;
 mod refer;
 mod select;
 mod signature;
+mod table;
 mod typst_world;
 mod visual;
 
@@ -156,6 +157,8 @@ impl Engine {
                 })
             }
             "grow_selection" => return aside(args, reply, select::grow),
+            "table_shape" => return aside(args, reply, table::shape),
+            "change_table" => return aside(args, reply, table::change),
             "typst_version" => {
                 return aside(args, reply, |_: serde::de::IgnoredAny| {
                     Ok(typst::utils::version().raw())

@@ -100,6 +100,7 @@ import { createPresenter } from "./present.js";
 import { createSearchPanel } from "./search-panel.js";
 import { createSettingsMenu, setLanguages, THEMES } from "./settings.js";
 import { snippetSource } from "./snippets.js";
+import { createTables } from "./tables.js";
 import { createStatusLine, pickSection } from "./status-line.js";
 import { isForPick, quickPick, showContextMenu, timeAgo } from "./ui.js";
 import {
@@ -813,6 +814,13 @@ const fixer = createFixer({
     await changeFiles(new Map([[key, changes]]), { userEvent: "input.fix" });
     view.focus();
   },
+});
+
+const tables = createTables({
+  view,
+  button: document.getElementById("btn-table"),
+  invoke,
+  say: flashStatus,
 });
 
 /** The text of a file that's open, as it is now. */
@@ -4895,12 +4903,19 @@ commands.bind({
   "format.mathBlock": () => insertSnippet(view, "\n$ $| $\n"),
   "format.link": () => wrapSelection(view, '#link("https://")[', "]"),
   "format.image": () => insertSnippet(view, '#image("$|")'),
-  "format.table": () =>
-    insertSnippet(
-      view,
-      "\n#table(\n  columns: 2,\n  [*Header 1*], [*Header 2*],\n  [$|], [],\n)\n",
-    ),
+  "format.table": () => tables.open(),
   "format.rule": () => insertSnippet(view, "\n#line(length: 100%)\n"),
+
+  "table.rowAbove": () => tables.change("rowAbove"),
+  "table.rowBelow": () => tables.change("rowBelow"),
+  "table.columnLeft": () => tables.change("columnLeft"),
+  "table.columnRight": () => tables.change("columnRight"),
+  "table.moveUp": () => tables.change("moveUp"),
+  "table.moveDown": () => tables.change("moveDown"),
+  "table.moveLeft": () => tables.change("moveLeft"),
+  "table.moveRight": () => tables.change("moveRight"),
+  "table.deleteRow": () => tables.change("deleteRow"),
+  "table.deleteColumn": () => tables.change("deleteColumn"),
 
   "insert.reference": insertReference,
   "insert.source": addSource,

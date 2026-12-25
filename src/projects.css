@@ -533,6 +533,48 @@ body.home-visible #app {
 }
 
 /* ---------------------------------------------------------------------
+   The size of a new table
+   --------------------------------------------------------------------- */
+
+.table-size {
+  position: fixed;
+  z-index: 300;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-pop);
+  outline: none;
+  user-select: none;
+  animation: menu-in 0.1s ease-out;
+}
+
+.table-size-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 20px);
+}
+
+/* What's between them belongs to them, so there are no gaps to point at. */
+.table-size-grid span {
+  height: 20px;
+  border: 2px solid transparent;
+  border-radius: 5px;
+  background: var(--pressed) padding-box;
+  cursor: pointer;
+}
+
+.table-size-grid .is-on {
+  background-color: var(--accent);
+}
+
+.table-size-label {
+  margin: 8px 2px 0;
+  color: var(--fg-dim);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* ---------------------------------------------------------------------
    Quick pick (Ctrl+P, Ctrl+R) — a T3-style command palette
    --------------------------------------------------------------------- */
 

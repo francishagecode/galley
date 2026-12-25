@@ -14,6 +14,7 @@ export function showContextMenu(event, items) {
   // The preview can be in another window.
   const document = event.target?.ownerDocument ?? window.document;
   const view = document.defaultView;
+  const focused = document.activeElement; // which gets the keyboard back after Escape
   const menu = document.createElement("div");
   menu.className = "context-menu";
   menu.setAttribute("role", "menu");
@@ -48,8 +49,10 @@ export function showContextMenu(event, items) {
   function onKey(e) {
     const buttons = [...menu.querySelectorAll(".menu-item:not(:disabled)")];
     const i = buttons.indexOf(document.activeElement);
-    if (e.key === "Escape") close();
-    else if (e.key === "ArrowDown") buttons[(i + 1) % buttons.length]?.focus();
+    if (e.key === "Escape") {
+      close();
+      focused?.focus();
+    } else if (e.key === "ArrowDown") buttons[(i + 1) % buttons.length]?.focus();
     else if (e.key === "ArrowUp") buttons[(i - 1 + buttons.length) % buttons.length]?.focus();
     else return;
     e.preventDefault();
