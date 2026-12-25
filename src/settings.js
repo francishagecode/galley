@@ -4,7 +4,7 @@
 
 import { OWN_COLORS } from "./accent.js";
 import { isMac } from "./chrome.js";
-import { dialogOpen, h } from "./dom.js";
+import { h, somethingOpen } from "./dom.js";
 import { formatKeys, isShortcut } from "./keys.js";
 import { fillLanguages } from "./languages.js";
 import { ask } from "./platform.js";
@@ -1322,7 +1322,7 @@ export function createSettingsMenu({
   /** Shows a page (the last one if it's not said), and the row of the setting `key` there. */
   function open(page, key) {
     // Not over another dialog or palette, which would still get its keys.
-    if (dialogOpen()) return;
+    if (somethingOpen()) return;
     reflect();
     dialog.showModal();
     showPage(page ?? shown);

@@ -65,7 +65,7 @@ import { isMac, shortcutLabel, showShortcuts } from "./chrome.js";
 import { createCommands } from "./commands.js";
 import { isForVim, loadVim, vimLoaded } from "./vim.js";
 import { textChanges } from "./diff.js";
-import { dialogOpen, field, h, showDialog } from "./dom.js";
+import { dialogOpen, field, h, showDialog, somethingOpen } from "./dom.js";
 import { createGit } from "./git.js";
 import { askClone, askIdentity, askName } from "./git-dialogs.js";
 import { createFileActions, isText, isTypst, markupFor } from "./file-actions.js";
@@ -5015,7 +5015,7 @@ async function listPackages() {
   try {
     const packages = await invoke("list_packages");
     updateStatus();
-    return dialogOpen() ? null : packages; // something else is being done by now
+    return somethingOpen() ? null : packages; // something else is being done by now
   } catch (e) {
     alertError("Couldn't get the list of packages.", e);
     return null;
