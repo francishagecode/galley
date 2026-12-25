@@ -9,6 +9,7 @@ import { Backend } from "../../host/backend.js";
 import { createProjectFolder } from "../../host/projects.js";
 import { fromMarkdown, looksLikeMarkdown } from "../../src/markdown.js";
 import { call, callSync, fromBase64, listen, setup } from "./native.js";
+import { disarm } from "./disarm.js";
 import { createTrash } from "./trash.js";
 
 const { dirs } = setup;
@@ -179,9 +180,11 @@ async function adopt(file) {
   const name = plainName(path.basename(file, info.isDirectory() ? "" : path.extname(file)));
   const dir = path.join(dirs.projects, await freeName(dirs.projects, name));
   if (info.isDirectory()) {
+    await disarm(file);
     await rename(file, dir);
   } else if (ext === ".zip") {
     const unpacked = await call("app.unzip", { path: file });
+    await disarm(unpacked);
     // Archives often have everything in one folder, named like the archive.
     const inside = await readdir(unpacked, { withFileTypes: true });
     const only = inside.length === 1 && inside[0].isDirectory();

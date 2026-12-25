@@ -27,7 +27,9 @@ class ProjectsProvider : DocumentsProvider() {
 
     private fun fileOf(id: String): File {
         val file = File(projects, id).canonicalFile
-        if (!file.startsWith(projects) || !file.exists()) throw FileNotFoundException(id)
+        // Git does what its files say, so they aren't for others.
+        val open = file.startsWith(projects) && ".git" !in file.relativeTo(projects).path.split('/')
+        if (!open || !file.exists()) throw FileNotFoundException(id)
         return file
     }
 
