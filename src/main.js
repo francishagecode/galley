@@ -70,6 +70,7 @@ import { createGit } from "./git.js";
 import { askClone, askIdentity, askName } from "./git-dialogs.js";
 import { createFileActions, isText, isTypst, markupFor } from "./file-actions.js";
 import { createExport } from "./export.js";
+import { createFileTabs, movedTab, neighbor, tabNames, withTab } from "./file-tabs.js";
 import { createFileTree, treeRows } from "./file-tree.js";
 import { createPreviewFind } from "./find-preview.js";
 import { createFixer } from "./fixes.js";
@@ -208,6 +209,7 @@ const project = {
   goal: 0, // how many words the document should have; 0 for none
   spelling: projectSpelling(), // what its text is checked by besides the settings
   language: undefined, // what the document says it's in, null if it doesn't; undefined: not known yet
+  tabs: [], // the files that have one, if there are to be tabs
   options: projectOptions(), // see ProjectOptions in engine/src/typst_world.rs
   entry: null, // the main file the preview compiles ("folder" only)
   missingEntry: null, // the main file, while the branch that's out hasn't got it
@@ -809,7 +811,10 @@ function updateStatus(extra) {
   statusEl.classList.remove("error", "working");
   if (crumbProjectEl) crumbProjectEl.textContent = projectName();
   if (crumbFileEl) crumbFileEl.textContent = project.kind ? fileName(activePath) : "";
-  crumbsEl?.classList.toggle("is-dirty", dirty);
+  if (crumbsEl.classList.contains("is-dirty") !== dirty) {
+    crumbsEl.classList.toggle("is-dirty", dirty);
+    renderTabs();
+  }
   // A passing message stays for its moment, and then this shows.
   if (extra == null && flashStatus.timer) return;
   statusEl.textContent = extra ?? lastCompileStatus;
@@ -1924,6 +1929,7 @@ function flushProjectState() {
         goal: project.goal,
         spelling: project.spelling,
         language: project.language,
+        tabs: project.tabs,
       },
     })
     .catch((e) => console.warn("saving project state failed:", e));
@@ -1991,6 +1997,7 @@ function resetWorkspace() {
     goal: 0,
     spelling: projectSpelling(),
     language: undefined,
+    tabs: [],
     entry: null,
     missingEntry: null,
   });
@@ -2108,6 +2115,8 @@ async function openFolderProject(root, preferredActive = null, { quiet = false }
   project.spelling = projectSpelling(record.state?.spelling);
   project.language = record.state?.language;
   project.entry = has(record.entry) ? record.entry : pickInitialFile(files);
+  project.tabs = (record.state?.tabs ?? []).filter(has);
+  closedTabs = [];
   restoreViewState(record.state);
   watch(root);
 
@@ -2426,6 +2435,7 @@ async function loadFileIntoView(path, opts = {}) {
   // Where it was, or else at the cursor: not where the file before it was.
   view.dispatch({ effects: buf.scroll ?? scrollToCursor(buf.state) });
   activePath = path;
+  if (hasTabs()) project.tabs = withTab(project.tabs, path, previousPath);
   recentFiles = [path, ...recentFiles.filter((other) => other !== path)].slice(0, 30);
   dirty = buf.dirty;
   refreshEditorDiagnostics();
@@ -3542,7 +3552,94 @@ const fileTree = createFileTree(fileTreeEl, {
   remove: ({ path }) => fileActions.remove(path),
 });
 
+/* ----- Tabs for the open files, if the settings ask for them ----- */
+
+const fileTabsEl = document.getElementById("file-tabs");
+let closedTabs = []; // the last one last
+
+const hasTabs = () => settings.fileTabs && project.kind === "folder";
+
+const fileTabs = createFileTabs(fileTabsEl, {
+  open: (path) => path !== activePath && loadFileIntoView(path),
+  close: closeTab,
+  move(path, target) {
+    project.tabs = movedTab(project.tabs, path, target);
+    saveProjectState();
+    renderTabs();
+  },
+  menu(event, path) {
+    const others = project.tabs.filter((it) => it !== path);
+    const after = project.tabs.slice(project.tabs.indexOf(path) + 1);
+    showContextMenu(event, [
+      { label: "Close", action: () => closeTab(path), disabled: !others.length },
+      { label: "Close Others", action: () => closeTabs(others, path), disabled: !others.length },
+      {
+        label: "Close to the Right",
+        action: () => closeTabs(after, path),
+        disabled: !after.length,
+      },
+      "-",
+      { label: "Show in File Manager", action: () => reveal(path) },
+    ]);
+  },
+});
+
+function renderTabs() {
+  fileTabsEl.hidden = !hasTabs();
+  if (fileTabsEl.hidden) return;
+  const there = new Map(project.files.map((f) => [f.path, f.rel_path]));
+  // One that was open before there were tabs, or that's new, has none yet.
+  if (activePath) project.tabs = withTab(project.tabs, activePath);
+  if (there.size) project.tabs = project.tabs.filter((it) => it === activePath || there.has(it));
+  const paths = project.tabs.map((path) => there.get(path) ?? fileName(path));
+  const names = tabNames(paths);
+  fileTabs.show(
+    project.tabs.map((path, i) => ({
+      path,
+      ...names[i],
+      title: paths[i],
+      active: path === activePath,
+      dirty: Boolean(path === activePath ? dirty : buffers.get(path)?.dirty),
+    })),
+  );
+}
+
+/** Closes tabs; `next` is the file to show if the one that's open is among them. */
+async function closeTabs(paths, next) {
+  if (paths.includes(activePath) && !(await loadFileIntoView(next))) return;
+  const unsaved = paths.filter((path) => buffers.get(path)?.dirty);
+  project.tabs = project.tabs.filter((path) => !paths.includes(path));
+  closedTabs = [...closedTabs.filter((path) => !paths.includes(path)), ...paths].slice(-30);
+  saveProjectState();
+  renderTabs();
+  // What's written there stays, and the file tree shows it too.
+  if (unsaved.length) {
+    const [first] = unsaved;
+    const what = unsaved.length > 1 ? `${unsaved.length} files have` : `${fileName(first)} has`;
+    flashStatus(`${what} changes that aren't saved yet.`);
+  }
+}
+
+function closeTab(path = activePath) {
+  // There's always a file in the editor.
+  if (project.tabs.length > 1) return closeTabs([path], neighbor(project.tabs, path));
+}
+
+function reopenTab() {
+  const path = closedTabs.findLast((it) => project.files.some((f) => f.path === it));
+  if (!path) return flashStatus("No tab was closed.");
+  closedTabs = closedTabs.filter((it) => it !== path);
+  loadFileIntoView(path);
+}
+
+function stepTab(step) {
+  const { tabs } = project;
+  const path = tabs.at((tabs.indexOf(activePath) + step) % tabs.length);
+  if (path !== activePath) loadFileIntoView(path);
+}
+
 function renderFileTree() {
+  renderTabs();
   newFileBtn.hidden = project.kind !== "folder";
   fileTreeEmptyEl.hidden = project.kind === "folder" || project.kind === "file";
   let rows = [];
@@ -3630,6 +3727,7 @@ async function filesMoved(from, to) {
   }
   activePath &&= now(activePath);
   recentFiles = recentFiles.map(now);
+  project.tabs = project.tabs.map(now);
   keeper.touch();
   if (project.entry && now(project.entry) !== project.entry) {
     project.entry = now(project.entry);
@@ -4764,6 +4862,7 @@ const commands = createCommands({
   available(where) {
     if (where === "anywhere") return true;
     if (dialogOpen()) return false;
+    if (where === "tabs" && !hasTabs()) return false;
     return where === "app" || Boolean(project.kind && !home.visible);
   },
   // A text field other than the editor has the keyboard.
@@ -5101,6 +5200,10 @@ commands.bind({
   "file.open": openFile,
   "file.openFolder": openFolder,
   "file.goTo": { run: pickFile, enabled: inFolder },
+  "file.closeTab": () => closeTab(),
+  "file.reopenTab": reopenTab,
+  "file.nextTab": () => stepTab(1),
+  "file.previousTab": () => stepTab(-1),
   "file.recent": { run: () => pickRecentFile(heldModifier), enabled: inFolder },
   "file.new": { run: () => fileActions.create(folderOfActive()), enabled: inFolder },
   "file.rename": { run: () => fileActions.rename(activePath), enabled: inFolder },

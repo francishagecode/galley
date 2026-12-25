@@ -130,6 +130,12 @@ const PAGES = [
             control: "switch",
           },
           {
+            key: "fileTabs",
+            title: "Tabs",
+            description: "One for each file that's open, above the text.",
+            control: "switch",
+          },
+          {
             key: "formatBar",
             title: "Formatting buttons",
             description: "Headings, bold, lists and the like, above the text.",

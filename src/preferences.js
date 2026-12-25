@@ -67,6 +67,7 @@ export const DEFAULT_SETTINGS = {
   accent: "", // a color like "#4a66c4" in place of the theme's; "" for that
   themeColors: {}, // others for a theme's own: { paper: { heading: "#aa3333" } }, see accent.js
   uiScale: 100, // %
+  fileTabs: false, // one for each file that's open, above the text
   formatBar: true, // buttons for markup above the text
   statusLine: true, // problems, line and column, words and page along the bottom
   showTextFiles: true, // list bibliographies, data and notes with the Typst files

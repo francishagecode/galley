@@ -37,6 +37,10 @@ const COMMAND_ROWS = [
   ["file.export", "Export…", "File", "workspace", "Mod+E"],
   ["file.exportAgain", "Export Again", "File", "workspace", "Mod+Shift+E"],
   ["file.print", "Print…", "File", "workspace"],
+  ["file.closeTab", "Close Tab", "File", "tabs", "Mod+W"],
+  ["file.reopenTab", "Reopen Closed Tab", "File", "tabs", "Mod+Shift+T"],
+  ["file.nextTab", "Next Tab", "File", "tabs", "Mod+PageDown"],
+  ["file.previousTab", "Previous Tab", "File", "tabs", "Mod+PageUp"],
 
   ["edit.undo", "Undo", "Edit", "workspace"],
   ["edit.redo", "Redo", "Edit", "workspace"],

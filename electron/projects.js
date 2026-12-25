@@ -27,6 +27,7 @@ const STATE_KEYS = [
   "goal",
   "spelling",
   "language",
+  "tabs",
 ];
 
 export const THUMB_SCHEME = "galley-thumb";

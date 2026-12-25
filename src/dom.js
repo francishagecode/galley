@@ -57,7 +57,7 @@ export function iconButton(name, label, onClick, props = {}) {
       "aria-label": label,
       "data-tip": label,
       "data-tip-pos": "left",
-      on: { click: onClick },
+      on: onClick && { click: onClick },
       ...props,
     },
     icon(name),

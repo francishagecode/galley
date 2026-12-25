@@ -66,6 +66,8 @@ bundles.
   the paragraph you're in.
 - **After a crash**, text that wasn't saved is offered when you open the project
   again.
+- **Tabs** for the files that are open are there if you want them (_Settings > General_).
+  `Ctrl+W` closes one and `Ctrl+Shift+T` brings it back.
 - **Find** in one file (`Ctrl+F`) or all of them (`Ctrl+Shift+F`), and replace.
 - **Renaming or moving a file** changes the `#include`s, `#import`s and images that
   lead to it.

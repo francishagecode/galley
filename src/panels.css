@@ -470,7 +470,7 @@ button.status-part:focus-visible {
 /* ---------- focus mode: only the text ---------- */
 
 .no-format-bar .format-bar,
-.is-focused :is(.sidebar, .status-line, .format-bar) {
+.is-focused :is(.sidebar, .status-line, .format-bar, .file-tabs) {
   display: none;
 }
 
