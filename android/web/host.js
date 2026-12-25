@@ -8,6 +8,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import { Backend } from "../../host/backend.js";
 import { createProjectFolder } from "../../host/projects.js";
 import { fromMarkdown, looksLikeMarkdown } from "../../src/markdown.js";
+import { createKeyboard } from "./keyboard.js";
 import { call, callSync, fromBase64, listen, setup } from "./native.js";
 import { disarm } from "./disarm.js";
 import { createTrash } from "./trash.js";
@@ -371,7 +372,7 @@ window.galley = {
     zip: (dir, to) => call("app.zip", { path: dir, to }),
     clipboard: () => call("app.clipboard"),
     openUrl: (url) => call("app.openUrl", { url }),
-    keyboard: (show) => call("app.keyboard", { show }),
+    keyboard: createKeyboard({ call, listen }),
     /** Those of the system's bars, `{ top, bottom }` as "#rrggbb". */
     colors: (colors) => call("app.colors", colors),
     haptic: (kind = "tick") => call("app.haptic", { kind }),
