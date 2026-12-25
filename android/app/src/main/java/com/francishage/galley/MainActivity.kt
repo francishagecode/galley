@@ -48,6 +48,10 @@ class MainActivity : Activity() {
     private var copies = 0 // of files the page is to open, that aren't finished
     private val afterCopies = mutableListOf<() -> Unit>()
     private var keyboardOpen = false
+    private var resumed = false
+    private val page = { messages: String ->
+        web.evaluateJavascript("galleyMessages($messages)", null)
+    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -75,9 +79,7 @@ class MainActivity : Activity() {
         registerReceiver(powerChanges, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
         emitPower()
 
-        galley.page = { messages ->
-            web.evaluateJavascript("galleyMessages($messages)", null)
-        }
+        galley.page = page
         web.loadUrl("https://$HOST/")
         // Not again when the system brings the window back.
         if (state == null) launch(intent)
@@ -204,6 +206,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         if (!::web.isInitialized) return
         web.onResume()
         emit("resume")
@@ -211,9 +214,10 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        resumed = false
         if (!::web.isInitialized || waiting != null) return
-        // The page saves what isn't yet; only then may it rest.
-        send(listOf(JSONObject().put("type", "pause"))) { if (!hasWindowFocus()) web.onPause() }
+        // The page saves what isn't yet; only then may it rest, unless it's back already.
+        send(listOf(JSONObject().put("type", "pause"))) { if (!resumed) web.onPause() }
     }
 
     override fun onStop() {
@@ -227,7 +231,8 @@ class MainActivity : Activity() {
         if (!::web.isInitialized) return
         bridge.voice.close()
         unregisterReceiver(powerChanges)
-        galley.page = null
+        // The next window may be there before this one is gone.
+        if (galley.page === page) galley.page = null
         root.removeAllViews()
         web.destroy()
     }

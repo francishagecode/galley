@@ -44,6 +44,7 @@ class Voice(private val context: Context, private val tell: (Int, Int, String) -
     private var last = 0
     private var at = 0
     private var speaking = false
+    private var closed = false
 
     /** Says `sentences`, of which the first is number `first`; `then` once it's begun, or can't. */
     fun speak(
@@ -74,10 +75,15 @@ class Voice(private val context: Context, private val tell: (Int, Int, String) -
             }
             speaking = true
             engine.stop()
-            sentences.forEachIndexed { i, text ->
-                engine.speak(text, TextToSpeech.QUEUE_ADD, null, "$run ${first + i}")
+            val longest = TextToSpeech.getMaxSpeechInputLength()
+            val said = sentences.mapIndexed { i, text ->
+                engine.speak(text.take(longest), TextToSpeech.QUEUE_ADD, null, "$run ${first + i}")
             }
-            then(null)
+            if (TextToSpeech.ERROR !in said) return@ready then(null)
+            // The voice is an app of its own, which may have been ended or updated.
+            hush()
+            forget()
+            then(IOException("The voice stopped working. Try it once more."))
         }
     }
 
@@ -103,7 +109,12 @@ class Voice(private val context: Context, private val tell: (Int, Int, String) -
     }
 
     fun close() {
+        closed = true
         hush()
+        forget()
+    }
+
+    private fun forget() {
         engine?.shutdown()
         engine = null
     }
@@ -115,6 +126,7 @@ class Voice(private val context: Context, private val tell: (Int, Int, String) -
         starting = TextToSpeech(context) { status ->
             // Not before the line above is done, whoever calls this.
             main.post {
+                if (closed) return@post starting.shutdown()
                 if (status != TextToSpeech.SUCCESS) return@post then(null)
                 starting.setAudioAttributes(speech)
                 starting.setOnUtteranceProgressListener(Progress())
