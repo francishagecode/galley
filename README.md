@@ -27,6 +27,8 @@ in the names, and opens the file right there.
 Galley for Android is the same editor, engine and Git, made for writing with one
 thumb. It shares its code with the desktop app, so both get better together.
 
+![The projects, a document with its text, and the same one set for the screen](brand/android.webp)
+
 - **A bar over the keyboard** that follows what you write: formatting in prose,
   symbols in math, brackets in code. Hold a key for its variants, or drag on the
   trackpad key to move the cursor.
