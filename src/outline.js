@@ -203,14 +203,26 @@ export function createOutline(listEl, emptyEl, { go, menu, grab, step: moveBy })
       const at = offset == null || !next.some(same) ? focused : next.findIndex(same);
       const refocus = () => listEl.children[Math.min(at, next.length - 1)]?.focus();
       items = next;
-      const now = JSON.stringify(
-        next.map((i) => [i.type, i.level, i.number, i.text, i.page ?? null]),
+      const now = next.map((i) =>
+        JSON.stringify([i.type, i.level, i.number, i.text, i.page, i.offset != null]),
       );
-      if (now === drawn) return at !== focused && refocus();
+      const was = drawn ?? [];
+      const most = Math.min(now.length, was.length);
+      let start = 0; // how many are the same there
+      while (start < most && now[start] === was[start]) start++;
+      let end = 0;
+      while (end < most - start && now.at(-1 - end) === was.at(-1 - end)) end++;
+      if (drawn && start === now.length && start === was.length) {
+        return at !== focused && refocus();
+      }
+      mark(-1);
+      const after = listEl.children[was.length - end] ?? null;
+      for (const el of [...listEl.children].slice(start, was.length - end)) el.remove();
+      const added = document.createDocumentFragment();
+      added.append(...next.slice(start, next.length - end).map(element));
+      listEl.insertBefore(added, after);
       drawn = now;
-      listEl.replaceChildren(...next.map(element));
       emptyEl.hidden = next.length > 0;
-      current = -1;
       if (at >= 0) refocus();
     },
     /** Marks the heading the cursor is under; that's what it gives back, if there's one. */
