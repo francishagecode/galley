@@ -192,10 +192,29 @@ const PAGES = [
             description: "How many spaces each level of indentation takes.",
           }),
           {
+            key: "indentWithTabs",
+            title: "Indent with tabs",
+            description: "In new files. What's in a file already goes on as it is.",
+            control: "switch",
+          },
+          {
+            key: "showSpaces",
+            title: "Show spaces",
+            description: "A dot for each space, and an arrow for a tab.",
+            control: "switch",
+          },
+          {
             key: "lineNumbers",
             title: "Line numbers",
             description: "Number the lines beside the text.",
             control: "switch",
+          },
+          {
+            key: "relativeLines",
+            title: "Count from the cursor",
+            description: "Other lines show how far away they are, as for Vim's 5j.",
+            control: "switch",
+            needs: "lineNumbers",
           },
           {
             key: "activeLine",
@@ -317,6 +336,13 @@ const PAGES = [
             key: "formatOnSave",
             title: "Format when saving",
             description: "When you save a file yourself, not with autosave.",
+            control: "switch",
+          },
+          {
+            key: "tidyOnSave",
+            title: "Tidy the ends of lines when saving",
+            description:
+              "Takes the spaces off, and breaks the last line. Not with autosave either.",
             control: "switch",
           },
           number("formatWidth", {

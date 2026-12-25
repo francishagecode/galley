@@ -53,6 +53,7 @@ import {
   setCase,
   setHeading,
   sortSelected,
+  tidyLines,
   setList,
   insertSnippet,
   getDocText,
@@ -2310,6 +2311,8 @@ async function saveFile() {
   if (!activePath) return saveFileAs();
   // Something half written can't be formatted, but it can be saved.
   if (settings.formatOnSave && isTypst(activePath)) await formatText().catch(() => {});
+  // Two spaces at the end of a line are a line break in Markdown.
+  if (settings.tidyOnSave && !/\.md$/i.test(activePath)) tidyLines(view);
   return writeCurrent(activePath);
 }
 

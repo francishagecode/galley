@@ -11,6 +11,7 @@ import {
   openBlock,
   sortLines,
   spaceEquation,
+  tidyEnds,
   toggleHeading,
   toggleList,
   toggleWrap,
@@ -141,6 +142,18 @@ describe("lines", () => {
     assert.equal(run("x\n- «a10\n- ä3\n- a2\n»b", sortLines), sorted);
     assert.equal(run(sorted, sortLines), "x\n«- a10\n- ä3\n- a2»\nb");
     assert.equal(run("on|e\ntwo", sortLines), null);
+  });
+});
+
+describe("the ends of lines", () => {
+  it("lose their spaces, but not in raw text and strings", () => {
+    assert.equal(run("|a  \nb\t\n  \n\nc", tidyEnds), "|a\nb\n\n\nc\n");
+    assert.equal(run("|a \\  \nb\n", tidyEnds), "|a \\\nb\n");
+    assert.equal(run("```\na  \n```  \nb|", tidyEnds), "```\na  \n```\nb|\n");
+    assert.equal(run('#f("a  \nb")|\n', tidyEnds), null);
+    assert.equal(run("|a\nb\n", tidyEnds), null);
+    assert.equal(run("|", tidyEnds), null);
+    assert.equal(run("a  |  \n", tidyEnds), "a|\n");
   });
 });
 

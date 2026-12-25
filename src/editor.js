@@ -1,4 +1,11 @@
-import { EditorState, EditorSelection, Compartment, Facet, Prec } from "@codemirror/state";
+import {
+  EditorState,
+  EditorSelection,
+  Compartment,
+  Facet,
+  Prec,
+  StateField,
+} from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -7,6 +14,7 @@ import {
   lineNumbers,
   highlightActiveLine,
   highlightActiveLineGutter,
+  highlightWhitespace,
   drawSelection,
   dropCursor,
   rectangularSelection,
@@ -43,6 +51,7 @@ import {
   openBlock,
   sortLines,
   spaceEquation,
+  tidyEnds,
   toggleHeading,
   toggleList,
   toggleWrap,
@@ -55,6 +64,7 @@ import {
   typstHighlightStyle,
   typstWysiwygPlugin,
 } from "./typst-language.js";
+import { relativeLineNumbers } from "./line-numbers.js";
 import { hideSignature } from "./signature.js";
 import { swatches } from "./swatches.js";
 import { isCommanding, vimKeys, vimLoaded } from "./vim.js";
@@ -62,6 +72,20 @@ import { isCommanding, vimKeys, vimLoaded } from "./vim.js";
 // What the settings change. It's in a compartment, so it can be swapped at
 // runtime without rebuilding the whole state.
 const preferences = new Compartment();
+
+// Whether a file is indented with tabs (or spaces: false) when it's opened, which goes
+// before the setting; null if it isn't indented.
+const indentation = StateField.define({
+  create({ doc }) {
+    let tabs = 0;
+    for (const line of doc.iterLines(1, Math.min(doc.lines, 5000) + 1)) {
+      if (line[0] === "\t") tabs++;
+      else if (line.startsWith("  ")) tabs--;
+    }
+    return tabs ? tabs > 0 : null;
+  },
+  update: (value) => value,
+});
 const vim = new Compartment();
 
 // The settings a state was given last, to tell whether it's up to date: files
@@ -74,7 +98,10 @@ const isPlain = Facet.define({ combine: (values) => values[0] ?? false });
 /** The settings the editor depends on, with what they are when left out. */
 const PREFERENCES = {
   lineNumbers: true,
+  relativeLines: false, // counted from the cursor's
   tabSize: 2,
+  indentWithTabs: false, // in files that aren't indented yet
+  showSpaces: false,
   wordWrap: true,
   activeLine: true,
   folding: true,
@@ -149,11 +176,15 @@ function preferenceExtensions(settings, plain) {
   const s = { ...PREFERENCES, ...settings };
   return [
     preferencesKey.of(keyOf(settings)),
-    s.lineNumbers ? lineNumbers() : [],
+    s.lineNumbers ? (s.relativeLines ? relativeLineNumbers : lineNumbers()) : [],
     s.folding ? foldGutter({ openText: "", closedText: "" }) : [],
     s.activeLine ? [highlightActiveLine(), highlightActiveLineGutter()] : [],
     EditorState.tabSize.of(s.tabSize),
-    indentUnit.of(" ".repeat(s.tabSize)),
+    indentUnit.compute([indentation], (state) => {
+      const tabs = state.field(indentation) ?? s.indentWithTabs;
+      return tabs ? "\t" : " ".repeat(s.tabSize);
+    }),
+    s.showSpaces ? highlightWhitespace() : [],
     s.wordWrap ? EditorView.lineWrapping : [],
     s.closeBrackets
       ? [closeBrackets(), keymap.of(closeBracketsKeymap), plain ? [] : [wrapOnType, blockKeys]]
@@ -231,6 +262,10 @@ const themedEditor = EditorView.theme(
       color: "var(--fg-faint)",
       border: "none",
       paddingRight: "6px",
+    },
+    ".cm-highlightSpace": {
+      backgroundImage:
+        "radial-gradient(circle at 50% 55%, var(--fg-faint) 0.8px, transparent 1.3px)",
     },
     ".cm-lineNumbers .cm-gutterElement": {
       padding: "0 6px 0 14px",
@@ -538,6 +573,7 @@ function buildExtensions(onChange, opts) {
       ]),
     ),
     isPlain.of(Boolean(opts.plain)),
+    indentation,
     preferences.of(preferenceExtensions(opts.settings ?? {}, opts.plain)),
     drawSelection(),
     dropCursor(),
@@ -611,6 +647,10 @@ export const wrapSelection = (view, prefix, suffix) =>
 
 /** Makes the selected lines headings of `level`, or plain again. */
 export const joinSelected = (view) => runAndFocus(view, joinLines(view.state));
+export function tidyLines(view) {
+  const tr = tidyEnds(view.state);
+  if (tr) view.dispatch(tr);
+}
 export const sortSelected = (view) => runAndFocus(view, sortLines(view.state));
 export const setCase = (view, to) => runAndFocus(view, changeCase(view.state, to));
 

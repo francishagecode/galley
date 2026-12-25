@@ -20,9 +20,12 @@ export const DEFAULT_SETTINGS = {
   ligatures: "auto", // "==" and the like as one shape: "on", "off" or by the font
   // Lines
   tabSize: 2,
+  indentWithTabs: false, // in files that aren't indented yet
+  showSpaces: false, // dots for spaces, and arrows for tabs
   wordWrap: true,
   textWidth: 0, // the widest a line gets, in characters; 0 for as wide as the pane
   lineNumbers: true,
+  relativeLines: false, // counted from the cursor's
   activeLine: true, // the cursor's is marked
   cursorBlink: true,
   colorSwatches: true, // a square of each color beside it, to pick another
@@ -41,6 +44,7 @@ export const DEFAULT_SETTINGS = {
   pasteFormatted: true, // tables, headings, links and the like, as Typst
   snippets: [], // the user's own: { name, text }
   formatOnSave: false, // not when saving on its own
+  tidyOnSave: false, // take spaces off the ends of lines; not then either
   formatWidth: 80, // characters
   formatWrap: "keep", // breaks in paragraphs: "keep" them, "fill" lines, or one per "sentence"
   spelling: false, // check it

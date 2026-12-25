@@ -279,6 +279,28 @@ export function sortLines(state) {
   });
 }
 
+/** Takes the spaces off the ends of lines, except in raw text and strings, and ends the last. */
+export function tidyEnds(state) {
+  const { doc } = state;
+  const tree = ensureSyntaxTree(state, doc.length, 2000);
+  const isText = (pos) => {
+    const { name } = tree.resolveInner(pos, -1);
+    return name === "string" || name.startsWith("raw");
+  };
+  const changes = [];
+  let at = 0;
+  for (const line of doc.iterLines()) {
+    const end = at + line.trimEnd().length;
+    if (end < at + line.length && !(tree && isText(at + line.length))) {
+      changes.push({ from: end, to: at + line.length });
+    }
+    at += line.length + 1;
+  }
+  const last = doc.line(doc.lines).text;
+  if (last.trimEnd()) changes.push({ from: doc.length, insert: state.lineBreak });
+  return changes.length ? state.update({ changes, userEvent: "format" }) : null;
+}
+
 const CASES = {
   upper: (text) => text.toLocaleUpperCase(),
   lower: (text) => text.toLocaleLowerCase(),
