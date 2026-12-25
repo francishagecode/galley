@@ -701,6 +701,21 @@
   cursor: pointer;
 }
 
+.color-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px 16px;
+}
+
+.color-own {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
 .color-field:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;

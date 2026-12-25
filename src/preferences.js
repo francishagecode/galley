@@ -3,7 +3,7 @@
 // and read back, so what's read may have been written by hand, or by an older
 // or newer Galley.
 
-import { isColor } from "./accent.js";
+import { isColor, OWN_COLORS } from "./accent.js";
 
 const STORAGE_KEY = "galley.settings.v2";
 
@@ -56,6 +56,7 @@ export const DEFAULT_SETTINGS = {
   lightTheme: "paper",
   darkTheme: "midnight",
   accent: "", // a color like "#4a66c4" in place of the theme's; "" for that
+  themeColors: {}, // others for a theme's own: { paper: { heading: "#aa3333" } }, see accent.js
   uiScale: 100, // %
   formatBar: true, // buttons for markup above the text
   statusLine: true, // problems, line and column, words and page along the bottom
@@ -104,8 +105,21 @@ const CHOICES = {
   gitMedia: ["git", "lfs", "local"],
 };
 
+const ownColors = (colors) =>
+  Object.fromEntries(
+    Object.entries(colors ?? {}).filter(
+      ([name, value]) => Object.hasOwn(OWN_COLORS, name) && isColor(value),
+    ),
+  );
+
 const CHECKS = {
   accent: (value) => (value === "" || isColor(value) ? value : null),
+  themeColors: (value) =>
+    value && typeof value === "object"
+      ? Object.fromEntries(
+          Object.entries(value).map(([theme, colors]) => [theme, ownColors(colors)]),
+        )
+      : null,
   snippets: (value) =>
     Array.isArray(value)
       ? value

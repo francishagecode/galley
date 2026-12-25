@@ -1,4 +1,5 @@
-// An accent color of the user's own, in place of the theme's.
+// Colors of the user's own, in place of the theme's: its accent, and those of the
+// text and what's around it.
 
 const channels = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
 
@@ -40,6 +41,67 @@ export function accentShades(color, background) {
 
 /** Whether `value` is a color as a color input has it. */
 export const isColor = (value) => typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
+
+/** The colors of a theme that can be others, and the variables that take them. */
+export const OWN_COLORS = {
+  background: { label: "Background", names: ["--bg"] },
+  text: { label: "Text", names: ["--fg", "--syn-strong"] },
+  heading: { label: "Headings", names: ["--syn-heading"] },
+  code: { label: "Functions and keywords", names: ["--syn-function", "--syn-keyword"] },
+  string: { label: "Text in quotes", names: ["--syn-string"] },
+  number: { label: "Numbers", names: ["--syn-number"] },
+  label: { label: "Labels and references", names: ["--syn-label", "--syn-atom"] },
+  raw: { label: "Raw text", names: ["--syn-raw"] },
+  list: { label: "List markers", names: ["--syn-list"] },
+  comment: { label: "Comments", names: ["--syn-comment"] },
+};
+
+/** What `background` and `text` give the rest of the window: panels, and fainter text. */
+export function surroundings({ background, text }, theme) {
+  const colors = {};
+  if (background) {
+    const dark = luminance(background) < 0.2;
+    const lighter = (amount) => mix(background, "#ffffff", amount);
+    const darker = (amount) => mix(background, "#000000", amount);
+    Object.assign(colors, {
+      "--bg-sidebar": darker(dark ? 0.3 : 0.02),
+      "--bg-elev": lighter(dark ? 0.04 : 0.6),
+      "--bg-elev-2": dark ? lighter(0.07) : darker(0.04),
+      "--bg-elev-3": dark ? lighter(0.11) : darker(0.1),
+      "--bg-page": darker(dark ? 0.35 : 0.04),
+    });
+  }
+  if (background || text) {
+    const [from, to] = [text ?? theme.text, background ?? theme.background];
+    Object.assign(colors, {
+      "--syn-emph": mix(from, to, 0.06),
+      "--fg-dim": mix(from, to, 0.3),
+      "--fg-faint": mix(from, to, 0.42),
+    });
+  }
+  return colors;
+}
+
+/** Gives the window `colors` of the user's own (by their names in OWN_COLORS). */
+export function applyColors(colors = {}, body = document.body) {
+  const { style } = body;
+  const all = [
+    ...Object.values(OWN_COLORS).flatMap(({ names }) => names),
+    ...Object.keys(surroundings({ background: "#000000", text: "#ffffff" })),
+  ];
+  for (const name of all) style.removeProperty(name);
+  style.colorScheme = "";
+  if (!Object.keys(colors).length) return;
+  const { background } = colors;
+  const own = getComputedStyle(body);
+  const of = (name) => own.getPropertyValue(name).trim();
+  const around = surroundings(colors, { background: of("--bg"), text: of("--fg") });
+  if (background) style.colorScheme = luminance(background) < 0.2 ? "dark" : "light";
+  for (const [name, value] of Object.entries(around)) style.setProperty(name, value);
+  for (const [name, value] of Object.entries(colors)) {
+    for (const variable of OWN_COLORS[name].names) style.setProperty(variable, value);
+  }
+}
 
 /** Gives the window the accent `color`, or the theme's own for "". */
 export function applyAccent(color, body = document.body) {

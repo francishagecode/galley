@@ -38,5 +38,5 @@ function syncTitleBar() {
 syncTitleBar();
 new MutationObserver(syncTitleBar).observe(document.body, {
   attributes: true,
-  attributeFilter: ["class"],
+  attributeFilter: ["class", "style"], // the style has colors of the user's own
 });

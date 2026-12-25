@@ -93,7 +93,7 @@ import { htmlToTypst, linkOn } from "./paste.js";
 import { createPopOut } from "./pop-out.js";
 import { createPresenter } from "./present.js";
 import { createSearchPanel } from "./search-panel.js";
-import { createSettingsMenu, isLightTheme, setLanguages, THEMES } from "./settings.js";
+import { createSettingsMenu, setLanguages, THEMES } from "./settings.js";
 import { snippetSource } from "./snippets.js";
 import { createStatusLine, pickSection } from "./status-line.js";
 import { isForPick, quickPick, showContextMenu, timeAgo } from "./ui.js";
@@ -122,7 +122,7 @@ import { movedPath, writePath } from "./references.js";
 import { pathForSection, sectionFile, whatBreaks } from "./split.js";
 import { createSpelling, spellingTheme, wordList } from "./spelling.js";
 import { isName, modeForInsert } from "./typst-language.js";
-import { applyAccent } from "./accent.js";
+import { applyAccent, applyColors } from "./accent.js";
 import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
 import { createArrange, defaultWidth } from "./arrange.js";
 
@@ -462,9 +462,11 @@ function applySettings() {
   }
   const theme = settings[themeKey()];
   for (const t of Object.keys(THEMES)) document.body.classList.toggle(`theme-${t}`, t === theme);
+  applyColors(settings.themeColors[theme]);
   applyAccent(settings.accent);
   document.body.classList.toggle("no-format-bar", !settings.formatBar);
-  const dark = settings.pageColors === "dark" && !isLightTheme(theme);
+  const dark =
+    settings.pageColors === "dark" && getComputedStyle(document.body).colorScheme === "dark";
   document.body.classList.toggle("dark-pages", dark || settings.pageColors === "always");
 }
 

@@ -95,6 +95,8 @@ Mac). All of them can be changed under _Settings > Keyboard_. Some to know:
 Besides fonts, themes, an accent color, which bars there are and what the editor
 does while you type, there are:
 
+- **The colors of each theme**: its background, text, headings, code and so on,
+  one by one. Panels and fainter text follow the background and text.
 - **When the preview updates**: as you type, after a pause, or on saving, which is
   calmer in a very long document.
 - **Vim keys**, in the editor. Outside insert mode `Ctrl+D`, `Ctrl+F` and the like

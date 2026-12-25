@@ -18,6 +18,7 @@ export function createPopOut({ pane, moving, onKey, onClick }) {
     const [root, body] = styled;
     win.document.documentElement.style.cssText = root.style.cssText;
     win.document.body.className = `${body.className} is-preview-window`;
+    win.document.body.style.cssText = body.style.cssText;
   };
   const look = new MutationObserver(copyLook);
 

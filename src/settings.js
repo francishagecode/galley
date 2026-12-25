@@ -2,6 +2,7 @@
 // T3 Code's (sections on the left, grouped rows on the right). PAGES describes
 // what's in it; every change applies and is saved right away.
 
+import { OWN_COLORS } from "./accent.js";
 import { isMac } from "./chrome.js";
 import { h } from "./dom.js";
 import { formatKeys, isShortcut } from "./keys.js";
@@ -19,7 +20,6 @@ export const THEMES = {
   paper: "Paper",
   solar: "Solar",
 };
-export const isLightTheme = (theme) => theme === "paper" || theme === "solar";
 
 const FONTS = {
   "'JetBrains Mono', ui-monospace, monospace": "JetBrains Mono",
@@ -423,6 +423,12 @@ const PAGES = [
             control: "color",
           },
           {
+            key: "themeColors",
+            title: "Theme colors",
+            description: "Change any of them. Each theme keeps its own.",
+            control: "palette",
+          },
+          {
             key: "matchSystem",
             title: "Match the system",
             description: "Go light and dark along with the rest of the computer.",
@@ -592,6 +598,51 @@ const CONTROLS = {
       },
       setDisabled: (off) => (input.disabled = off),
       focus: () => input.focus(),
+    };
+  },
+
+  // The colors of the theme that's showing, each to change or to put back.
+  palette(row, commit) {
+    const el = element("div", "color-grid");
+    const themeNow = () => Object.keys(THEMES).find((it) => document.body.matches(`.theme-${it}`));
+    let all = {};
+    const put = (name, value) => {
+      const theme = themeNow();
+      const { [theme]: colors = {}, ...others } = all;
+      const { [name]: _, ...left } = colors;
+      if (value) left[name] = value;
+      commit(Object.keys(left).length ? { ...others, [theme]: left } : others);
+    };
+    const fields = Object.entries(OWN_COLORS).map(([name, { label, names }]) => {
+      const input = element("input", "color-field", { type: "color" });
+      input.setAttribute("aria-label", label);
+      input.addEventListener("input", () => put(name, input.value));
+      const back = iconButton("settings-reset", ICONS.undo, `Reset ${label.toLowerCase()}`);
+      back.dataset.tip = "As the theme has it";
+      back.addEventListener("click", () => {
+        put(name, null);
+        input.focus();
+      });
+      const text = element("span", "", { textContent: label });
+      const field = element("label", "color-own");
+      field.append(input, text, back);
+      el.append(field);
+      return { name, variable: names[0], input, back };
+    });
+    return {
+      el,
+      below: true,
+      reflect(value) {
+        all = value;
+        const now = getComputedStyle(document.body);
+        const own = value[themeNow()] ?? {};
+        for (const { name, variable, input, back } of fields) {
+          input.value = own[name] ?? now.getPropertyValue(variable).trim();
+          back.hidden = !own[name];
+        }
+      },
+      setDisabled: (off) => fields.forEach(({ input }) => (input.disabled = off)),
+      focus: () => fields[0].input.focus(),
     };
   },
 
@@ -988,7 +1039,8 @@ export function createSettingsMenu({
 
   const found = []; // { row, el, section } for the search
 
-  const isChanged = (row) => settings[row.key] !== defaults[row.key];
+  const written = (value) => (typeof value === "object" ? JSON.stringify(value) : value);
+  const isChanged = ({ key }) => written(settings[key]) !== written(defaults[key]);
 
   function reflect() {
     for (const update of reflectors) update();
