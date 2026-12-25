@@ -3,7 +3,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { EditorSelection, EditorState } from "@codemirror/state";
-import { continueList, toggleHeading, toggleList, toggleWrap } from "../src/editing.js";
+import {
+  changeCase,
+  continueList,
+  joinLines,
+  sortLines,
+  toggleHeading,
+  toggleList,
+  toggleWrap,
+} from "../src/editing.js";
 import { typstLanguage } from "../src/typst-language.js";
 
 function stateOf(marked) {
@@ -94,5 +102,36 @@ describe("lists", () => {
     assert.equal(run("|- a", continueList), null);
     assert.equal(run("```\n- a|\n```", continueList), null);
     assert.equal(run("#let x = 1\n- «a»", continueList), null);
+  });
+});
+
+describe("lines", () => {
+  it("join the next, or all that are selected", () => {
+    assert.equal(run("one|\n  two\nthree", joinLines), "one| two\nthree");
+    assert.equal(run("a «one \n\ntwo\nthree\n»four", joinLines), "a «one two three\n»four");
+    assert.equal(run("one\ntwo|", joinLines), null);
+    assert.equal(run("|\ntwo", joinLines), "|two");
+    assert.equal(run("«\n  \n  two\n \n»x", joinLines), "«two\n»x");
+  });
+
+  it("are sorted as people would, and back", () => {
+    const sorted = "x\n«- a2\n- ä3\n- a10»\nb";
+    assert.equal(run("x\n- «a10\n- ä3\n- a2\n»b", sortLines), sorted);
+    assert.equal(run(sorted, sortLines), "x\n«- a10\n- ä3\n- a2»\nb");
+    assert.equal(run("on|e\ntwo", sortLines), null);
+  });
+});
+
+describe("upper and lower case", () => {
+  it("is for the word at the cursor or what's selected, and only for text", () => {
+    assert.equal(run("the wo|rd", changeCase, "upper"), "the WO|RD");
+    assert.equal(
+      run("«a *straße* #emph(x: f(1))[in] $x$ `r` @fig-a <b> \\n»", changeCase, "upper"),
+      "«A *STRASSE* #emph(x: f(1))[IN] $x$ `r` @fig-a <b> \\n»",
+    );
+    assert.equal(run("«THE End»", changeCase, "lower"), "«the end»");
+    assert.equal(run("«it's an über-idea»", changeCase, "title"), "«It's An Über-Idea»");
+    assert.equal(run("«UP»", changeCase, "upper"), null);
+    assert.equal(run("a  |  b", changeCase, "upper"), null);
   });
 });

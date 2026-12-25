@@ -174,3 +174,109 @@ function outerItem(state, line, indent) {
   }
   return null;
 }
+
+/** The lines of each selection as `{ from, to, lines }`; those that touch are one. */
+function lineBlocks(state) {
+  const blocks = [];
+  for (const { from, to } of state.selection.ranges) {
+    const first = state.doc.lineAt(from);
+    let last = state.doc.lineAt(to);
+    // One that ends at the start of a line doesn't have anything of that.
+    if (last.from === to && last.number > first.number) last = state.doc.line(last.number - 1);
+    const block = blocks.at(-1);
+    if (block && first.from <= block.to) block.to = Math.max(block.to, last.to);
+    else blocks.push({ from: first.from, to: last.to });
+  }
+  return blocks.map(({ from, to }) => {
+    const lines = state.sliceDoc(from, to).split(state.lineBreak);
+    return { from, to, lines };
+  });
+}
+
+/** Makes one line of the selected ones, or of the cursor's and the next. */
+export function joinLines(state) {
+  const changes = [];
+  for (const { from, to, lines } of lineBlocks(state)) {
+    if (from < changes.at(-1)?.to) continue; // with another cursor on the line before
+    const next = lines.length === 1 && to < state.doc.length && state.doc.lineAt(to + 1);
+    // From the end of what's in one line to the start of what's in the next that
+    // has anything, but not into the first line or out of the last.
+    let at = from;
+    let end = null;
+    const all = next ? [...lines, next.text] : lines;
+    all.forEach((text, i) => {
+      const inner = text.trim();
+      const start = at + text.length - text.trimStart().length;
+      if (i && (inner || i === all.length - 1)) {
+        const insert = inner && end !== null ? " " : "";
+        changes.push({ from: end ?? from, to: inner ? start : at + text.length, insert });
+      }
+      if (inner) end = start + inner.length;
+      at += text.length + 1;
+    });
+  }
+  if (!changes.length) return null;
+  return state.update({ changes, scrollIntoView: true, userEvent: "input" });
+}
+
+/** Sorts the selected lines the way people do: 2 before 10, "ä" beside "a". */
+export function sortLines(state) {
+  const { compare } = new Intl.Collator(undefined, { numeric: true });
+  const changes = [];
+  for (const { from, to, lines } of lineBlocks(state)) {
+    const sorted = lines.toSorted(compare);
+    // Again, and they go the other way.
+    if (sorted.every((line, i) => line === lines[i])) sorted.reverse();
+    const insert = sorted.join(state.lineBreak);
+    if (insert !== state.sliceDoc(from, to)) changes.push({ from, to, insert });
+  }
+  if (!changes.length) return null;
+  const set = state.changes(changes);
+  const ranges = lineBlocks(state).map(({ from, to }) =>
+    EditorSelection.range(set.mapPos(from, -1), set.mapPos(to, 1)),
+  );
+  return state.update({
+    changes: set,
+    selection: EditorSelection.create(ranges),
+    userEvent: "input",
+  });
+}
+
+// What isn't prose in a text: functions and their arguments, math, raw text,
+// labels, references, addresses and escaped characters.
+const NOT_PROSE =
+  /#[\p{L}\p{N}_.-]+(?:\((?:[^()"]|"[^"]*"|\([^()]*\))*\))?|\$[^$]*\$|`[^`]*`|<[\w:.-]+>|@[\w:.-]+|https?:\/\/[^\s\])]+|\\./gu;
+
+const CASES = {
+  upper: (text) => text.toLocaleUpperCase(),
+  lower: (text) => text.toLocaleLowerCase(),
+  title: (text) =>
+    text.replace(/(?<![\p{L}\p{N}'’])\p{L}/gu, (letter) => letter.toLocaleUpperCase()),
+};
+
+/** Writes the selection, or the word at the cursor, in "upper", "lower" or "title" case. */
+export function changeCase(state, to) {
+  const change = CASES[to];
+  let any = false;
+  const spec = state.changeByRange((range) => {
+    const at = range.empty ? wordAround(state, range.head) : range;
+    if (!at) return { range };
+    const text = state.sliceDoc(at.from, at.to);
+    let insert = "";
+    let done = 0;
+    for (const { 0: other, index } of text.matchAll(NOT_PROSE)) {
+      insert += change(text.slice(done, index)) + other;
+      done = index + other.length;
+    }
+    insert += change(text.slice(done));
+    any ||= insert !== text;
+    const end = at.from + insert.length;
+    return {
+      changes: { from: at.from, to: at.to, insert },
+      range: range.empty
+        ? EditorSelection.cursor(Math.min(range.head, end))
+        : EditorSelection.range(at.from, end),
+    };
+  });
+  return any ? state.update(spec, { userEvent: "input" }) : null;
+}

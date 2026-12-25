@@ -86,6 +86,7 @@ Mac). All of them can be changed under _Settings > Keyboard_. Some to know:
 | `Ctrl+Alt+↑`, `Ctrl+Alt+↓`   | Add a cursor above or below (`Alt`+click: anywhere)                                    |
 | `Alt+Shift+→`, `Alt+Shift+←` | Grow the selection to what's around it, and shrink it again (`⌃⇧→` and `⌃⇧←` on a Mac) |
 | `Alt+↑`, `Alt+↓`             | Move the line                                                                          |
+| `Ctrl+Shift+[`               | Fold the section or the call you're in; again, what's around it                        |
 | `Ctrl+Alt+1` to `3`          | Make the line a heading                                                                |
 | `Ctrl+,`                     | Settings                                                                               |
 

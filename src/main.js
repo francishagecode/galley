@@ -40,13 +40,18 @@ import {
   toggleComment,
   undo,
 } from "@codemirror/commands";
+import { foldAll, unfoldAll, unfoldCode } from "@codemirror/language";
 import { selectNextOccurrence, selectSelectionMatches } from "@codemirror/search";
 import {
   createEditor,
   createEditorState,
   applyPreferences,
   wrapSelection,
+  foldHere,
+  joinSelected,
+  setCase,
   setHeading,
+  sortSelected,
   setList,
   insertSnippet,
   getDocText,
@@ -4615,6 +4620,15 @@ commands.bind({
   "edit.lineDown": () => moveLineDown(view),
   "edit.copyLine": () => copyLineDown(view),
   "edit.deleteLine": () => deleteLine(view),
+  "edit.joinLines": () => joinSelected(view),
+  "edit.sortLines": () => sortSelected(view),
+  "edit.upper": () => setCase(view, "upper"),
+  "edit.lower": () => setCase(view, "lower"),
+  "edit.title": () => setCase(view, "title"),
+  "edit.fold": () => foldHere(view),
+  "edit.unfold": () => unfoldCode(view),
+  "edit.foldAll": () => foldAll(view),
+  "edit.unfoldAll": () => unfoldAll(view),
 
   "format.bold": () => wrapSelection(view, "*", "*"),
   "format.italic": () => wrapSelection(view, "_", "_"),

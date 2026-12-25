@@ -16,6 +16,9 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, redo } from "@cod
 import {
   bracketMatching,
   codeFolding,
+  foldable,
+  foldedRanges,
+  foldEffect,
   foldGutter,
   foldKeymap,
   indentOnInput,
@@ -32,7 +35,15 @@ import {
 import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { setDiagnostics } from "@codemirror/lint";
 import { cursorBlink } from "./blink.js";
-import { continueList, toggleHeading, toggleList, toggleWrap } from "./editing.js";
+import {
+  changeCase,
+  continueList,
+  joinLines,
+  sortLines,
+  toggleHeading,
+  toggleList,
+  toggleWrap,
+} from "./editing.js";
 import {
   typstFolding,
   typstLanguage,
@@ -571,6 +582,30 @@ export const wrapSelection = (view, prefix, suffix) =>
   runAndFocus(view, toggleWrap(view.state, prefix, suffix));
 
 /** Makes the selected lines headings of `level`, or plain again. */
+export const joinSelected = (view) => runAndFocus(view, joinLines(view.state));
+export const sortSelected = (view) => runAndFocus(view, sortLines(view.state));
+export const setCase = (view, to) => runAndFocus(view, changeCase(view.state, to));
+
+/** Folds the innermost thing the cursor is in that isn't folded: a call, a section. */
+export function foldHere(view) {
+  const { state } = view;
+  const { head } = state.selection.main;
+  const folded = foldedRanges(state);
+  for (let line = state.doc.lineAt(head); ; line = state.doc.line(line.number - 1)) {
+    const range = foldable(state, line.from, line.to);
+    let done = false;
+    if (range)
+      folded.between(range.from, range.from, (from) => void (done ||= from === range.from));
+    if (range && range.to >= head && !done) {
+      // A cursor in what's folded would open it again.
+      const selection = head > range.from ? { anchor: range.from } : undefined;
+      view.dispatch({ effects: foldEffect.of(range), selection, scrollIntoView: true });
+      return;
+    }
+    if (line.number === 1) return;
+  }
+}
+
 export const setHeading = (view, level) => runAndFocus(view, toggleHeading(view.state, level));
 
 /** Makes the selected lines items of a list with `marker`, or plain again. */
