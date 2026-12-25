@@ -278,13 +278,41 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     await until("another theme", async () => (await theme()) !== light);
   });
 
+  step("it goes on after a glance elsewhere", async () => {
+    const draws = () =>
+      page.evaluate(
+        () =>
+          new Promise((resolve) => {
+            globalThis.requestAnimationFrame(() => resolve(true));
+            setTimeout(() => resolve(false), 1000);
+          }),
+      );
+    for (let i = 0; i < 5; i++) {
+      shell(`input keyevent KEYCODE_HOME; am start -n ${ACTIVITY}`);
+      await backInGalley();
+      await sleep(500); // for what leaving set off
+      await until("the page to be drawn", draws, 10);
+    }
+  });
+
   step("the app's icon has the last projects", () => {
     assert.match(shell(`dumpsys shortcut ${APP}`), /tides/);
   });
 
-  step("everything's there after a restart", async () => {
+  step("everything's there after a restart, and can be undone", async () => {
+    const line = page.locator(".cm-line", { hasText: "The water" });
+    const changed = page.locator(".cm-line", { hasText: "Always" });
+    await page.getByRole("tab", { name: "Write" }).click();
+    await line.click();
+    await page.locator("body.keyboard-open").waitFor();
+    shell("input text Always");
+    await changed.waitFor();
     await restart();
     await title("tides").waitFor();
+    await changed.waitFor();
+    await page.locator(".top-undo").click();
+    await changed.waitFor({ state: "detached" });
+    await line.waitFor();
     await button("Projects").click();
     await page.locator(".project-card", { hasText: "Harbours" }).waitFor();
   });

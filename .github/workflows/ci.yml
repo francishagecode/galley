@@ -90,7 +90,7 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           "$ANDROID_HOME/emulator/emulator" -avd galley -no-window -no-audio -no-boot-anim \
             -no-snapshot -no-metrics -cores 4 -memory 4096 \
-            -gpu swiftshader_indirect -feature -Vulkan `# which freezes Android 16` \
+            -gpu swiftshader_indirect -feature -Vulkan `# Android 16 has frozen with it` \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
           "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
             'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
