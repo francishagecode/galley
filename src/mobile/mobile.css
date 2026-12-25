@@ -199,16 +199,22 @@ body.phone {
 .phone-modes {
   display: flex;
   gap: 2px;
+  min-width: 0;
   padding: 3px;
   border-radius: 16px;
   background: var(--field);
 }
 
+/* Where the words are too wide, for large text say, their icons wrap out of sight. */
 .phone-modes button {
   display: flex;
+  flex-flow: row-reverse wrap;
+  align-content: flex-start;
   align-items: center;
+  justify-content: center;
   gap: 7px;
   height: 42px;
+  overflow: hidden;
   padding: 0 clamp(8px, 2.7vw, 14px);
   border: 0;
   border-radius: 13px;
@@ -218,7 +224,14 @@ body.phone {
   font-weight: 500;
 }
 
+.phone-modes span {
+  display: grid;
+  align-items: center;
+  height: 100%;
+}
+
 .phone-modes svg {
+  order: 1;
   width: 19px;
   height: 19px;
 }
@@ -227,12 +240,6 @@ body.phone {
   background: var(--chip);
   box-shadow: var(--chip-shadow);
   color: var(--fg);
-}
-
-@media (max-width: 350px) {
-  .phone-modes svg {
-    display: none;
-  }
 }
 
 /* While writing, the keys take the place of the bar at the bottom. */
@@ -332,7 +339,6 @@ body.phone {
 
 .is-display .phone-modes button {
   flex: 1;
-  justify-content: center;
   height: 52px;
 }
 
