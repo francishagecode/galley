@@ -12,9 +12,10 @@ export function fitPage(page, screen) {
 
 /**
  * `pages()` lists the pages (`{ hash, width, height }`), and `imageUrl(hash,
- * width)` is the address of one's image at a width in device pixels.
+ * width)` is the address of one's image at a width in device pixels. `where()` is
+ * the document of the window to present in.
  */
-export function createPresenter({ pages, imageUrl }) {
+export function createPresenter({ pages, imageUrl, where = () => document }) {
   let showing = null; // { dialog, stage, counter, index, close }
 
   function urlOf(index) {
@@ -22,7 +23,10 @@ export function createPresenter({ pages, imageUrl }) {
     if (!page) return null;
     const screen = { width: showing.stage.clientWidth, height: showing.stage.clientHeight };
     const size = fitPage(page, screen);
-    return { ...size, url: imageUrl(page.hash, Math.round(size.width * devicePixelRatio)) };
+    return {
+      ...size,
+      url: imageUrl(page.hash, Math.round(size.width * showing.doc.defaultView.devicePixelRatio)),
+    };
   }
 
   async function show(index) {
@@ -35,7 +39,8 @@ export function createPresenter({ pages, imageUrl }) {
     const { stage } = showing;
     const now = stage.querySelector("img");
     if (now?.src === url) return;
-    const img = h("img", { alt: `Page ${next + 1}`, draggable: false, src: url });
+    const img = showing.doc.createElement("img");
+    Object.assign(img, { alt: `Page ${next + 1}`, draggable: false, src: url });
     img.style.width = `${width}px`;
     img.style.height = `${height}px`;
     // Only swapped once it's decoded, so there's no blank in between.
@@ -78,11 +83,11 @@ export function createPresenter({ pages, imageUrl }) {
 
   function close() {
     if (!showing) return;
-    const { dialog, index, done, observer, timer } = showing;
+    const { doc, dialog, index, done, observer, timer } = showing;
     showing = null;
     clearTimeout(timer);
     observer.disconnect();
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (doc.fullscreenElement) doc.exitFullscreen().catch(() => {});
     dialog.close();
     dialog.remove();
     done(index);
@@ -91,6 +96,7 @@ export function createPresenter({ pages, imageUrl }) {
   /** Presents from page `index`; resolves to the last one shown when it's over. */
   function start(index = 0) {
     if (showing) return Promise.resolve(index);
+    const doc = where();
     const counter = h("div", { class: "presenter-count" });
     const stage = h("div", { class: "presenter", tabIndex: -1 }, counter);
     const dialog = h("dialog", { class: "presenter-dialog", "aria-label": "Presentation" }, stage);
@@ -100,8 +106,8 @@ export function createPresenter({ pages, imageUrl }) {
       if (showing) showing.timer = setTimeout(() => stage.classList.add("is-idle"), HIDE_AFTER);
     };
     return new Promise((done) => {
-      const observer = new ResizeObserver(() => showing && show(showing.index));
-      showing = { dialog, stage, counter, index, done, observer, timer: null };
+      const observer = new doc.defaultView.ResizeObserver(() => showing && show(showing.index));
+      showing = { doc, dialog, stage, counter, index, done, observer, timer: null };
       dialog.addEventListener("keydown", onKey);
       dialog.addEventListener("cancel", (e) => {
         e.preventDefault();
@@ -115,9 +121,9 @@ export function createPresenter({ pages, imageUrl }) {
       stage.addEventListener("pointermove", awake);
       // Escape leaves the full screen before it gets here.
       stage.addEventListener("fullscreenchange", () => {
-        if (!document.fullscreenElement) close();
+        if (!doc.fullscreenElement) close();
       });
-      document.body.append(dialog);
+      doc.body.append(dialog);
       dialog.showModal();
       stage.focus();
       observer.observe(stage); // which shows the first page, and again once it's larger

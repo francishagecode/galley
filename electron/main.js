@@ -389,6 +389,7 @@ ipcMain.handle("galley:close-window", (event) => {
 // Tints the window controls drawn over the title bar to match the theme.
 // Not every platform has an overlay to tint (macOS draws its own).
 ipcMain.on("galley:title-bar", (event, { color, symbolColor, zoom = 1 } = {}) => {
+  previewWindow?.webContents.setZoomFactor(zoom);
   try {
     BrowserWindow.fromWebContents(event.sender)?.setTitleBarOverlay({
       color,
@@ -678,11 +679,15 @@ function registerProtocols() {
 
 // --- Window -----------------------------------------------------------------
 
-const stateFile = path.join(app.getPath("userData"), "window-state.json");
+// Where the windows were, each in a file of its own.
+const stateFile = (name) => path.join(app.getPath("userData"), `${name}.json`);
+const MAIN_STATE = "window-state";
+const PREVIEW_STATE = "preview-window-state";
 
-function loadWindowState() {
+/** Where a window was last; null if that isn't known. */
+function loadWindowState(name) {
   try {
-    const state = JSON.parse(readFileSync(stateFile, "utf8"));
+    const state = JSON.parse(readFileSync(stateFile(name), "utf8"));
     // Drop the saved position if that part of the desktop no longer exists.
     const visible = screen
       .getAllDisplays()
@@ -692,22 +697,25 @@ function loadWindowState() {
       );
     return visible ? state : { width: state.width, height: state.height };
   } catch {
-    return { width: 1280, height: 820 };
+    return null;
   }
 }
 
-function saveWindowState(win) {
+function saveWindowState(win, name) {
   const bounds = win.getNormalBounds();
   try {
-    writeFileSync(stateFile, JSON.stringify({ ...bounds, maximized: win.isMaximized() }));
+    writeFileSync(stateFile(name), JSON.stringify({ ...bounds, maximized: win.isMaximized() }));
   } catch {
     // Not worth interrupting quit over.
   }
 }
 
+let mainWindow = null;
+let previewWindow = null; // the preview's own, while it has one
+
 function createWindow() {
-  const state = loadWindowState();
-  const win = new BrowserWindow({
+  const state = loadWindowState(MAIN_STATE) ?? { width: 1280, height: 820 };
+  const win = (mainWindow = new BrowserWindow({
     x: state.x,
     y: state.y,
     width: state.width,
@@ -729,7 +737,7 @@ function createWindow() {
       // the editor, and has no dictionary until one is wanted.
       spellcheck: true,
     },
-  });
+  }));
   if (state.maximized) win.maximize();
   win.once("ready-to-show", () => win.show());
 
@@ -739,7 +747,7 @@ function createWindow() {
   let closeAllowed = false;
   let closeAskedAt = 0;
   win.on("close", (event) => {
-    saveWindowState(win);
+    saveWindowState(win, MAIN_STATE);
     const contents = win.webContents;
     if (closeAllowed || contents.isDestroyed() || contents.isCrashed()) return;
     if (closeAskedAt && Date.now() - closeAskedAt > 3000) return;
@@ -758,10 +766,12 @@ function createWindow() {
 
   // Links open in the browser; the window itself never navigates away (e.g. to
   // a file dropped onto it), though reloading is fine.
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url === "about:blank" && frameName === "galley-preview") return previewWindowOptions(win);
     if (/^(https?|mailto):/.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
+  win.webContents.on("did-create-window", (preview) => watchPreviewWindow(preview, win));
   win.webContents.on("will-navigate", (event) => {
     if (event.url !== win.webContents.getURL()) event.preventDefault();
   });
@@ -794,9 +804,63 @@ function createWindow() {
   return win;
 }
 
+/**
+ * How the preview's own window opens (see src/pop-out.js): where it was, or on
+ * another screen if there's one.
+ */
+function previewWindowOptions(win) {
+  let state = loadWindowState(PREVIEW_STATE);
+  if (state?.x === undefined) {
+    const used = screen.getDisplayMatching(win.getBounds());
+    const other = screen.getAllDisplays().find(({ id }) => id !== used.id);
+    const { x, y, width, height } = other?.workArea ?? {};
+    state = { width: 900, height: 820, ...(other && { x, y, width, height }) };
+  }
+  return {
+    action: "allow",
+    overrideBrowserWindowOptions: {
+      ...{ x: state.x, y: state.y, width: state.width, height: state.height },
+      ...{ minWidth: 360, minHeight: 300 },
+      title: "Preview",
+      backgroundColor: "#0b0c0e",
+      icon: process.platform === "linux" ? path.join(here, "../build/icon.png") : undefined,
+    },
+  };
+}
+
+function watchPreviewWindow(preview, win) {
+  previewWindow = preview;
+  if (loadWindowState(PREVIEW_STATE)?.maximized) preview.maximize();
+  // Loading, even nothing, sets the zoom back.
+  preview.webContents.on("did-finish-load", () => {
+    preview.webContents.setZoomFactor(win.webContents.getZoomFactor());
+  });
+  // It has the main window's page to thank for all that's in it.
+  preview.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  preview.webContents.on("will-navigate", (event) => event.preventDefault());
+  const close = () => preview.destroy();
+  win.on("closed", close);
+  const reloaded = ({ isMainFrame, isSameDocument }) => isMainFrame && !isSameDocument && close();
+  win.webContents.on("did-start-navigation", reloaded);
+  preview.on("close", (event) => {
+    saveWindowState(preview, PREVIEW_STATE);
+    // Quitting closes every window. This one stays until the main one is closed,
+    // so that it's there again next time.
+    if (Date.now() - quitAt < 1000 && !win.isDestroyed()) event.preventDefault();
+  });
+  preview.on("closed", () => {
+    previewWindow = null;
+    win.off("closed", close);
+    if (!win.isDestroyed()) win.webContents.off("did-start-navigation", reloaded);
+  });
+}
+
+let quitAt = 0;
+app.on("before-quit", () => (quitAt = Date.now()));
+
 app.on("second-instance", (_event, argv, workingDirectory) => {
-  const [win] = BrowserWindow.getAllWindows();
-  if (!win) return;
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
   win.focus();
   const target = launchTarget(argv, workingDirectory);

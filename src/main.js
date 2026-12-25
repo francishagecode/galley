@@ -81,6 +81,7 @@ import {
   settingsFile,
 } from "./preferences.js";
 import { htmlToTypst } from "./paste.js";
+import { createPopOut } from "./pop-out.js";
 import { createPresenter } from "./present.js";
 import { createSearchPanel } from "./search-panel.js";
 import { createSettingsMenu, isLightTheme, setLanguages, THEMES } from "./settings.js";
@@ -273,6 +274,8 @@ const resizerEl = document.getElementById("resizer");
 const viewModeSeg = document.getElementById("view-mode-seg");
 const zoomLevelEl = document.getElementById("zoom-level");
 const previewScrollEl = document.querySelector(".preview-scroll");
+const previewPaneEl = document.querySelector(".preview-pane");
+const previewWindowButton = document.getElementById("btn-preview-window");
 const exportBtn = document.getElementById("btn-export");
 const exportPanel = document.getElementById("export-panel");
 
@@ -1096,6 +1099,7 @@ function updatePreviewTarget() {
     : project.kind === "folder" && activePath !== project.entry
       ? `The whole document, from ${fileName(project.entry)}, with ${fileName(activePath)} in it.`
       : "";
+  popOut.setTitle([previewTargetEl.textContent, "Preview"].filter(Boolean).join(" – "));
 }
 
 /* =====================================================================
@@ -1155,13 +1159,16 @@ function showLastPages(last) {
    Preview pages
    --------------------------------------------------------------------- */
 
+/** The window the preview is in: this one, or its own. */
+const previewWindow = () => previewEl.ownerDocument.defaultView;
+
 // Pages are shown as PNGs rasterized by the engine (the `galley-page:`
 // protocol) at the exact device-pixel width they're displayed at. The browser
 // decodes those off its main thread and scrolling just moves pixels; inline or
 // <img> SVG instead meant parsing, styling and painting thousands of glyph
 // elements on the main thread, which stalled typing and scrolling.
 function pageImageWidth() {
-  return Math.round(BASE_PAGE_WIDTH * (zoomPercent / 100) * devicePixelRatio);
+  return Math.round(BASE_PAGE_WIDTH * (zoomPercent / 100) * previewWindow().devicePixelRatio);
 }
 
 // Only pages on or near screen get an image, a few at a time and nearest
@@ -1173,23 +1180,37 @@ const PAGE_LOADS = 4;
 const nearPages = new Set();
 let pageLoads = 0;
 
-const nearObserver = new IntersectionObserver(
-  (entries) => {
-    for (const entry of entries) {
-      if (entry.isIntersecting) nearPages.add(entry.target);
-      else nearPages.delete(entry.target);
-    }
-    loadPageImages();
-  },
-  { root: previewScrollEl, rootMargin: "100% 0px" },
-);
+let nearObserver = null;
+let keepObserver = null;
 
-const keepObserver = new IntersectionObserver(
-  (entries) => {
-    for (const entry of entries) if (!entry.isIntersecting) releasePageImage(entry.target);
-  },
-  { root: previewScrollEl, rootMargin: "400% 0px" },
-);
+// A window's observers report when it draws, so they're made anew when the
+// preview goes to another.
+function observePages() {
+  nearObserver?.disconnect();
+  keepObserver?.disconnect();
+  const { IntersectionObserver } = previewWindow();
+  nearObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) nearPages.add(entry.target);
+        else nearPages.delete(entry.target);
+      }
+      loadPageImages();
+    },
+    { root: previewScrollEl, rootMargin: "100% 0px" },
+  );
+  keepObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) if (!entry.isIntersecting) releasePageImage(entry.target);
+    },
+    { root: previewScrollEl, rootMargin: "400% 0px" },
+  );
+  for (const slot of previewEl.children) {
+    nearObserver.observe(slot);
+    keepObserver.observe(slot);
+  }
+}
+observePages();
 
 const wantedImage = (slot) => pageImageUrl(`${slot.dataset.hash}-${pageImageWidth()}.png`);
 
@@ -1218,7 +1239,7 @@ function loadPageImage(slot) {
   const url = wantedImage(slot);
   slot.dataset.loading = url;
   pageLoads++;
-  const img = new Image();
+  const img = previewEl.ownerDocument.createElement("img"); // decoded for that window
   img.alt = "";
   img.draggable = false;
   img.src = url;
@@ -1305,16 +1326,18 @@ function refreshPageImages() {
 
 // Moving the window to a screen with a different scale changes the pixel
 // ratio; re-rasterize so pages stay sharp.
-(function watchPixelRatio() {
-  matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener(
-    "change",
-    () => {
-      refreshPageImages();
-      watchPixelRatio();
-    },
-    { once: true },
-  );
-})();
+let pixelRatio = null;
+function watchPixelRatio() {
+  const win = previewWindow();
+  pixelRatio?.removeEventListener("change", pixelRatioChanged);
+  pixelRatio = win.matchMedia(`(resolution: ${win.devicePixelRatio}dppx)`);
+  pixelRatio.addEventListener("change", pixelRatioChanged);
+}
+function pixelRatioChanged() {
+  refreshPageImages();
+  watchPixelRatio();
+}
+watchPixelRatio();
 
 /* =====================================================================
    Preview follows the cursor
@@ -1348,8 +1371,7 @@ for (const type of ["wheel", "pointerdown", "touchstart", "keydown"]) {
 }
 
 async function syncPreviewToCursor() {
-  const shown = !splitEl.classList.contains("view-editor");
-  if (!project.kind || !shown || (activePath && !isTypst(activePath))) {
+  if (!project.kind || !previewShown() || (activePath && !isTypst(activePath))) {
     cursorSyncPending = false;
     return;
   }
@@ -2242,7 +2264,7 @@ async function saveAll() {
 async function holdProject(fn) {
   const focused = document.activeElement;
   const inert = !splitEl.inert;
-  splitEl.inert = true;
+  splitEl.inert = previewPaneEl.inert = true;
   try {
     if (!(await saveAll()))
       throw new Error("Some files couldn't be saved, so nothing was changed.");
@@ -2252,7 +2274,7 @@ async function holdProject(fn) {
       .then(rereadProject)
       .catch((e) => console.warn("rereading the project failed:", e));
     await outsideChanges;
-    if (inert) splitEl.inert = false;
+    if (inert) splitEl.inert = previewPaneEl.inert = false;
     if (inert && splitEl.contains(focused) && !dialogOpen()) focused.focus();
   }
 }
@@ -2422,16 +2444,64 @@ let viewMode = "both";
 
 function applyViewMode(mode) {
   viewMode = mode;
+  const here = popOut.isOut ? "editor" : mode; // what's in this window
   splitEl.classList.remove("view-both", "view-editor", "view-preview");
-  splitEl.classList.add(`view-${mode}`);
+  splitEl.classList.add(`view-${here}`);
   for (const btn of viewModeSeg.querySelectorAll("button")) {
-    btn.classList.toggle("is-active", btn.dataset.mode === mode);
+    btn.classList.toggle("is-active", btn.dataset.mode === here);
   }
 }
 
 function setViewMode(mode) {
+  if (popOut.isOut) {
+    if (mode === "editor") return; // it is
+    popOut.close();
+  }
   applyViewMode(mode);
   saveProjectState();
+}
+
+const previewShown = () => popOut.isOut || viewMode !== "editor";
+
+/* =====================================================================
+   The preview in a window of its own
+   --------------------------------------------------------------------- */
+
+const popOut = createPopOut({
+  pane: previewPaneEl,
+  moving() {
+    const place = previewPlace();
+    cancelCursorSync();
+    return (isOut) => {
+      // Frames asked of the window before may never come.
+      fitFrame = pageNumberFrame = null;
+      observePages();
+      observePreviewSize();
+      watchPixelRatio();
+      applyViewMode(viewMode);
+      previewWindowButton.setAttribute("aria-pressed", String(isOut));
+      previewWindowButton.dataset.tip = isOut ? "Beside the editor" : "Own window";
+      updatePreviewTarget();
+      refitPreview();
+      returnToPlace(place);
+      loadPageImages();
+      if (settings.previewWindow === isOut) return;
+      settings.previewWindow = isOut;
+      saveSettings(settings);
+    };
+  },
+  onKey(e) {
+    commands.onKeyDown(e);
+    // What a command asks is asked in the main window.
+    if (e.defaultPrevented) setTimeout(() => dialogOpen() && window.focus(), 50);
+  },
+  onClick: (e) => runCommandOf(e),
+});
+
+async function togglePreviewWindow() {
+  if (popOut.isOut) return popOut.close();
+  if (viewMode !== "both") setViewMode("both"); // the editor would be nowhere
+  if (!(await popOut.open())) flashStatus("The preview's window couldn't be opened.");
 }
 
 /* =====================================================================
@@ -2539,15 +2609,24 @@ function fitWholePage() {
 
 // What was made to fit goes on fitting when the pane is another size.
 let fitFrame = null;
-new ResizeObserver(() => {
-  if (!fits[layoutKey()] || !previewEl.children.length) return;
-  fitFrame ??= requestAnimationFrame(() => {
-    fitFrame = null;
-    const fit = fits[layoutKey()];
-    if (fit === "width") fitZoom();
-    else if (fit === "page") fitWholePage();
+function refitPreview() {
+  const fit = previewEl.children.length ? fits[layoutKey()] : null;
+  if (fit === "width") fitZoom();
+  else if (fit === "page") fitWholePage();
+}
+
+let sizeObserver = null;
+function observePreviewSize() {
+  sizeObserver?.disconnect();
+  sizeObserver = new (previewWindow().ResizeObserver)(() => {
+    fitFrame ??= previewWindow().requestAnimationFrame(() => {
+      fitFrame = null;
+      refitPreview();
+    });
   });
-}).observe(previewScrollEl);
+  sizeObserver.observe(previewScrollEl);
+}
+observePreviewSize();
 
 // Ctrl and the wheel, or a pinch (which comes as the same, in small steps).
 previewScrollEl.addEventListener(
@@ -2584,7 +2663,7 @@ function returnToPoint(point, at) {
 // The status line says which page is in the middle of the preview.
 let pageNumberFrame = null;
 function schedulePageNumber() {
-  pageNumberFrame ??= requestAnimationFrame(() => {
+  pageNumberFrame ??= previewWindow().requestAnimationFrame(() => {
     pageNumberFrame = null;
     statusLine.page(shownPage(), previewEl.children.length);
   });
@@ -2621,7 +2700,7 @@ function showPage(number) {
   const slot = previewEl.children[number - 1];
   if (!slot) return;
   cancelCursorSync();
-  if (viewMode === "editor") setViewMode("both");
+  if (!previewShown()) setViewMode("both");
   const view = previewScrollEl.getBoundingClientRect();
   previewScrollEl.scrollTop += slot.getBoundingClientRect().top - view.top - 24;
 }
@@ -2634,12 +2713,14 @@ const presenter = createPresenter({
       height: Number(dataset.vbHeight),
     })),
   imageUrl: (hash, width) => pageImageUrl(`${hash}-${width}.png`),
+  // Where it was asked for: the preview's window may be on the projector.
+  where: () => (previewEl.ownerDocument.hasFocus() ? previewEl.ownerDocument : document),
 });
 
 async function present() {
   if (!previewEl.children.length) return flashStatus("There are no pages to present yet.");
   const last = await presenter.start(shownPage() - 1);
-  if (viewMode !== "editor") showPage(last + 1);
+  if (previewShown()) showPage(last + 1);
 }
 
 async function goToPage() {
@@ -2756,6 +2837,7 @@ previewEl.addEventListener("click", async (e) => {
     if (!(await loadFileIntoView(result.path))) return;
   }
   gotoOffset(view, fromEngine(syncKey(), result.offset_utf16));
+  if (popOut.isOut) window.focus();
 });
 
 /* =====================================================================
@@ -3570,7 +3652,7 @@ function historyStep(command) {
 
 const arrange = createArrange({
   previewEl,
-  paneEl: document.querySelector(".preview-pane"),
+  paneEl: previewPaneEl,
   invoke,
   ready: () => engineReady(),
   inSync: () => engineInSync(),
@@ -3942,6 +4024,7 @@ commands.bind({
   "view.editor": () => setViewMode("editor"),
   "view.both": () => setViewMode("both"),
   "view.preview": () => setViewMode("preview"),
+  "view.window": togglePreviewWindow,
   "view.zoomIn": () => setZoom(zoomPercent + 10),
   "view.zoomOut": () => setZoom(zoomPercent - 10),
   "view.zoomReset": () => setZoom(100),
@@ -3955,10 +4038,11 @@ commands.bind({
 showShortcuts(commands);
 
 window.addEventListener("keydown", commands.onKeyDown, true);
-document.addEventListener("click", (e) => {
+function runCommandOf(e) {
   const button = e.target.closest?.("button[data-command]");
   if (button) commands.run(button.dataset.command);
-});
+}
+document.addEventListener("click", runCommandOf);
 
 /* =====================================================================
    Boot
@@ -4011,6 +4095,6 @@ async function migrateLegacyProject() {
     console.warn("restoring the last session failed:", e);
   }
   showHome();
-})();
+})().then(() => settings.previewWindow && popOut.open());
 
 if (import.meta.env.DEV) import("./bench.js");

@@ -46,6 +46,8 @@ const PT_PER_CM = 72 / 2.54;
 export function createArrange(options) {
   const { previewEl, paneEl, invoke, editImage, insertBlock, importFiles, blockFor } = options;
   const scrollEl = previewEl.parentElement;
+  /** The window the preview is in now. */
+  const view = () => scrollEl.ownerDocument.defaultView;
 
   // --- Page layouts -----------------------------------------------------------
 
@@ -626,10 +628,10 @@ export function createArrange(options) {
     };
     // Followed from the window: a compile can move the selection to another
     // page mid-drag, and the pointer goes with it no longer.
-    window.addEventListener("pointermove", onGestureMove, true);
-    window.addEventListener("pointerup", onGestureUp, true);
-    window.addEventListener("pointercancel", onGestureCancel, true);
-    window.addEventListener("blur", onGestureCancel);
+    view().addEventListener("pointermove", onGestureMove, true);
+    view().addEventListener("pointerup", onGestureUp, true);
+    view().addEventListener("pointercancel", onGestureCancel, true);
+    view().addEventListener("blur", onGestureCancel);
   });
 
   function onGestureMove(e) {
@@ -688,10 +690,10 @@ export function createArrange(options) {
     }
     lifted.classList.toggle("is-small", !free);
     liftedBadge.textContent = "";
-    document.body.append(lifted);
+    scrollEl.ownerDocument.body.append(lifted);
     selBox.classList.add("is-lifted");
     bar.hidden = true;
-    g.scrolling = requestAnimationFrame(scrollAtEdges);
+    g.scrolling = view().requestAnimationFrame(scrollAtEdges);
   }
 
   /** Follows the pointer at `(cx, cy)` while moving the selected image. */
@@ -748,7 +750,7 @@ export function createArrange(options) {
       scrollEl.scrollLeft += dx;
       if (scrollEl.scrollLeft !== before[0] || scrollEl.scrollTop !== before[1]) dragTo(x, y);
     }
-    g.scrolling = requestAnimationFrame(scrollAtEdges);
+    g.scrolling = view().requestAnimationFrame(scrollAtEdges);
   }
 
   function resizeTo(dxPt, dyPt) {
@@ -781,11 +783,11 @@ export function createArrange(options) {
     const g = gesture;
     if (!g) return null;
     gesture = null;
-    window.removeEventListener("pointermove", onGestureMove, true);
-    window.removeEventListener("pointerup", onGestureUp, true);
-    window.removeEventListener("pointercancel", onGestureCancel, true);
-    window.removeEventListener("blur", onGestureCancel);
-    cancelAnimationFrame(g.scrolling);
+    view().removeEventListener("pointermove", onGestureMove, true);
+    view().removeEventListener("pointerup", onGestureUp, true);
+    view().removeEventListener("pointercancel", onGestureCancel, true);
+    view().removeEventListener("blur", onGestureCancel);
+    view().cancelAnimationFrame(g.scrolling);
     lifted.remove();
     selBox.classList.remove("is-dragging", "is-lifted");
     if (pointerId !== undefined && selBox.hasPointerCapture?.(pointerId)) {

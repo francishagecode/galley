@@ -439,7 +439,7 @@ button {
 }
 
 /* Line icons (Lucide geometry) */
-#app button svg,
+:is(#app, .is-preview-window) button svg,
 .project-badge svg,
 .crumb-sep {
   fill: none;
@@ -1613,6 +1613,17 @@ body.sidebar-hidden .topbar {
 
 .resizer.dragging {
   transition-delay: 0s;
+}
+
+/* The preview in its own window: that's all there is in it. */
+.is-preview-window {
+  display: flex;
+}
+.is-preview-window .preview-pane {
+  height: 100%;
+}
+.is-preview-window #btn-preview-window svg {
+  rotate: 180deg;
 }
 
 /* view modes */

@@ -88,6 +88,7 @@ const COMMAND_ROWS = [
   ["view.editor", "Editor Only", "View", "workspace"],
   ["view.both", "Editor and Preview", "View", "workspace"],
   ["view.preview", "Preview Only", "View", "workspace"],
+  ["view.window", "Preview in Its Own Window", "View", "workspace"],
   ["view.zoomIn", "Zoom Preview In", "View", "workspace", "Mod+=", "Mod++"],
   ["view.zoomOut", "Zoom Preview Out", "View", "workspace", "Mod+-"],
   ["view.zoomReset", "Preview at Actual Size", "View", "workspace", "Mod+0"],

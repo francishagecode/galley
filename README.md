@@ -46,8 +46,8 @@ bundles.
 - **New projects** start from a few built-in templates, or any on Typst Universe.
 
 The **preview** follows the cursor, and a click in it goes to the source. It can
-show single pages or spreads, zoom with `Ctrl`+wheel, go dark with the theme, and
-present full screen (`F5`). **Export** (`Ctrl+E`) takes page ranges like
+show single pages or spreads, zoom with `Ctrl`+wheel, go dark with the theme, move
+to a window of its own for a second screen, and present full screen (`F5`). **Export** (`Ctrl+E`) takes page ranges like
 `1-3, 7`, and `Ctrl+Shift+E` does the last export again.
 
 ## Keyboard

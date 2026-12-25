@@ -51,6 +51,7 @@ export const DEFAULT_SETTINGS = {
   uiScale: 100, // %
   statusLine: true, // problems, line and column, words and page along the bottom
   showTextFiles: true, // list bibliographies, data and notes with the Typst files
+  previewWindow: false, // the preview is in a window of its own
   sidebarVisible: true,
   sidebarWidth: 256, // px
   sidebarTab: "outline", // its lower section: "outline", "search", "images" or "git"
