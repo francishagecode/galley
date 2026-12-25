@@ -87,8 +87,10 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
      Keeping up with the repository
      ----------------------------------------------------------------- */
 
+  let latest = null; // the look that began last
   /** Looks at the repository again; resolves once the panel shows it. */
-  async function refresh() {
+  const refresh = () => (latest = look());
+  async function look() {
     const here = root();
     const mine = ++asked;
     if (!here) {
@@ -102,7 +104,9 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
     } catch (e) {
       next = { state: "blocked", message: e.message, detail: e.detail };
     }
-    if (mine !== asked || here !== root()) return;
+    // Overtaken: the later one's answer is the one to go by, so that's to wait for.
+    if (mine !== asked) return latest;
+    if (here !== root()) return;
     const known = isReady() ? historyKey(status) : null;
     const place = isReady() ? placeKey(status) : null;
     status = next;
@@ -115,7 +119,7 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
         const { commits } = await git("log", here, { limit: RECENT }).catch(() => ({
           commits: [],
         }));
-        if (mine !== asked) return;
+        if (mine !== asked) return latest;
         recent = commits;
       }
     } else {

@@ -470,6 +470,22 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
       await inSheet("Save and sync").tap();
       await page.locator(".toast", { hasText: /^Sent / }).waitFor(); // before the server goes
       await eventually(() => assert.match(server.read("main.typ"), /afar and near/));
+      // Also when the window looks at the repository just then, as it does all the time.
+      for (const [word, before] of Object.entries({ and: 5, on: 30, to: 55, here: 80 })) {
+        await page.locator(".cm-line").first().tap();
+        await page.keyboard.press("End");
+        await type(` ${word}${before}`);
+        await button("More").tap();
+        await inSheet("Save and sync").waitFor();
+        await page.evaluate(async (before) => {
+          globalThis.dispatchEvent(new Event("focus")); // looks 200 ms later
+          await new Promise((done) => setTimeout(done, 200 - before));
+          const items = [...globalThis.document.querySelectorAll("dialog.sheet[open] button")];
+          items.find((item) => item.textContent.includes("Save and sync")).click();
+        }, before);
+        await eventually(() => assert.ok(server.read("main.typ").includes(`${word}${before}`)));
+        await page.locator(".toast", { hasText: /^Sent / }).waitFor();
+      }
     } finally {
       server.close();
     }
