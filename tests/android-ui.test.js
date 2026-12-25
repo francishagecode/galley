@@ -200,8 +200,15 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await page.locator("dialog[open]").waitFor({ state: "detached" });
   });
 
-  step("a quick note goes in Notes, on top", async () => {
+  step("the project's card shows its first page", async () => {
     await button("Projects").tap();
+    const preview = page.locator(".project-card", { hasText: "Trip" }).locator("img");
+    await eventually(async () => {
+      assert.ok((await preview.evaluate((img) => img.complete && img.naturalWidth)) > 100);
+    });
+  });
+
+  step("a quick note goes in Notes, on top", async () => {
     for (const text of ["Buy #1 sunscreen", "Call the hotel @ 5"]) {
       await page.locator(".capture").tap();
       await page.locator("dialog.sheet[open] textarea").fill(text);

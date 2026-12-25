@@ -35,8 +35,7 @@ impl App {
             return self.engine.page_png_blocking(name);
         }
         if let Some(name) = route.strip_prefix("thumb/") {
-            let plain = |c: char| c.is_ascii_hexdigit() || ".png".contains(c);
-            if name.starts_with('.') || !name.chars().all(plain) {
+            if !is_thumbnail(name) {
                 return None;
             }
             return fs::read(self.dirs.data.join("thumbnails").join(name)).ok();
@@ -108,6 +107,13 @@ impl App {
     }
 }
 
+/// Thumbnails are named by a hash, so anything else isn't one, but a way out of
+/// their folder.
+fn is_thumbnail(name: &str) -> bool {
+    name.strip_suffix(".png")
+        .is_some_and(|hash| !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 fn is_sha(text: &str) -> bool {
     (40..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -130,4 +136,17 @@ fn git(root: &str, args: &[&str], input: &[u8]) -> Option<Vec<u8>> {
     });
     let output = child.wait_with_output().ok()?;
     output.status.success().then_some(output.stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_thumbnails_are_thumbnails() {
+        assert!(is_thumbnail("5f3a09c1.png"));
+        for name in ["", ".png", "../a.png", "a/b.png", "abc", "g.png", "a.png/"] {
+            assert!(!is_thumbnail(name), "{name}");
+        }
+    }
 }
