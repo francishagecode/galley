@@ -54,9 +54,10 @@ bundles.
 - **Tables**: the toolbar's button asks for a size, and `Tab` goes from cell to cell.
   With the cursor in a table, it can insert, move and delete rows and columns.
 - **Paste** tables from a spreadsheet, or formatted text from a web page or a
-  word processor, and it becomes Typst. So do Markdown and LaTeX, formulas included;
-  _Convert Markdown or LaTeX to Typst_ does that with what's in a file already. An address pasted over text makes it a link. `Ctrl+Shift+V` pastes
-  only the text.
+  word processor, and it becomes Typst. So do Markdown and LaTeX, formulas and a paper's
+  own commands included; _Convert Markdown or LaTeX to Typst_ does that with what's in a
+  file already. An address pasted over text makes it a link. `Ctrl+Shift+V` pastes only
+  the text.
 - **Symbols** (`Ctrl+Alt+S`) and **packages** from Typst Universe are inserted
   from a list. _Update Packages_ moves all of a project's imports to the newest
   versions.
@@ -80,8 +81,8 @@ bundles.
 
 The **preview** follows the cursor, and a click in it goes to the source. It can scroll
 along with the text too, and be on the right of it, on the left or below (_Settings >
-Preview_). It can show single pages or spreads, zoom with `Ctrl`+wheel, go dark with the theme, move
-to a window of its own for a second screen, and present full screen (`F5`).
+Preview_). It can show single pages or spreads, zoom with `Ctrl`+wheel, go dark with the theme,
+move to a window of its own for a second screen, and present full screen (`F5`).
 The sidebar's **Pages** tab has small pictures of them all to get around by.
 Right-click a page to copy it as an image or its text, export only that one or
 present from there. The magnifier finds text on the pages, also what isn't in the
