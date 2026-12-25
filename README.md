@@ -39,6 +39,8 @@ bundles.
 - **Move a section** by dragging its heading in the outline. Right-click the heading
   to raise or lower it a level with everything under it, or to move it to a file of
   its own, with the imports it needs.
+- **Where you are** is in the title bar: the section, after the file. Click it to go to
+  another.
 - **References** (`Ctrl+Alt+R`) are picked from the document's sections, figures,
   equations and sources by what they say. What has no label yet gets one.
 - **Sources** can be added by their DOI or arXiv number (_Add Source by DOI_ in the

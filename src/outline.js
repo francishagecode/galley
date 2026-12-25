@@ -213,8 +213,12 @@ export function createOutline(listEl, emptyEl, { go, menu, grab, step: moveBy })
       current = -1;
       if (at >= 0) refocus();
     },
-    /** Marks the heading the cursor is under. */
-    follow: (path, offset) => mark(headingAt(items, path, offset)),
+    /** Marks the heading the cursor is under; that's what it gives back, if there's one. */
+    follow(path, offset) {
+      const index = headingAt(items, path, offset);
+      mark(index);
+      return items[index];
+    },
     get items() {
       return items;
     },

@@ -69,6 +69,7 @@ export const DEFAULT_SETTINGS = {
   uiScale: 100, // %
   fileTabs: false, // one for each file that's open, above the text
   formatBar: true, // buttons for markup above the text
+  sectionInTitle: true, // the one the cursor is in, after the file's name
   statusLine: true, // problems, line and column, words and page along the bottom
   showTextFiles: true, // list bibliographies, data and notes with the Typst files
   previewWindow: false, // the preview is in a window of its own

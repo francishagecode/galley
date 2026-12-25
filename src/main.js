@@ -320,6 +320,7 @@ const statusEl = document.getElementById("status");
 const crumbProjectEl = document.getElementById("crumb-project");
 const crumbFileEl = document.getElementById("crumb-file");
 const crumbsEl = document.getElementById("crumbs");
+const crumbSectionEl = document.getElementById("crumb-section");
 const previewEl = document.getElementById("preview");
 const errorBoxEl = document.getElementById("error-box");
 const splitEl = document.getElementById("split");
@@ -718,6 +719,7 @@ function settingsChanged() {
   applySpelling();
   applyEditorSettings();
   applyStatusLine();
+  followOutline();
   renderFileTree();
   saveSettings(settings);
   // What was waiting for a pause or a save may not have to any more.
@@ -3828,7 +3830,11 @@ function renderOutline() {
 
 function followOutline() {
   const whole = outline.items === documentOutline;
-  outline.follow(whole ? activePath : null, view.state.selection.main.head);
+  const heading = outline.follow(whole ? activePath : null, view.state.selection.main.head);
+  const text = (settings.sectionInTitle && heading?.text) || "";
+  if (crumbSectionEl.textContent === text) return;
+  crumbSectionEl.textContent = text;
+  crumbSectionEl.hidden = !text;
 }
 
 function scheduleOutline() {

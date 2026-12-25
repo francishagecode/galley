@@ -142,6 +142,12 @@ const PAGES = [
             control: "switch",
           },
           {
+            key: "sectionInTitle",
+            title: "Section in the title bar",
+            description: "The one you're in, after the file's name. A click goes to another.",
+            control: "switch",
+          },
+          {
             key: "statusLine",
             title: "Status line",
             description: "Problems, line and column, words and page, along the bottom.",
