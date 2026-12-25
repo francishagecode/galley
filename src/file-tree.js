@@ -81,24 +81,54 @@ function rowElement(row) {
   return el;
 }
 
+// The rows are in groups, so that those out of sight cost nothing when something changes.
+const IN_GROUP = 100;
+
 /**
  * `open(row)` opens a file, `toggle(row)` a folder, `menu(event, row)` shows what
  * can be done with one, `rename(row)` and `remove(row)` do those.
  */
 export function createFileTree(el, { open, toggle, menu, rename, remove }) {
   let rows = [];
+  let elements = []; // theirs
+  let reached = null; // the one of them that the Tab key goes to
   const drawn = new Map(); // path -> { key, element }, what a row was drawn from and as
   el.setAttribute("role", "tree");
 
   const rowOf = (target) => {
     const row = target.closest?.(".tree-row");
-    return row ? rows[[...el.children].indexOf(row)] : undefined;
+    return row ? rows[elements.indexOf(row)] : undefined;
   };
 
   function focusRow(index) {
-    const target = el.children[Math.max(0, Math.min(rows.length - 1, index))];
-    for (const child of el.children) child.tabIndex = child === target ? 0 : -1;
-    target?.focus();
+    reach(elements[Math.max(0, Math.min(rows.length - 1, index))]);
+    reached?.focus();
+  }
+
+  function reach(target) {
+    if (reached && reached !== target) reached.tabIndex = -1;
+    reached = target;
+    if (target) target.tabIndex = 0;
+  }
+
+  /** Puts the rows' elements in their groups, moving only those that aren't there. */
+  function arrange() {
+    for (let i = 0; i * IN_GROUP < elements.length; i++) {
+      const own = elements.slice(i * IN_GROUP, (i + 1) * IN_GROUP);
+      let group = el.children[i];
+      if (!group) {
+        group = h("div", { class: "tree-group", role: "none" });
+        el.append(group);
+      }
+      if (group.childElementCount !== own.length) group.style.setProperty("--rows", own.length);
+      let place = group.firstElementChild;
+      for (const element of own) {
+        if (element === place) place = place.nextElementSibling;
+        else group.insertBefore(element, place);
+      }
+    }
+    while (el.lastElementChild && !el.lastElementChild.hasChildNodes())
+      el.lastElementChild.remove();
   }
 
   el.addEventListener("click", (e) => {
@@ -144,23 +174,23 @@ export function createFileTree(el, { open, toggle, menu, rename, remove }) {
         element.remove();
         drawn.delete(path);
       }
-      let place = el.firstElementChild;
-      for (const row of rows) {
-        let element = drawn.get(row.path)?.element;
-        if (!element) {
-          element = rowElement(row);
-          drawn.set(row.path, { key: keys.get(row.path), element });
-        }
-        if (element === place) place = place.nextElementSibling;
-        else el.insertBefore(element, place);
-      }
+      elements = rows.map((row) => {
+        const { element } = drawn.get(row.path) ?? { element: rowElement(row) };
+        drawn.set(row.path, { key: keys.get(row.path), element });
+        return element;
+      });
+      arrange();
       if (focused?.isConnected) return;
       const again = path ? rows.findIndex((row) => row.path === path) : -1;
       if (again >= 0) return focusRow(again);
-      const active = rows.findIndex((row) => row.active);
-      const first = el.children[Math.max(0, active)];
-      for (const child of el.children) if (child.tabIndex === 0) child.tabIndex = -1;
-      if (first) first.tabIndex = 0;
+      reach(
+        elements[
+          Math.max(
+            0,
+            rows.findIndex((row) => row.active),
+          )
+        ],
+      );
     },
     /** Gives the keyboard to the open file's row. */
     focus: () => focusRow(rows.findIndex((row) => row.active)),

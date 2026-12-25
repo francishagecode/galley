@@ -867,6 +867,11 @@ body.sidebar-hidden .sidebar {
   padding: 0 8px 8px;
 }
 
+.tree-group {
+  content-visibility: auto;
+  contain-intrinsic-size: auto calc(var(--rows) * 28px);
+}
+
 .tree-row {
   display: flex;
   align-items: center;
