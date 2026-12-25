@@ -9,7 +9,7 @@ import {
 } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 import { ViewPlugin, Decoration } from "@codemirror/view";
-import { RangeSetBuilder } from "@codemirror/state";
+import { countColumn, RangeSetBuilder } from "@codemirror/state";
 
 // A mode-aware Typst tokenizer, modelled on the lexer in typst-syntax.
 //
@@ -648,16 +648,27 @@ export const typstHighlightStyle = HighlightStyle.define([
   { tag: t.link, class: "tok-link" },
 ]);
 
-// Line decorations: scale heading lines and tag list lines for a hanging
-// indent. Markers stay visible. Lines are classified from the syntax tree, so
+// Line decorations: scale heading lines, tag list lines, and tell how far what's
+// wrapped of a line is to be indented. Markers stay visible. Lines are classified from the syntax tree, so
 // a `= ` inside a raw block or a code argument is never mistaken for a heading.
 const headingLineDecos = [1, 2, 3, 4, 5, 6].map((n) => Decoration.line({ class: `cm-h${n}` }));
-const listLineDeco = Decoration.line({ class: "cm-list-line" });
-const termLineDeco = Decoration.line({ class: "cm-list-line cm-term-line" });
+const MOST_HANGING = 40; // columns, so that there's room for the text
+
+// Those of lines that aren't headings, by class and columns: there are only a few.
+const hangingDecos = new Map();
+
+function hangingDeco(kind, columns) {
+  const key = `${kind} ${columns}`;
+  if (!hangingDecos.has(key)) {
+    const attributes = { class: kind, style: `--hang: ${Math.min(columns, MOST_HANGING)}` };
+    hangingDecos.set(key, Decoration.line({ attributes }));
+  }
+  return hangingDecos.get(key);
+}
 
 function buildLineDecorations(view) {
   const builder = new RangeSetBuilder();
-  const { doc } = view.state;
+  const { doc, tabSize } = view.state;
   const tree = syntaxTree(view.state);
   for (const { from, to } of view.visibleRanges) {
     for (let pos = from; pos <= to; ) {
@@ -666,14 +677,18 @@ function buildLineDecorations(view) {
       if (indent < line.length) {
         const start = line.from + indent;
         const node = tree.resolveInner(start, 1);
-        if (node.from === start) {
-          if (node.name === "headingMark") {
-            const level = Math.min(node.to - node.from, 6);
-            builder.add(line.from, line.from, headingLineDecos[level - 1]);
-          } else if (node.name === "listMark") {
-            const term = line.text.charAt(indent) === "/";
-            builder.add(line.from, line.from, term ? termLineDeco : listLineDeco);
-          }
+        const mark = node.from === start ? node.name : "";
+        if (mark === "headingMark") {
+          const level = Math.min(node.to - node.from, 6);
+          builder.add(line.from, line.from, headingLineDecos[level - 1]);
+        } else {
+          const isItem = mark === "listMark";
+          // What an item says starts after its marker and the space there.
+          const marker = isItem ? /^\S+\s*/.exec(line.text.slice(indent))[0].length : 0;
+          const isTerm = isItem && line.text.charAt(indent) === "/";
+          const kind = isTerm ? "cm-list-line cm-term-line" : isItem ? "cm-list-line" : "";
+          const columns = countColumn(line.text, tabSize, indent) + marker;
+          if (columns) builder.add(line.from, line.from, hangingDeco(`cm-hang ${kind}`, columns));
         }
       }
       pos = line.to + 1;
@@ -688,7 +703,9 @@ export const typstWysiwygPlugin = ViewPlugin.fromClass(
       this.decorations = buildLineDecorations(view);
     }
     update(u) {
-      if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) {
+      const { startState: before, state } = u;
+      const isRead = syntaxTree(before) !== syntaxTree(state);
+      if (u.docChanged || u.viewportChanged || isRead || before.tabSize !== state.tabSize) {
         this.decorations = buildLineDecorations(u.view);
       }
     }

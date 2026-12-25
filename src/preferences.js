@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS = {
   // Text
   fontFamily: "'JetBrains Mono', ui-monospace, monospace",
   fontSize: 14, // px
+  fontWeight: "normal", // or "light", or "medium"
   lineHeight: 16, // tenths -> 1.6
   ligatures: "auto", // "==" and the like as one shape: "on", "off" or by the font
   // Lines
@@ -23,6 +24,7 @@ export const DEFAULT_SETTINGS = {
   indentWithTabs: false, // in files that aren't indented yet
   showSpaces: false, // dots for spaces, and arrows for tabs
   wordWrap: true,
+  hangingIndent: true, // what's wrapped is indented like its line
   textWidth: 0, // the widest a line gets, in characters; 0 for as wide as the pane
   lineNumbers: true,
   relativeLines: false, // counted from the cursor's
@@ -52,6 +54,7 @@ export const DEFAULT_SETTINGS = {
   spellingWords: "", // the user's own, which are right too
   // Preview
   previewUpdate: "typing", // when it follows edits: while "typing", after a "pause", or on "save"
+  previewSide: "right", // of the text; or "left", or "below"
   followCursor: true, // it scrolls to what's being written
   pageColors: "paper", // "paper" as they are, "dark" in dark themes, or "always" dark
   // Window
@@ -100,8 +103,10 @@ export const LIMITS = {
 /** What the settings with a few choices can be. Themes are checked where they're used. */
 const CHOICES = {
   formatWrap: ["keep", "fill", "sentence"],
+  fontWeight: ["light", "normal", "medium"],
   ligatures: ["auto", "on", "off"],
   previewUpdate: ["typing", "pause", "save"],
+  previewSide: ["right", "left", "below"],
   pageColors: ["paper", "dark", "always"],
   sidebarTab: ["outline", "search", "images", "git"],
   outlineScope: ["file", "document"],

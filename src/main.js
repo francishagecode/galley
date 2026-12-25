@@ -132,6 +132,7 @@ import {
   sectionAt,
   sectionsOf,
 } from "./sections.js";
+import { createPanes } from "./panes.js";
 import { createPlaces } from "./places.js";
 import { loosePaths, movedPath, resolvePath, writePath } from "./references.js";
 import { pathForSection, sectionFile, whatBreaks } from "./split.js";
@@ -310,7 +311,7 @@ const crumbsEl = document.getElementById("crumbs");
 const previewEl = document.getElementById("preview");
 const errorBoxEl = document.getElementById("error-box");
 const splitEl = document.getElementById("split");
-const resizerEl = document.getElementById("resizer");
+const sidebarEl = document.getElementById("sidebar");
 const viewModeSeg = document.getElementById("view-mode-seg");
 const zoomLevelEl = document.getElementById("zoom-level");
 const previewScrollEl = document.querySelector(".preview-scroll");
@@ -464,6 +465,14 @@ const lightSystem = matchMedia("(prefers-color-scheme: light)");
 const themeKey = () =>
   !settings.matchSystem ? "theme" : lightSystem.matches ? "lightTheme" : "darkTheme";
 
+const panes = createPanes({
+  split: splitEl,
+  editor: document.querySelector(".editor-pane"),
+  line: document.getElementById("resizer"),
+  side: () => settings.previewSide,
+  changed: saveProjectState,
+});
+
 function applySettings() {
   const root = document.documentElement;
   root.style.setProperty("--ed-font", settings.fontFamily);
@@ -471,10 +480,12 @@ function applySettings() {
   const joined = ligatures === "auto" ? !/^'?JetBrains Mono/.test(fontFamily) : ligatures === "on";
   root.style.setProperty("--ed-ligatures", joined ? "normal" : "none");
   root.style.setProperty("--ed-size", `${settings.fontSize}px`);
+  root.style.setProperty("--ed-weight", { light: 300, medium: 500 }[settings.fontWeight] ?? 400);
   root.style.setProperty("--ed-line", (settings.lineHeight / 10).toFixed(2));
   const width = settings.wordWrap && (focusMode ? settings.focusWidth : settings.textWidth);
   root.style.setProperty("--ed-width", width ? `${width}ch` : "none");
-  root.style.setProperty("--sidebar-w", `${settings.sidebarWidth}px`);
+  sidebarEl.style.setProperty("--sidebar-w", `${settings.sidebarWidth}px`);
+  panes.apply();
   setWindowZoom(settings.uiScale / 100);
 
   for (const key of ["theme", "lightTheme", "darkTheme"]) {
@@ -1781,7 +1792,8 @@ function flushProjectState() {
         zoom: zooms.single,
         spreadZoom: zooms.spread,
         pageLayout,
-        editorWidth: splitEl.style.getPropertyValue("--editor-w") || null,
+        editorWidth: panes.sizes.width,
+        editorHeight: panes.sizes.height,
         viewMode,
         fit: fits.single,
         spreadFit: fits.spread,
@@ -1794,8 +1806,7 @@ function flushProjectState() {
 }
 
 function restoreViewState(state = {}) {
-  if (state.editorWidth) splitEl.style.setProperty("--editor-w", state.editorWidth);
-  else splitEl.style.removeProperty("--editor-w");
+  panes.restore({ width: state.editorWidth, height: state.editorHeight });
   applyViewMode(["editor", "both", "preview"].includes(state.viewMode) ? state.viewMode : "both");
   zooms.single = typeof state.zoom === "number" ? state.zoom : 100;
   zooms.spread = typeof state.spreadZoom === "number" ? state.spreadZoom : null;
@@ -2889,6 +2900,18 @@ function setViewMode(mode) {
   saveProjectState();
 }
 
+let besideText = "right"; // the side the preview had before it was below
+
+/** Has the preview below the text, or beside it again. */
+function togglePreviewBelow() {
+  const { previewSide } = settings;
+  if (previewSide !== "below") besideText = previewSide;
+  settings.previewSide = previewSide === "below" ? besideText : "below";
+  applySettings();
+  saveSettings(settings);
+  setViewMode("both");
+}
+
 const previewShown = () => popOut.isOut || (viewMode !== "editor" && !focusMode);
 
 /** Leaves only the text on screen (what's hidden is in panels.css), or shows all again. */
@@ -2947,43 +2970,6 @@ async function togglePreviewWindow() {
   if (viewMode !== "both") setViewMode("both"); // the editor would be nowhere
   if (!(await popOut.open())) flashStatus("The preview's window couldn't be opened.");
 }
-
-/* =====================================================================
-   Pane resizer
-   --------------------------------------------------------------------- */
-
-let resizing = false;
-let resizeStartX = 0;
-let resizeStartW = 0;
-resizerEl.addEventListener("pointerdown", (e) => {
-  resizing = true;
-  resizeStartX = e.clientX;
-  resizeStartW = document.querySelector(".editor-pane").getBoundingClientRect().width;
-  resizerEl.classList.add("dragging");
-  resizerEl.setPointerCapture(e.pointerId);
-});
-resizerEl.addEventListener("pointermove", (e) => {
-  if (!resizing) return;
-  const dx = e.clientX - resizeStartX;
-  const splitWidth = splitEl.getBoundingClientRect().width;
-  const newW = Math.max(200, Math.min(splitWidth - 200, resizeStartW + dx));
-  splitEl.style.setProperty("--editor-w", `${newW}px`);
-});
-function endResize(e) {
-  if (!resizing) return;
-  resizing = false;
-  resizerEl.classList.remove("dragging");
-  try {
-    resizerEl.releasePointerCapture(e.pointerId);
-  } catch {}
-  saveProjectState();
-}
-resizerEl.addEventListener("pointerup", endResize);
-resizerEl.addEventListener("pointercancel", endResize);
-resizerEl.addEventListener("dblclick", () => {
-  splitEl.style.removeProperty("--editor-w");
-  saveProjectState();
-});
 
 /* =====================================================================
    Preview zoom — buttons + keyboard shortcuts
@@ -4935,6 +4921,7 @@ commands.bind({
   "view.editor": () => setViewMode("editor"),
   "view.both": () => setViewMode("both"),
   "view.preview": () => setViewMode("preview"),
+  "view.below": togglePreviewBelow,
   "view.focus": () => setFocusMode(!focusMode),
   "view.window": togglePreviewWindow,
   "view.zoomIn": () => setZoom(zoomPercent + 10),

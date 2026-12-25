@@ -68,7 +68,8 @@ bundles.
   lead to it.
 - **New projects** start from a few built-in templates, or any on Typst Universe.
 
-The **preview** follows the cursor, and a click in it goes to the source. It can
+The **preview** follows the cursor, and a click in it goes to the source. It's on the
+right of the text, on the left or below (_Settings > Preview_). It can
 show single pages or spreads, zoom with `Ctrl`+wheel, go dark with the theme, move
 to a window of its own for a second screen, and present full screen (`F5`).
 Right-click a page to copy it as an image or its text, export only that one or

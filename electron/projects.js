@@ -20,6 +20,7 @@ const STATE_KEYS = [
   "spreadFit",
   "pageLayout",
   "editorWidth",
+  "editorHeight",
   "viewMode",
   "exported",
   "options",

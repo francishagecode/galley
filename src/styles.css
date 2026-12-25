@@ -10,6 +10,18 @@
    highlighter (see typst-language.js).
    --------------------------------------------------------------------- */
 
+/* These change while something is dragged. With nothing in the panes inheriting them,
+   only the panes themselves are styled again. */
+@property --editor-size {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --sidebar-w {
+  syntax: "*";
+  inherits: false;
+}
+
 :root {
   /* a line icon of an arrow down, to use as a mask */
   --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
@@ -21,7 +33,6 @@
 
   --topbar-h: 44px;
   --pane-header-h: 38px;
-  --sidebar-w: 256px;
 
   --font-ui:
     -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif;
@@ -1431,9 +1442,9 @@ body.sidebar-hidden .topbar {
 }
 
 .editor-pane {
-  width: var(--editor-w, 50%);
+  flex: 0 0 var(--editor-size, 50%);
   min-width: 200px;
-  flex-shrink: 0;
+  max-width: calc(100% - 200px);
   overflow: hidden;
   background: var(--bg);
 }
@@ -1619,6 +1630,36 @@ body.sidebar-hidden .topbar {
   inset: 0 -4px;
 }
 
+/* The preview on the left of the text, or below it (see panes.js). */
+.split.preview-left {
+  flex-direction: row-reverse;
+}
+
+.split.preview-below {
+  flex-direction: column;
+}
+
+.split.preview-below .pane {
+  height: auto;
+  min-width: 0;
+  max-width: none;
+  min-height: 120px;
+}
+
+.split.preview-below .editor-pane {
+  max-height: calc(100% - 120px);
+}
+
+.split.preview-below .resizer {
+  width: auto;
+  height: 1px;
+  cursor: row-resize;
+}
+
+.split.preview-below .resizer::after {
+  inset: -4px 0;
+}
+
 .resizer:hover,
 .resizer.dragging {
   background: var(--accent);
@@ -1646,7 +1687,9 @@ body.sidebar-hidden .topbar {
   display: none;
 }
 .split.view-editor .editor-pane {
-  width: 100%;
+  flex-basis: 100%;
+  max-width: none;
+  max-height: none;
 }
 .split.view-preview #resizer,
 .split.view-preview .editor-pane {
@@ -1801,6 +1844,7 @@ body.sidebar-hidden .topbar {
   font-family: inherit;
   line-height: var(--ed-line);
   font-variant-ligatures: var(--ed-ligatures);
+  font-weight: var(--ed-weight, 400);
 }
 
 .cm-editor.cm-focused {
@@ -1851,6 +1895,12 @@ body.sidebar-hidden .topbar {
 .cm-editor .cm-line.cm-term-line {
   padding-left: 1.6em;
   text-indent: -1.1em;
+}
+
+/* What's wrapped starts below the text of its line (see typst-language.js). */
+.cm-editor.cm-hangs .cm-line.cm-hang {
+  padding-left: calc(6px + var(--hang) * 1ch);
+  text-indent: calc(var(--hang) * -1ch);
 }
 
 /* =====================================================================
@@ -1940,4 +1990,19 @@ body.sidebar-hidden .topbar {
 .cm-editor .tok-heading.tok-strong,
 .cm-editor .tok-heading.tok-emph {
   color: var(--syn-heading);
+}
+
+/* =====================================================================
+   Less motion, if the system is set to that
+   --------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
 }

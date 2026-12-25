@@ -156,6 +156,13 @@ const PAGES = [
             control: "font",
           },
           number("fontSize", { title: "Font size", description: "In pixels." }),
+          {
+            key: "fontWeight",
+            title: "Weight",
+            description: "If the font has it. Bold text and headings stay as they are.",
+            control: "select",
+            options: { light: "Light", normal: "Normal", medium: "Medium" },
+          },
           number("lineHeight", {
             title: "Line height",
             description: "As a multiple of the font size.",
@@ -180,6 +187,13 @@ const PAGES = [
             title: "Wrap long lines",
             description: "Rather than scroll sideways.",
             control: "switch",
+          },
+          {
+            key: "hangingIndent",
+            title: "Indent what's wrapped",
+            description: "Long lines go on below where their text starts, as in lists.",
+            control: "switch",
+            needs: "wordWrap",
           },
           number("textWidth", {
             title: "Widest line",
@@ -395,6 +409,22 @@ const PAGES = [
     id: "preview",
     label: "Preview",
     sections: [
+      {
+        title: "Place",
+        rows: [
+          {
+            key: "previewSide",
+            title: "Preview",
+            description: "Where it is on screen. It can also have a window of its own.",
+            control: "select",
+            options: {
+              right: "Right of the text",
+              left: "Left of the text",
+              below: "Below the text",
+            },
+          },
+        ],
+      },
       {
         title: "Following the text",
         rows: [

@@ -103,6 +103,7 @@ const PREFERENCES = {
   indentWithTabs: false, // in files that aren't indented yet
   showSpaces: false,
   wordWrap: true,
+  hangingIndent: true,
   activeLine: true,
   folding: true,
   closeBrackets: true,
@@ -186,6 +187,7 @@ function preferenceExtensions(settings, plain) {
     }),
     s.showSpaces ? highlightWhitespace() : [],
     s.wordWrap ? EditorView.lineWrapping : [],
+    s.hangingIndent ? EditorView.editorAttributes.of({ class: "cm-hangs" }) : [],
     s.closeBrackets
       ? [closeBrackets(), keymap.of(closeBracketsKeymap), plain ? [] : [wrapOnType, blockKeys]]
       : [],
