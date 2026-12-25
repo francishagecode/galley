@@ -19,6 +19,37 @@ accessibility elements, which the CLI keeps behind `--features`, are always
 on. Exports cover PDF (including PDF/A and PDF/UA), PNG, SVG, HTML and
 bundles.
 
+## Writing
+
+There are three editors for the same text. Ctrl+Shift+E goes from one to the
+next, and Settings has which comes first. The file stays plain Typst in all of
+them, and nothing in it changes but what you edit.
+
+- **Visual** shows a document the way it reads: headings, bold, lists, tables,
+  equations and figures instead of their markup, beside a preview.
+- **Page** is the typeset document itself, to type on. What you see is what is
+  exported, down to the line breaks.
+- **Source** is the Typst code.
+
+In the visual and the page editor:
+
+- **Type as usual.** `= ` starts a heading, `- ` and `+ ` a list, `$` an
+  equation. Ctrl+B, Ctrl+I and the toolbar style what's selected.
+- **Tables** are edited in place: Tab goes to the next cell, and the bar above
+  adds, removes and aligns rows and columns.
+- **Equations, figures and your own functions** look as they do on the page.
+  Click one to edit its source.
+- **Paste** from a browser or word processor, and it becomes Typst.
+- **Alt+Up** and **Alt+Down** move a paragraph or list item.
+
+What isn't text, such as `#set` and `#let`, folds into a small tag in the visual
+editor that opens when you click it. The page doesn't show it, as in print, and
+deleting text around it leaves it alone.
+
+On the page, a letter is on screen within a frame or two, even in a document of
+hundreds of pages. Captions, footnotes and headers are edited where they are, and a double click
+on a formula opens its source.
+
 ## Git
 
 The sidebar's **Git** tab keeps a project's versions, without a terminal:
@@ -86,11 +117,18 @@ npm test           # test the Git integration (needs Git; Git LFS for some)
 | `engine/`   | Rust: Typst compiling, page rasterization, click-to-source, export |
 | `native/`   | Rust: the engine as a Node native module (`native/galley.node`)    |
 | `build/`    | App icons for packaging                                            |
-| `tests/`    | Tests of the Git integration, against real repositories            |
+| `tests/`    | Tests of the Git integration and the editors                       |
 | `brand/`    | Logo, colours and typefaces                                        |
 
 The preview shows each page as a PNG rendered by the engine at the exact
 device-pixel size it's displayed at, served over the `galley-page:` protocol.
+
+The page editor has a line of its own to the engine. Each edit starts Typst from
+what it knew before and comes back with the pixels that changed and the place of
+every letter (`engine/src/live.rs`), so that the cursor, the selection and clicks
+are worked out in the window. `src/page/index.js` says how it fits together, and
+`cargo run --release -p galley-engine --example keystroke -- main.typ` measures
+the engine's part of it.
 
 `scripts/bench.sh` measures frame timing while scrolling and typing (with
 `npx vite` running and the native module built).

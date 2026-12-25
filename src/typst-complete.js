@@ -292,7 +292,7 @@ const MATH_SNIPPETS = [
 
 // Compile completion option arrays once.
 const FUNCTION_OPTIONS = FUNCTIONS.map(([label, template, detail]) =>
-  snippetCompletion(template, {
+  snippetCompletion("#" + template, {
     label: "#" + label,
     detail,
     type: "function",

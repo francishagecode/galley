@@ -8,6 +8,9 @@
 //!   and the last compiled document, and handles compiles, jumps and export
 //!   setup in the order they arrive. Nothing else touches that state, so it
 //!   needs no locks, and nothing can block a compile halfway.
+//! - a **structure thread** parses text for the visual editor. It's apart from
+//!   the compile thread because the editor waits for it on every keystroke,
+//!   and a long document can take a while to compile.
 //! - a **render pool** rasterizes preview pages, so loading page images never
 //!   delays the next compile.
 //! - exports and folder listings get a thread each: they're rare, and a
@@ -20,9 +23,13 @@
 mod assets;
 mod compiler;
 mod export;
+mod fragments;
+mod live;
 mod raster;
+mod structure;
 mod typst_world;
 mod visual;
+mod warm;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -41,20 +48,41 @@ pub type Reply = Box<dyn FnOnce(Result<String, String>) + Send>;
 /// Receives a page image, or `None` when the page isn't from a recent compile.
 pub type PngReply = Box<dyn FnOnce(Option<Vec<u8>>) + Send>;
 
+/// Receives a binary answer for the page editor (see `live`).
+pub type BytesReply = Box<dyn FnOnce(Result<Vec<u8>, String>) + Send>;
+
 /// State the compile thread shares with the render pool.
 #[derive(Default)]
 pub(crate) struct Shared {
     pages: Mutex<PageStore>,
+    /// The text the pages are of, and which compile that was.
+    text: Mutex<(u64, Option<live::Text>)>,
+    fonts: Mutex<live::Fonts>,
 }
 
 struct Job {
     command: String,
     args: String,
-    reply: Reply,
+    reply: Respond,
+}
+
+enum Respond {
+    Json(Reply),
+    Bytes(BytesReply),
+}
+
+impl Respond {
+    fn json(self, result: Result<String, String>) {
+        match self {
+            Self::Json(reply) => reply(result),
+            Self::Bytes(reply) => reply(result.map(String::into_bytes)),
+        }
+    }
 }
 
 pub struct Engine {
     jobs: mpsc::Sender<Job>,
+    structures: mpsc::Sender<Job>,
     render: rayon::ThreadPool,
     thumbnails: rayon::ThreadPool,
     shared: Arc<Shared>,
@@ -85,25 +113,48 @@ impl Engine {
                     reply,
                 } in queue
                 {
+                    if let Respond::Bytes(reply) = reply {
+                        let live = AssertUnwindSafe(|| compiler.live(&args));
+                        reply(catch_unwind(live).unwrap_or_else(|_| {
+                            compiler.reset_world();
+                            Err(crashed())
+                        }));
+                        continue;
+                    }
                     let outcome =
                         catch_unwind(AssertUnwindSafe(|| compiler.handle(&command, &args)));
                     match outcome {
-                        Ok(Outcome::Done(result)) => reply(result),
+                        Ok(Outcome::Done(result)) => reply.json(result),
                         Ok(Outcome::Detach(work)) => {
                             std::thread::spawn(move || {
                                 let result = catch_unwind(AssertUnwindSafe(work))
                                     .unwrap_or_else(|_| Err(crashed()));
-                                reply(result)
+                                reply.json(result)
                             });
                         }
                         Err(_) => {
                             compiler.reset_world();
-                            reply(Err(crashed()));
+                            reply.json(Err(crashed()));
                         }
                     }
                 }
             })
             .expect("failed to start the compile thread");
+
+        let (structures, queue) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("galley-structure".into())
+            .stack_size(32 << 20)
+            .spawn(move || {
+                let mut structures = structure::Structures::default();
+                for job in queue {
+                    let result =
+                        catch_unwind(AssertUnwindSafe(|| describe(&mut structures, &job.args)))
+                            .unwrap_or_else(|_| Err(crashed()));
+                    job.reply.json(result);
+                }
+            })
+            .expect("failed to start the structure thread");
 
         // Leave a core for the compile thread and one for the app itself.
         let threads = std::thread::available_parallelism()
@@ -125,6 +176,7 @@ impl Engine {
 
         Self {
             jobs,
+            structures,
             render,
             thumbnails,
             shared,
@@ -144,13 +196,64 @@ impl Engine {
             });
             return;
         }
-        if let Err(mpsc::SendError(job)) = self.jobs.send(Job {
+        let thread = if command == "structure" {
+            &self.structures
+        } else {
+            &self.jobs
+        };
+        if let Err(mpsc::SendError(job)) = thread.send(Job {
             command,
             args,
-            reply,
+            reply: Respond::Json(reply),
         }) {
-            (job.reply)(Err("the compile thread has stopped".into()));
+            job.reply.json(Err("the engine has stopped".into()));
         }
+    }
+
+    /// Compiles like `compile_typst`, and answers with what the pages on screen
+    /// look like now as well (see `live`).
+    pub fn live(&self, args: String, reply: BytesReply) {
+        if let Err(mpsc::SendError(job)) = self.jobs.send(Job {
+            command: "live".into(),
+            args,
+            reply: Respond::Bytes(reply),
+        }) {
+            job.reply.json(Err("the engine has stopped".into()));
+        }
+    }
+
+    /// A page of a recent compile for the page editor, drawn on the render pool:
+    /// scrolling doesn't wait for a compile.
+    pub fn page_view(&self, args: String, reply: BytesReply) {
+        let shared = self.shared.clone();
+        self.render.spawn(move || {
+            let view = AssertUnwindSafe(|| compiler::page_view(&shared, &args));
+            reply(catch_unwind(view).unwrap_or_else(|_| Err(crashed())))
+        });
+    }
+
+    /// `live`, waiting for the result. For tests and tools.
+    pub fn live_blocking(&self, args: &str) -> Result<Vec<u8>, String> {
+        let (tx, rx) = mpsc::channel();
+        self.live(
+            args.into(),
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        );
+        rx.recv().map_err(|e| e.to_string())?
+    }
+
+    /// `page_view`, waiting for the result. For tests and tools.
+    pub fn page_view_blocking(&self, args: &str) -> Result<Vec<u8>, String> {
+        let (tx, rx) = mpsc::channel();
+        self.page_view(
+            args.into(),
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        );
+        rx.recv().map_err(|e| e.to_string())?
     }
 
     /// Renders `<hash>-<width>.png`: the page with that content hash from a
@@ -224,6 +327,21 @@ fn crashed() -> String {
     "The Typst compiler crashed. This is a bug in Typst or Galley; \
      editing the document will try again."
         .into()
+}
+
+/// The `structure` command: what the markup in `text` is made of, or how that
+/// changed `since` an earlier time.
+fn describe(structures: &mut structure::Structures, args: &str) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct Args {
+        text: String,
+        since: Option<u64>,
+        touched: Option<[u32; 2]>,
+    }
+    let args: Args = serde_json::from_str(args).map_err(|e| e.to_string())?;
+    structures
+        .update(&args.text, args.since, args.touched)
+        .map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]

@@ -3,10 +3,14 @@ import "./projects.css";
 import "./images.css";
 import "./settings.css";
 import "./git.css";
+import "./visual/visual.css";
+import "./page/page.css";
 import "./chrome.js";
 import {
   ask,
   closeWindow,
+  connectLive,
+  editMenu,
   git as gitCall,
   invoke,
   onCloseRequested,
@@ -25,15 +29,15 @@ import { Annotation, ChangeSet } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { isolateHistory, redo, undo } from "@codemirror/commands";
 import {
+  cellExtensions,
   createEditor,
   createEditorState,
   wrapSelection,
   prefixLines,
   insertSnippet,
   getDocText,
-  gotoOffset,
-  setLineNumbers,
-  setTabSize,
+  gotoOffset as gotoSource,
+  applyOptions,
   openFind,
   showDiagnostics,
 } from "./editor.js";
@@ -45,6 +49,16 @@ import { createSettingsMenu, THEMES } from "./settings.js";
 import { quickPick, showContextMenu } from "./ui.js";
 import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
 import { createArrange, defaultWidth } from "./arrange.js";
+import {
+  actionStates,
+  cursorOffset,
+  goTo,
+  labelsIn,
+  placeBlock,
+  runAction,
+} from "./visual/actions.js";
+import { refreshVisual } from "./visual/index.js";
+import { createPageEditor } from "./page/index.js";
 
 const DEFAULT_DOC = `= Hello, Typst!
 
@@ -83,6 +97,7 @@ const DEFAULT_SETTINGS = {
   tabSize: 2,
   theme: "midnight",
   lineNumbers: true,
+  editorMode: "visual", // or "page", on the pages, or "source", the Typst as it's written
   sidebarVisible: true,
   autosave: true,
   autosaveDelay: 1000, // ms of idle before autosave fires
@@ -125,6 +140,11 @@ function saveSettings(s) {
 }
 
 const settings = loadSettings();
+
+/** Whether the text is shown the way it reads, rather than its source. */
+const isVisual = () => settings.editorMode !== "source";
+/** Whether that's on the pages themselves. */
+const isPage = () => settings.editorMode === "page";
 
 /* =====================================================================
    State
@@ -267,11 +287,79 @@ function handleEdit(update) {
   if (!reload) scheduleAutosave();
 }
 
+function onCursorMoved() {
+  if (isPage()) pageEditor.changed();
+  scheduleCursorSync();
+  scheduleToolbar();
+}
+
+// What the visual editor asks of the app; see visual/state.js.
+const visualHost = {
+  structure: (text, since, touched) => invoke("structure", { text, since, touched }),
+
+  async fragments(state, items) {
+    const sync = syncByFile.get(syncKey());
+    if (!project.kind || !sync?.hash || !previewCurrent) return null;
+    // The engine has the text without what was typed since the last compile.
+    const back = sync.pending.invertedDesc;
+    if (back.length !== state.doc.length) return null;
+    const { hash } = sync;
+    try {
+      return await invoke("fragments", {
+        path: activePath,
+        hash,
+        items: items.map((item) => ({
+          ...item,
+          from: back.mapPos(item.from, 1),
+          to: back.mapPos(item.to, -1),
+        })),
+      });
+    } catch (e) {
+      // Compiled again meanwhile, and asked again after that.
+      if (!String(e?.message ?? e).includes("stale")) throw e;
+      return null;
+    }
+  },
+
+  open({ link, file }) {
+    if (link) window.open(link, "_blank");
+    else if (file) openIncluded(file);
+  },
+
+  labels: () => labelsIn(view.state),
+  onCell: () => onCursorMoved(),
+};
+
+// The same for the page editor, which has the text shown on the pages.
+const pageHost = {
+  ...visualHost,
+  panels: document.getElementById("page-panels"),
+  edited: (update) => pageEditor.edited(update),
+  noted: () => pageEditor.noted(),
+  hasFocus: () => pageEditor.hasFocus(),
+};
+
+/** Opens a file that the open one includes. */
+async function openIncluded(file) {
+  if (project.kind !== "folder") return;
+  const from = file.startsWith("/") ? project.root : dirName(activePath);
+  const parts = [];
+  for (const part of `${from}/${file}`.split(/[\\/]+/)) {
+    if (part === "..") parts.pop();
+    else if (part !== ".") parts.push(part);
+  }
+  const same = (f) => f.path.split(/[\\/]+/).join("/") === parts.join("/");
+  const known = project.files.find(same);
+  if (known) await loadFileIntoView(known.path);
+}
+
 function editorOptions() {
   return {
     lineNumbers: settings.lineNumbers,
     tabSize: settings.tabSize,
-    onCursor: scheduleCursorSync,
+    visual: settings.editorMode === "visual" ? visualHost : null,
+    page: isPage() ? pageHost : null,
+    onCursor: onCursorMoved,
     domHandlers: { dragover: onEditorDragOver, drop: onEditorDrop, paste: onEditorPaste },
   };
 }
@@ -280,13 +368,38 @@ function newEditorState(text) {
   return createEditorState(text, handleEdit, editorOptions());
 }
 
+// The editor starts out as another kind, as the page editor needs it to be there.
+const startMode = settings.editorMode;
+if (startMode === "page") settings.editorMode = "visual";
 const view = createEditor(document.getElementById("editor"), "", handleEdit, editorOptions());
+
+const pageEditor = createPageEditor({
+  view,
+  previewEl,
+  scrollEl: previewScrollEl,
+  connect: connectLive,
+  letters: (font, chars) => invoke("letters", { font, chars }),
+  width: () => pageImageWidth(),
+  compile: () => scheduleCompile(),
+  loaded: () => loadPageImages(),
+  isImage: (event) => arrange.isOver(event),
+  onPaste: (event) => onEditorPaste(event),
+  popupExtensions: cellExtensions,
+  scrolled: () => cancelCursorSync(),
+  panels: document.getElementById("page-panels"),
+  menu: editMenu,
+  covered: () => (errorBoxEl.hidden ? 0 : errorBoxEl.offsetHeight + 28),
+});
+
+// While the text is on the pages, so is the keyboard.
+const focusText = view.focus.bind(view);
+view.focus = () => (isPage() ? pageEditor.focus() : focusText());
 
 // A buffer's state keeps the settings it was created with; bring it up to date
 // when it's shown.
 function applyEditorSettings() {
-  setLineNumbers(view, settings.lineNumbers);
-  setTabSize(view, settings.tabSize);
+  applyOptions(view, editorOptions());
+  scheduleToolbar();
 }
 
 /* =====================================================================
@@ -316,7 +429,7 @@ const settingsMenu = createSettingsMenu({
   git: { call: gitCall, askIdentity },
   onChange(key) {
     applySettings();
-    applyEditorSettings();
+    switchEditor();
     saveSettings(settings);
     if (key === "gitAutoFetch") git.refreshSoon();
     if (key !== "autosave") return;
@@ -458,7 +571,10 @@ async function goToDiagnostic(d) {
   if (!d.untitled && d.path !== activePath) {
     if (!(await loadFileIntoView(d.path))) return;
   }
-  gotoOffset(view, fromEngine(syncKey(), d.from));
+  const offset = fromEngine(syncKey(), d.from);
+  // What's wrong is in the source, and often nowhere on a page.
+  if (isPage()) setEditorMode("source");
+  gotoOffset(offset);
 }
 
 // Live compiling hits half-typed markup constantly, so only surface a compile
@@ -466,14 +582,20 @@ async function goToDiagnostic(d) {
 let compileErrorTimer = null;
 function showCompileError(diagnostics) {
   clearTimeout(compileErrorTimer);
-  compileErrorTimer = setTimeout(() => {
-    setDiagnostics(diagnostics);
-    renderErrorBox(diagnostics);
-    const n = diagnostics.filter((d) => d.severity === "error").length;
-    lastCompileStatus = n > 1 ? `${n} errors` : "Compile error";
-    statusEl.textContent = lastCompileStatus;
-    statusEl.classList.add("error");
-  }, 400);
+  compileErrorTimer = setTimeout(
+    () => {
+      setDiagnostics(diagnostics);
+      renderErrorBox(diagnostics);
+      const n = diagnostics.filter((d) => d.severity === "error").length;
+      lastCompileStatus = n > 1 ? `${n} errors` : "Compile error";
+      statusEl.textContent = lastCompileStatus;
+      statusEl.classList.add("error");
+      if (isPage()) pageEditor.uncover();
+      // On the page it's over what someone is writing, who may just have stopped to
+      // think.
+    },
+    isPage() ? 1000 : 400,
+  );
 }
 
 function clearError() {
@@ -491,6 +613,11 @@ function clearError() {
 // keeps up while typing. Edits that land mid-compile are folded into a single
 // follow-up run by triggerCompile(); the short delay batches keystroke bursts.
 function scheduleCompile() {
+  // On the page there's nothing to see until it's compiled.
+  if (isPage()) {
+    triggerCompile();
+    return;
+  }
   if (compileTimer) return;
   compileTimer = setTimeout(() => {
     compileTimer = null;
@@ -585,13 +712,15 @@ async function compile() {
     entry: target,
     files: collectFileUpdates(),
   });
+  const run = () =>
+    isPage() ? pageEditor.compile(request(), activePath) : invoke("compile_typst", request());
   let result;
   try {
-    result = await invoke("compile_typst", request());
+    result = await run();
     if (started !== session) return; // a different project opened meanwhile
     applyHashes(result);
     if (result.resync.length) {
-      result = await invoke("compile_typst", request());
+      result = await run();
       if (started !== session) return;
       applyHashes(result);
     }
@@ -605,6 +734,11 @@ async function compile() {
   }
   previewCurrent = result.success && !result.resync.length;
   if (result.resync.length) return; // the next edit tries again
+  // Before anything else, as someone is waiting for this.
+  if (result.views && isPage()) {
+    if (result.success) renderPages(result.pages, false);
+    pageEditor.show(result);
+  }
 
   const entryCompiled = project.kind === "folder" && target === project.entry;
   if (entryCompiled && result.success) {
@@ -622,6 +756,7 @@ async function compile() {
       arrange.compiled();
     });
     noteUsedImages(result.sources);
+    if (isVisual()) refreshVisual(view);
     clearError();
     setDiagnostics(result.diagnostics);
     const n = result.pages.length;
@@ -736,16 +871,17 @@ function needsImage(slot) {
 
 // Starts on the pages nearest the middle of the preview, up to PAGE_LOADS at once.
 function loadPageImages() {
-  if (pageLoads >= PAGE_LOADS) return;
+  if (pageLoads >= PAGE_LOADS && !isPage()) return;
   const view = previewScrollEl.getBoundingClientRect();
   const distance = (slot) => {
     const r = slot.getBoundingClientRect();
     return Math.max(0, r.top - view.bottom, view.top - r.bottom);
   };
   const waiting = [...nearPages]
-    .filter(needsImage)
+    .filter((slot) => isPage() || needsImage(slot))
     .map((slot) => [distance(slot), slot])
     .sort((a, b) => a[0] - b[0]);
+  if (isPage()) return pageEditor.load(waiting.map(([, slot]) => slot));
   for (const [, slot] of waiting.slice(0, PAGE_LOADS - pageLoads)) loadPageImage(slot);
 }
 
@@ -780,6 +916,7 @@ function loadPageImage(slot) {
 }
 
 function releasePageImage(slot) {
+  pageEditor.release(slot);
   if (!slot.dataset.shown && !slot.dataset.loading) return;
   slot.querySelector("img")?.remove();
   delete slot.dataset.shown;
@@ -798,6 +935,7 @@ function removePageSlot(slot) {
   nearObserver.unobserve(slot);
   keepObserver.unobserve(slot);
   nearPages.delete(slot);
+  pageEditor.release(slot);
   slot.remove();
 }
 
@@ -807,7 +945,7 @@ function clearPreview() {
   pageHashByIndex = [];
 }
 
-function renderPages(pages) {
+function renderPages(pages, load = true) {
   while (previewEl.children.length > pages.length) removePageSlot(previewEl.lastChild);
   while (previewEl.children.length < pages.length) addPageSlot();
 
@@ -824,7 +962,7 @@ function renderPages(pages) {
     slot.dataset.hash = hash;
   }
   pageHashByIndex.length = pages.length;
-  loadPageImages();
+  if (load) loadPageImages();
 }
 
 // The zoom or pixel ratio changed: pages on screen get images at the new size.
@@ -879,7 +1017,8 @@ for (const type of ["wheel", "pointerdown", "touchstart", "keydown"]) {
 }
 
 async function syncPreviewToCursor() {
-  if (!project.kind || splitEl.classList.contains("view-editor")) {
+  const isShown = isPage() && pageEditor.showsCursor();
+  if (!project.kind || isShown || (splitEl.classList.contains("view-editor") && !isPage())) {
     cursorSyncPending = false;
     return;
   }
@@ -893,13 +1032,13 @@ async function syncPreviewToCursor() {
   try {
     positions = await invoke("jump_from_cursor", {
       path,
-      offsetUtf16: view.state.selection.main.head,
+      offsetUtf16: isVisual() ? cursorOffset(view) : view.state.selection.main.head,
     });
   } catch {
     return;
   }
   if (path !== activePath || generation !== cursorSyncGeneration || !positions.length) return;
-  revealInPreview(nearestToView(positions), { onlyIfHidden: true });
+  revealInPreview(nearestToView(positions), { onlyIfHidden: true, mark: !isPage() });
 }
 
 // The occurrence (text in a header repeats on every page) nearest what's on
@@ -921,7 +1060,7 @@ function nearestToView(positions) {
  * baseline) and marks it. With `onlyIfHidden`, leaves it alone if it's
  * already in view.
  */
-function revealInPreview(pos, { onlyIfHidden = false } = {}) {
+function revealInPreview(pos, { onlyIfHidden = false, mark = true } = {}) {
   const slot = previewEl.children[pos.page];
   const w = Number(slot?.dataset.vbWidth);
   const h = Number(slot?.dataset.vbHeight);
@@ -944,6 +1083,7 @@ function revealInPreview(pos, { onlyIfHidden = false } = {}) {
   if (x < 0 || x > previewScrollEl.clientWidth) {
     previewScrollEl.scrollLeft += x - previewScrollEl.clientWidth / 2;
   }
+  if (!mark) return;
   const marker = document.createElement("div");
   marker.className = "sync-marker";
   marker.style.left = `${(pos.x / w) * 100}%`;
@@ -1049,6 +1189,7 @@ function resetWorkspace() {
   });
   Object.assign(thumb, { latest: null, saved: null, at: 0 });
   view.setState(newEditorState(""));
+  pageEditor.reset();
   resources.setFiles([], null);
 }
 
@@ -1193,6 +1334,7 @@ async function openLoneFile(path, { quiet = false } = {}) {
   buffers.set(path, buf);
   trackSync(path, buf.state.doc.length);
   view.setState(buf.state);
+  pageEditor.reset();
   applyEditorSettings();
   activePath = path;
   restoreViewState(record.state);
@@ -1209,6 +1351,7 @@ async function openScratch() {
   resetWorkspace();
   project.kind = "scratch";
   view.setState(newEditorState(DEFAULT_DOC));
+  pageEditor.reset();
   applyEditorSettings();
   trackSync(UNTITLED, view.state.doc.length);
   watch(null);
@@ -1322,6 +1465,7 @@ async function loadFileIntoView(path, opts = {}) {
     buffers.get(activePath).state = view.state;
   }
   view.setState(buf.state);
+  pageEditor.reset();
   applyEditorSettings();
   activePath = path;
   dirty = buf.dirty;
@@ -1919,26 +2063,197 @@ exportGo.addEventListener("click", runExport);
    Toolbar actions
    --------------------------------------------------------------------- */
 
-bindClick("btn-h1", () => prefixLines(view, "= "));
-bindClick("btn-h2", () => prefixLines(view, "== "));
-bindClick("btn-h3", () => prefixLines(view, "=== "));
-bindClick("btn-bold", () => wrapSelection(view, "*", "*"));
-bindClick("btn-italic", () => wrapSelection(view, "_", "_"));
-bindClick("btn-strike", () => wrapSelection(view, "#strike[", "]"));
-bindClick("btn-underline", () => wrapSelection(view, "#underline[", "]"));
-bindClick("btn-list", () => prefixLines(view, "- "));
-bindClick("btn-numlist", () => prefixLines(view, "+ "));
-bindClick("btn-quote", () => wrapSelection(view, "#quote(block: true)[", "]"));
-bindClick("btn-code", () => wrapSelection(view, "`", "`"));
-bindClick("btn-codeblock", () => insertSnippet(view, "\n```\n$|\n```\n"));
-bindClick("btn-math-inline", () => wrapSelection(view, "$", "$"));
-bindClick("btn-math-block", () => insertSnippet(view, "\n$ $| $\n"));
-bindClick("btn-link", () => wrapSelection(view, '#link("https://")[', "]"));
-bindClick("btn-image", () => insertSnippet(view, '#image("$|")'));
-bindClick("btn-table", () =>
-  insertSnippet(view, "\n#table(\n  columns: 2,\n  [*Header 1*], [*Header 2*],\n  [$|], [],\n)\n"),
-);
-bindClick("btn-hr", () => insertSnippet(view, "\n#line(length: 100%)\n"));
+// Each button's action in the visual editor, and what it does to the source.
+const FORMATS = {
+  "btn-text": ["text", () => {}],
+  "btn-h1": ["h1", () => prefixLines(view, "= ")],
+  "btn-h2": ["h2", () => prefixLines(view, "== ")],
+  "btn-h3": ["h3", () => prefixLines(view, "=== ")],
+  "btn-bold": ["bold", () => wrapSelection(view, "*", "*")],
+  "btn-italic": ["italic", () => wrapSelection(view, "_", "_")],
+  "btn-underline": ["underline", () => wrapSelection(view, "#underline[", "]")],
+  "btn-strike": ["strike", () => wrapSelection(view, "#strike[", "]")],
+  "btn-highlight": ["highlight", () => wrapSelection(view, "#highlight[", "]")],
+  "btn-super": ["super", () => wrapSelection(view, "#super[", "]")],
+  "btn-sub": ["sub", () => wrapSelection(view, "#sub[", "]")],
+  "btn-smallcaps": ["smallcaps", () => wrapSelection(view, "#smallcaps[", "]")],
+  "btn-list": ["list", () => prefixLines(view, "- ")],
+  "btn-numlist": ["numlist", () => prefixLines(view, "+ ")],
+  "btn-quote": ["quote", () => wrapSelection(view, "#quote(block: true)[", "]")],
+  "btn-code": ["code", () => wrapSelection(view, "`", "`")],
+  "btn-codeblock": ["codeBlock", () => insertSnippet(view, "\n```\n$|\n```\n")],
+  "btn-math-inline": ["mathInline", () => wrapSelection(view, "$", "$")],
+  "btn-math-block": ["mathBlock", () => insertSnippet(view, "\n$ $| $\n")],
+  "btn-link": ["link", () => wrapSelection(view, '#link("https://")[', "]")],
+  "btn-image": ["image", () => insertSnippet(view, '#image("$|")')],
+  "btn-table": [
+    "table",
+    () =>
+      insertSnippet(
+        view,
+        "\n#table(\n  columns: 2,\n  [*Header 1*], [*Header 2*],\n  [$|], [],\n)\n",
+      ),
+  ],
+  "btn-footnote": ["footnote", () => insertSnippet(view, "#footnote[$|]")],
+  "btn-ref": ["reference", () => insertSnippet(view, "@")],
+  "btn-hr": ["rule", () => insertSnippet(view, "\n#line(length: 100%)\n")],
+  "btn-pagebreak": ["pagebreak", () => insertSnippet(view, "\n#pagebreak()\n")],
+  "btn-outline": ["outline", () => insertSnippet(view, "\n#outline()\n")],
+  "btn-comment": ["comment", () => insertSnippet(view, "\n// $|\n")],
+};
+
+function format(id) {
+  const [action, source] = FORMATS[id];
+  if (isVisual() && action === "image") chooseAndInsertImages();
+  else if (isVisual()) runAction(view, action);
+  else source();
+}
+
+for (const id of Object.keys(FORMATS)) {
+  const button = document.getElementById(id);
+  // The text keeps the cursor.
+  button.addEventListener("mousedown", (e) => e.preventDefault());
+  button.addEventListener("click", () => {
+    closeFormatMenus();
+    format(id);
+  });
+}
+
+function setAlignment(side) {
+  if (isVisual()) runAction(view, "align", side);
+  else wrapSelection(view, `#align(${side})[`, "]");
+}
+
+function setColor(color) {
+  if (isVisual()) runAction(view, "color", color);
+  else if (color) wrapSelection(view, `#text(fill: ${color})[`, "]");
+}
+
+const formatMenus = ["block", "style", "align", "insert"].map((name) => {
+  const button = document.getElementById(`btn-menu-${name}`);
+  const panel = document.getElementById(`menu-${name}`);
+  const toggle = makePopover(panel, button, {
+    onOpen() {
+      for (const other of formatMenus) if (other.panel !== panel) other.toggle(false);
+      // Under its button, inside the pane.
+      const pane = panel.offsetParent.getBoundingClientRect();
+      const at = button.getBoundingClientRect();
+      const left = Math.min(at.left - pane.left, pane.width - panel.offsetWidth - 8);
+      panel.style.left = `${Math.max(8, left)}px`;
+      panel.style.top = `${at.bottom - pane.top + 6}px`;
+    },
+  });
+  button.addEventListener("mousedown", (e) => e.preventDefault());
+  panel.addEventListener("mousedown", (e) => e.preventDefault());
+  return { panel, toggle };
+});
+
+function closeFormatMenus() {
+  for (const { panel, toggle } of formatMenus) if (!panel.hidden) toggle(false);
+}
+
+for (const button of document.querySelectorAll("#menu-align [data-align]")) {
+  button.addEventListener("click", () => {
+    closeFormatMenus();
+    setAlignment(button.dataset.align);
+  });
+}
+for (const button of document.querySelectorAll("#menu-style [data-color]")) {
+  button.addEventListener("click", () => {
+    closeFormatMenus();
+    setColor(button.dataset.color || null);
+  });
+}
+
+let toolbarFrame = null;
+
+/** Shows which styles the selection has, once the page is next drawn. */
+function scheduleToolbar() {
+  toolbarFrame ??= requestAnimationFrame(() => {
+    toolbarFrame = null;
+    const states = isVisual() ? actionStates(view) : {};
+    for (const [id, [action]] of Object.entries(FORMATS)) {
+      const button = document.getElementById(id);
+      button.classList.toggle("is-active", Boolean(states[action]));
+      if (action in states) button.setAttribute("aria-pressed", String(Boolean(states[action])));
+      else button.removeAttribute("aria-pressed");
+    }
+    for (const button of document.querySelectorAll("#menu-align [data-align]")) {
+      button.classList.toggle("is-active", (states.align || "") === button.dataset.align);
+    }
+    const inMenu = ["code", "strike", "highlight", "super", "sub", "smallcaps"];
+    const styled = inMenu.some((name) => states[name]);
+    document.getElementById("btn-menu-style").classList.toggle("is-on", styled);
+    // The menu's button shows which kind of paragraph this is.
+    const level = [1, 2, 3].find((n) => states[`h${n}`]);
+    const kind = document.getElementById(level ? `btn-h${level}` : "btn-text");
+    const now = document.querySelector("#btn-menu-block .now");
+    if (now.dataset.kind !== kind.id) {
+      now.dataset.kind = kind.id;
+      now.replaceChildren(kind.querySelector("svg").cloneNode(true));
+    }
+  });
+}
+
+/* ----- Visual or source ----- */
+
+const editorModeSeg = document.getElementById("editor-mode-seg");
+const paneTitleEl = document.querySelector(".preview-pane .pane-title");
+
+/** Puts the text where the mode has it: beside the pages, or on them. */
+function showEditorMode() {
+  splitEl.classList.toggle("is-page", isPage());
+  document.body.classList.toggle("is-page-mode", isPage());
+  paneTitleEl.textContent = isPage() ? "Pages" : "Preview";
+  for (const button of editorModeSeg.querySelectorAll("button")) {
+    const on = button.dataset.mode === settings.editorMode;
+    button.classList.toggle("is-active", on);
+    button.setAttribute("aria-pressed", String(on));
+  }
+}
+
+/** Brings the editor in line with the mode that the settings have. */
+function switchEditor() {
+  showEditorMode();
+  applyEditorSettings();
+  if (isPage() === pageEditor.active) return;
+  if (isPage()) {
+    arrange.clear();
+    pageEditor.start();
+  } else {
+    pageEditor.stop();
+    loadPageImages();
+  }
+}
+
+function setEditorMode(mode) {
+  if (mode === settings.editorMode) return;
+  const wasPage = isPage();
+  // The same text stays in view.
+  const top = wasPage
+    ? view.state.selection.main.head
+    : view.lineBlockAtHeight(view.scrollDOM.scrollTop).from;
+  settings.editorMode = mode;
+  saveSettings(settings);
+  switchEditor();
+  if (isPage()) {
+    scheduleCursorSync();
+  } else {
+    view.dispatch({ effects: EditorView.scrollIntoView(top, { y: wasPage ? "center" : "start" }) });
+  }
+  view.focus();
+}
+
+for (const button of editorModeSeg.querySelectorAll("button")) {
+  button.addEventListener("click", () => setEditorMode(button.dataset.mode));
+}
+showEditorMode();
+
+/** Puts the cursor at `offset`, in the middle of the pane. */
+function gotoOffset(offset) {
+  if (isVisual()) goTo(view, offset);
+  else gotoSource(view, offset);
+}
 
 /* =====================================================================
    View-mode segmented control
@@ -2107,6 +2422,16 @@ bindClick("btn-zoom-fit", fitZoom);
    Keyboard shortcuts
    --------------------------------------------------------------------- */
 
+const KEY_FORMATS = { b: "btn-bold", i: "btn-italic", u: "btn-underline", k: "btn-link" };
+const SHIFT_FORMATS = {
+  Digit7: "btn-numlist",
+  Digit8: "btn-list",
+  Digit9: "btn-quote",
+  KeyX: "btn-strike",
+  KeyH: "btn-highlight",
+  KeyM: "btn-math-inline",
+};
+
 window.addEventListener("keydown", (e) => {
   const mod = e.metaKey || e.ctrlKey;
   if (!mod || e.defaultPrevented) return;
@@ -2150,12 +2475,19 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (e.shiftKey) saveFileAs();
     else saveFile();
-  } else if (k === "b") {
+  } else if (e.altKey && /^Digit[0-3]$/.test(e.code)) {
     e.preventDefault();
-    wrapSelection(view, "*", "*");
-  } else if (k === "i") {
+    format(e.code === "Digit0" ? "btn-text" : `btn-h${e.code.at(-1)}`);
+  } else if (e.shiftKey && e.code in SHIFT_FORMATS) {
     e.preventDefault();
-    wrapSelection(view, "_", "_");
+    format(SHIFT_FORMATS[e.code]);
+  } else if (k in KEY_FORMATS && !e.shiftKey && !e.altKey) {
+    e.preventDefault();
+    format(KEY_FORMATS[k]);
+  } else if (k === "e" && e.shiftKey) {
+    e.preventDefault();
+    const modes = ["visual", "page", "source"];
+    setEditorMode(modes[(modes.indexOf(settings.editorMode) + 1) % modes.length]);
   } else if (k === "=" || k === "+") {
     e.preventDefault();
     setZoom(zoomPercent + 10);
@@ -2181,6 +2513,10 @@ window.addEventListener("keydown", (e) => {
 previewEl.addEventListener("click", async (e) => {
   const pageEl = e.target.closest(".page");
   if (!pageEl) return;
+  if (isPage() && pageEditor.handled) {
+    arrange.clear();
+    return;
+  }
   // An image: selected for arranging, and its call shown in the editor
   // (leaving the keyboard with the image).
   const picked = await arrange.pick(e);
@@ -2220,7 +2556,7 @@ previewEl.addEventListener("click", async (e) => {
   if (!result.untitled && result.path && result.path !== activePath) {
     if (!(await loadFileIntoView(result.path))) return;
   }
-  gotoOffset(view, fromEngine(syncKey(), result.offset_utf16));
+  gotoOffset(fromEngine(syncKey(), result.offset_utf16));
 });
 
 /* =====================================================================
@@ -2494,7 +2830,7 @@ sidebarListEl.addEventListener("click", (e) => {
   const target = e.target.closest("[data-offset]");
   if (!target) return;
   e.preventDefault();
-  gotoOffset(view, +target.dataset.offset);
+  gotoOffset(+target.dataset.offset);
 });
 
 sidebarListEl.addEventListener("keydown", (e) => {
@@ -2502,7 +2838,7 @@ sidebarListEl.addEventListener("keydown", (e) => {
   const target = e.target.closest("[data-offset]");
   if (!target) return;
   e.preventDefault();
-  gotoOffset(view, +target.dataset.offset);
+  gotoOffset(+target.dataset.offset);
 });
 
 function applySidebarVisibility() {
@@ -2639,14 +2975,24 @@ async function addImagePaths(paths) {
 const addImageFiles = (files) => addImagePaths(files.map((f) => pathForFile(f)));
 
 async function chooseImages() {
-  if (project.kind !== "folder") return;
+  if (project.kind !== "folder") return [];
   const picked = await open({
     title: "Add images",
     multiple: true,
     filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg", "pdf"] }],
   });
   const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
-  if (paths.length) await addImagePaths(paths);
+  return paths.length ? addImagePaths(paths) : [];
+}
+
+/** Picks images and puts them where the cursor is. */
+async function chooseAndInsertImages() {
+  if (project.kind !== "folder") {
+    flashStatus("Open a folder to put images in a document.");
+    return;
+  }
+  const paths = await chooseImages();
+  if (paths?.length) insertImagesInEditor(paths, "figure");
 }
 
 /** A pasted image, saved into the project; resolves to its path. */
@@ -2727,6 +3073,10 @@ function insertImagesInEditor(paths, style, pos = view.state.selection.main.head
   if (!paths.length) return;
   const ratio = paths.length === 1 ? resources.asset(paths[0])?.ratio : null;
   const block = blockFor(paths, style, { pct: style === "page" ? 100 : defaultWidth(ratio) });
+  if (isVisual()) {
+    placeBlock(view, block.text, pos);
+    return;
+  }
   const { doc } = view.state;
   const line = doc.lineAt(Math.min(pos, doc.length));
   const indent = /^\s*/.exec(line.text)[0];
@@ -2804,6 +3154,7 @@ const hasUnsentEdits = () =>
 /** Whether the engine has compiled exactly what the editor shows. */
 function engineInSync() {
   if (!project.kind || compiling || compileTimer || needsRecompile || !previewCurrent) return false;
+  if (pageEditor.hasGhost) return false;
   return !hasUnsentEdits() && previewedPath === previewTarget();
 }
 
@@ -3049,6 +3400,10 @@ const git = createGit({
 
 applyZoom();
 renderFileTree();
+if (startMode === "page") {
+  settings.editorMode = startMode;
+  switchEditor();
+}
 
 // Closing the window: save (or ask about) unsaved files first.
 onCloseRequested(async () => {

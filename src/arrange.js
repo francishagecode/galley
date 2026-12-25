@@ -1143,6 +1143,13 @@ export function createArrange(options) {
       clear();
       return null;
     },
+    /** Whether the pointer is on an image, as far as that's known by now. */
+    isOver(e) {
+      const slot = slotAt(e);
+      if (!slot) return false;
+      const { x, y } = pointOn(slot, e);
+      return imageAt(knownLayout(pageIndex(slot)), x, y)?.from != null;
+    },
     /** A compile finished: what the engine said about pages is out of date. */
     invalidate() {
       generation++;

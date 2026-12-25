@@ -22,15 +22,17 @@ import {
   closeBrackets,
   closeBracketsKeymap,
 } from "@codemirror/autocomplete";
-import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
+import { search, searchKeymap, searchPanelOpen, openSearchPanel } from "@codemirror/search";
 import { setDiagnostics } from "@codemirror/lint";
 import { typstCompletions } from "./typst-complete.js";
 import { typstLanguage, typstHighlightStyle, typstWysiwygPlugin } from "./typst-language.js";
+import { pageMode } from "./page/mode.js";
+import { referenceCompletions } from "./visual/actions.js";
+import { visualMode } from "./visual/index.js";
 
-// Compartments let us swap individual extensions at runtime (e.g. toggling
-// line numbers, changing tab size) without rebuilding the whole state.
-const lineNumbersCompartment = new Compartment();
-const tabSizeCompartment = new Compartment();
+// Holds what depends on the settings, to swap it at runtime without rebuilding
+// the whole state.
+const settingsCompartment = new Compartment();
 
 // Theme uses CSS variables so the page-level color-scheme switcher
 // (theme-midnight / -carbon / -mariana / -monokai / -slate / -paper / -solar)
@@ -127,9 +129,10 @@ const themedEditor = EditorView.theme(
     ".cm-panels.cm-panels-top": {
       position: "absolute",
       top: "0 !important",
-      marginTop: "16px",
-      left: "50%",
-      transform: "translateX(-50%)",
+      marginTop: "10px",
+      left: "auto",
+      right: "14px",
+      maxWidth: "calc(100% - 28px)",
       zIndex: "10",
       border: "none",
       backgroundColor: "transparent",
@@ -145,7 +148,9 @@ const themedEditor = EditorView.theme(
       flexWrap: "wrap",
       alignItems: "center",
       gap: "8px",
-      minWidth: "520px",
+      boxSizing: "border-box",
+      width: "520px",
+      maxWidth: "100%",
       fontFamily: "var(--font-ui)",
       fontSize: "12px",
       backgroundColor: "var(--bg-elev)",
@@ -168,6 +173,8 @@ const themedEditor = EditorView.theme(
       accentColor: "var(--accent)",
     },
     ".cm-textfield": {
+      boxSizing: "border-box",
+      maxWidth: "100%",
       backgroundColor: "var(--field)",
       color: "var(--fg)",
       border: "1px solid var(--field-line)",
@@ -214,6 +221,13 @@ const themedEditor = EditorView.theme(
     ".cm-panel.cm-search [name=close]:hover": {
       color: "var(--fg)",
     },
+    ".cm-searchMatch": {
+      backgroundColor: "color-mix(in srgb, var(--accent) 30%, transparent)",
+      borderRadius: "2px",
+    },
+    ".cm-searchMatch.cm-searchMatch-selected": {
+      backgroundColor: "color-mix(in srgb, var(--accent) 65%, transparent)",
+    },
     // Compile errors and warnings (see showDiagnostics).
     ".cm-lintRange-error, .cm-lintRange-warning": {
       backgroundImage: "none",
@@ -246,41 +260,74 @@ const themedEditor = EditorView.theme(
   { dark: true },
 );
 
-function buildExtensions(onChange, opts) {
-  const showLineNumbers = opts.lineNumbers !== false;
+// Ctrl+I and Ctrl+U are for italic and underlined text.
+const commandKeys = [...defaultKeymap, ...historyKeymap].filter(
+  ({ key }) => key !== "Mod-i" && key !== "Mod-u",
+);
+
+/** What a small editor for part of the text has in common with the main one. */
+const shared = [
+  drawSelection(),
+  closeBrackets(),
+  typstLanguage,
+  autocompletion({
+    override: [typstCompletions, referenceCompletions],
+    activateOnTyping: true,
+    defaultKeymap: true,
+    closeOnBlur: true,
+    icons: true,
+  }),
+  themedEditor,
+];
+
+export const cellExtensions = [shared, keymap.of([...closeBracketsKeymap, ...commandKeys])];
+
+/**
+ * What the settings decide. `opts.visual` is the visual editor's host (see
+ * visual/state.js) to show the text the way it reads, or null for its source;
+ * `opts.page` is the page editor's (see page/mode.js), when that shows it.
+ */
+function settingsExtensions(opts) {
   const tabSize = opts.tabSize || 2;
   return [
-    lineNumbersCompartment.of(showLineNumbers ? lineNumbers() : []),
-    highlightActiveLine(),
-    highlightActiveLineGutter(),
-    drawSelection(),
+    EditorState.tabSize.of(tabSize),
+    indentUnit.of(" ".repeat(tabSize)),
+    opts.page
+      ? pageMode(opts.page)
+      : opts.visual
+        ? visualMode({ ...opts.visual, cellExtensions })
+        : [
+            opts.lineNumbers !== false ? lineNumbers() : [],
+            highlightActiveLine(),
+            highlightActiveLineGutter(),
+            bracketMatching(),
+            indentOnInput(),
+            typstWysiwygPlugin,
+            syntaxHighlighting(typstHighlightStyle),
+          ],
+  ];
+}
+
+function buildExtensions(onChange, opts) {
+  return [
+    settingsCompartment.of(settingsExtensions(opts)),
     dropCursor(),
     rectangularSelection(),
     history(),
-    bracketMatching(),
-    closeBrackets(),
-    indentOnInput(),
-    tabSizeCompartment.of([EditorState.tabSize.of(tabSize), indentUnit.of(" ".repeat(tabSize))]),
-    typstLanguage,
-    typstWysiwygPlugin,
-    syntaxHighlighting(typstHighlightStyle),
-    autocompletion({
-      override: [typstCompletions],
-      activateOnTyping: true,
-      defaultKeymap: true,
-      closeOnBlur: true,
-      icons: true,
-    }),
+    shared,
     search({ top: true }),
+    // What's found isn't left under the panel.
+    EditorView.scrollMargins.of((view) => {
+      const panel = searchPanelOpen(view.state) && view.dom.querySelector(".cm-search");
+      return panel ? { top: panel.offsetHeight + 24 } : null;
+    }),
     keymap.of([
       ...closeBracketsKeymap,
       ...searchKeymap,
-      ...defaultKeymap,
-      ...historyKeymap,
+      ...commandKeys,
       ...completionKeymap,
       indentWithTab,
     ]),
-    themedEditor,
     EditorView.lineWrapping,
     opts.domHandlers ? EditorView.domEventHandlers(opts.domHandlers) : [],
     EditorView.updateListener.of((update) => {
@@ -310,19 +357,9 @@ export function showDiagnostics(view, diagnostics) {
   view.dispatch(setDiagnostics(view.state, diagnostics));
 }
 
-export function setLineNumbers(view, on) {
-  view.dispatch({
-    effects: lineNumbersCompartment.reconfigure(on ? lineNumbers() : []),
-  });
-}
-
-export function setTabSize(view, n) {
-  view.dispatch({
-    effects: tabSizeCompartment.reconfigure([
-      EditorState.tabSize.of(n),
-      indentUnit.of(" ".repeat(n)),
-    ]),
-  });
+/** Brings an editor up to date with the settings, as in `createEditorState`. */
+export function applyOptions(view, opts) {
+  view.dispatch({ effects: settingsCompartment.reconfigure(settingsExtensions(opts)) });
 }
 
 export function wrapSelection(view, prefix, suffix) {

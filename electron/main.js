@@ -261,6 +261,37 @@ ipcMain.handle("galley:invoke", async (_event, command, args = {}) => {
   }
 });
 
+const editItems = ({ canCut, canCopy, canPaste, isEditable }) => [
+  { role: "cut", enabled: canCut, visible: isEditable },
+  { role: "copy", enabled: canCopy },
+  { role: "paste", enabled: canPaste, visible: isEditable },
+];
+
+// The same menu for the page editor, which the browser doesn't know to be text.
+ipcMain.on("galley:edit-menu", (event, isSelected) => {
+  const flags = { canCut: isSelected, canCopy: isSelected, canPaste: true, isEditable: true };
+  const window = BrowserWindow.fromWebContents(event.sender);
+  Menu.buildFromTemplate(editItems(flags)).popup({ window });
+});
+
+// The page editor's own line to the engine: { id, kind, args } in, { id, data }
+// or { id, error } out, with `data` as engine/src/live.rs describes.
+const livePorts = new Set(); // one that nothing refers to is collected, and closed
+ipcMain.on("galley:live", (event) => {
+  const [port] = event.ports;
+  livePorts.add(port);
+  port.on("close", () => livePorts.delete(port));
+  port.on("message", async ({ data: { id, kind, args } }) => {
+    try {
+      const work = kind === "page" ? engine.pageView(args) : engine.live(args);
+      port.postMessage({ id, data: await work });
+    } catch (e) {
+      port.postMessage({ id, error: e instanceof Error ? e.message : String(e) });
+    }
+  });
+  port.start();
+});
+
 // A path, an array of paths with `multiple`, or null when cancelled.
 ipcMain.handle("galley:open", async (event, options = {}) => {
   const properties = [options.directory ? "openDirectory" : "openFile"];
@@ -678,9 +709,7 @@ function createWindow() {
     const { editFlags, isEditable, selectionText } = params;
     if (!isEditable && !selectionText) return;
     Menu.buildFromTemplate([
-      { role: "cut", enabled: editFlags.canCut, visible: isEditable },
-      { role: "copy", enabled: editFlags.canCopy },
-      { role: "paste", enabled: editFlags.canPaste, visible: isEditable },
+      ...editItems({ ...editFlags, isEditable }),
       { type: "separator", visible: isEditable },
       { role: "selectAll", enabled: editFlags.canSelectAll, visible: isEditable },
     ]).popup({ window: win });

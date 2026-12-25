@@ -115,6 +115,13 @@ const PAGES = [
         title: "Layout",
         rows: [
           {
+            key: "editorMode",
+            title: "Editor",
+            description: "Edit the text the way it reads, on its pages, or its Typst source.",
+            control: "select",
+            options: { visual: "Visual", page: "Page", source: "Source" },
+          },
+          {
             key: "tabSize",
             title: "Tab size",
             description: "How many spaces each level of indentation takes.",
@@ -126,7 +133,7 @@ const PAGES = [
           {
             key: "lineNumbers",
             title: "Line numbers",
-            description: "Number the lines beside the text.",
+            description: "Number the lines beside the source.",
             control: "switch",
           },
         ],

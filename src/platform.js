@@ -3,6 +3,12 @@
 /** Runs a main-process command; rejects with the error message on failure. */
 export const invoke = (command, args) => window.galley.invoke(command, args);
 
+/** Asks for the page editor's own line to the engine (see page/wire.js). */
+export const connectLive = () => window.galley.live();
+
+/** Opens the menu to cut, copy and paste with, at the pointer. */
+export const editMenu = (isSelected) => window.galley.editMenu(isSelected);
+
 /** File dialogs: a path (or paths with `multiple`), or null when cancelled. */
 export const open = (options) => window.galley.open(options);
 export const save = (options) => window.galley.save(options);

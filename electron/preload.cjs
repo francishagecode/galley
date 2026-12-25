@@ -1,5 +1,6 @@
 // The few native capabilities the frontend needs; it reaches them through
 // src/platform.js.
+/* global window */
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 // For channels that answer { value } or { error } (see `handle` in main.js).
@@ -11,6 +12,14 @@ async function call(channel, ...args) {
 
 contextBridge.exposeInMainWorld("galley", {
   invoke: (command, args) => call("galley:invoke", command, args),
+  // A line straight from the engine to the page, which gets its end of it as a
+  // message: pixels don't have to be copied across the bridge that way.
+  live: () => {
+    const { port1, port2 } = new MessageChannel();
+    ipcRenderer.postMessage("galley:live", null, [port1]);
+    window.postMessage("galley:live", "*", [port2]);
+  },
+  editMenu: (isSelected) => ipcRenderer.send("galley:edit-menu", isSelected),
   open: (options) => ipcRenderer.invoke("galley:open", options),
   save: (options) => ipcRenderer.invoke("galley:save", options),
   ask: (options) => ipcRenderer.invoke("galley:ask", options),
