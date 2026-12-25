@@ -345,6 +345,15 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await enter();
     await type("Terns, now and then.");
     await eventually(() => assert.match(source("Untitled/main.typ"), /Terns/));
+    // Its title is its name, also for a file that's sent.
+    await page.evaluate(() => globalThis.galleyDev.keyboard(false));
+    await button("Share").tap();
+    await inSheet("Share PDF").tap();
+    await eventually(async () => {
+      const log = await page.evaluate(() => globalThis.galleyDev.log);
+      const [file] = log.findLast((entry) => entry.command === "app.share").args.paths;
+      assert.equal(file.split("/").pop(), "Terns, now and then.pdf");
+    });
     await newPage();
     await eventually(() => assert.ok(existsSync(project("Untitled 2/.git"))));
     await page.evaluate(() => globalThis.galleyDev.emit({ type: "pause" }));

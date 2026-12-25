@@ -55,7 +55,7 @@ export function addNote(source, title, text) {
 const noteTitle = (date = new Date()) =>
   `${date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "long", year: "numeric" })}, ${date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`; // prettier-ignore
 
-export function createNotes({ workspace, insert }) {
+export function createNotes({ workspace, insert, projectTitle }) {
   const { phone, invoke } = window.galley;
   const { view, project } = workspace;
   const root = `${phone.projectsDir}/Notes`;
@@ -156,10 +156,9 @@ export function createNotes({ workspace, insert }) {
       "aria-label": "Where it goes",
     });
     if (open) {
-      const name = project.root.split("/").pop();
       for (const [id, label] of [
         ["notes", "Notes"],
-        ["document", name],
+        ["document", projectTitle()],
       ]) {
         // prettier-ignore
         target.append(

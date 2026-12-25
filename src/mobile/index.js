@@ -91,9 +91,10 @@ export function createPhone(workspace) {
   const symbols = () => openSymbols(view, { haptic });
   const insert = createInsert({ workspace, refs, haptic, symbols });
   const reader = createReader({ workspace, haptic });
-  const share = createShare({ workspace });
+  const projectTitle = () => screen.title();
+  const share = createShare({ workspace, projectTitle });
   const stats = createStats({ workspace, onChange: () => (showTitle(), screen.reflect()) });
-  const notes = createNotes({ workspace, insert });
+  const notes = createNotes({ workspace, insert, projectTitle });
   const screen = createProjects({ workspace, notes, stats });
   const bar = createBar({
     view,
@@ -180,10 +181,9 @@ export function createPhone(workspace) {
           .pop()
           .replace(/\.typ$/i, "")
       : "Untitled";
-    const folder = project.kind === "folder" ? project.root.split("/").pop() : "";
+    const folder = project.kind === "folder" ? projectTitle() : "";
     const isMain = path && path === project.entry;
-    const shown = isMain && screen.titleOf(project.root, view.state.sliceDoc(0, 2000));
-    titleName.textContent = shown || (isMain ? folder || name : name);
+    titleName.textContent = (isMain && folder) || name;
     const words = `${stats.words.toLocaleString()} word${stats.words === 1 ? "" : "s"}`;
     titleInfo.textContent = isMain || !folder ? words : `${folder} · ${words}`;
   }

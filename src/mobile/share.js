@@ -11,7 +11,7 @@ const STANDARDS = {
   "ua-1": "PDF/UA-1, accessible",
 };
 
-export function createShare({ workspace }) {
+export function createShare({ workspace, projectTitle }) {
   const { phone } = window.galley;
   const { project } = workspace;
   const stem = (path) =>
@@ -24,10 +24,13 @@ export function createShare({ workspace }) {
   function name() {
     const path = workspace.previewedPath ?? workspace.activePath;
     if (project.kind === "folder" && (!path || path === project.entry)) {
-      return project.root.split("/").pop();
+      return projectTitle();
     }
     return path ? stem(path) : "Document";
   }
+
+  /** `name` as a file's. */
+  const plain = (name) => name.replace(/[/\\:*?"<>|]/g, " ").trim();
 
   /** Compiles what's in the editor into files in a folder to share from. */
   async function make(format, { ppi = null, pdfStandards = [] } = {}) {
@@ -36,7 +39,7 @@ export function createShare({ workspace }) {
     const ext = format;
     const { files } = await invoke("export_document", {
       format,
-      path: `${dir}/${name().replace(/[/\\:*?"<>|]/g, " ")}.${ext}`,
+      path: `${dir}/${plain(name())}.${ext}`,
       ppi,
       pdfStandards,
     });
@@ -66,7 +69,7 @@ export function createShare({ workspace }) {
     await workspace.saveAll();
     const single = project.files.filter((f) => !f.is_dir).length === 1;
     if (single) return share([workspace.activePath]);
-    const to = `${await phone.outbox()}/${project.root.split("/").pop()}.zip`;
+    const to = `${await phone.outbox()}/${plain(projectTitle())}.zip`;
     await phone.zip(project.root, to);
     return share([to]);
   }

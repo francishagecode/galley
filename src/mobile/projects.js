@@ -129,8 +129,12 @@ export function createProjects({ workspace, notes, stats }) {
     }
   }
 
-  /** What to call the project at `root`, when it hasn't got a name yet. */
-  const titleOf = (root, text) => (unnamed.includes(root) ? nameFrom(text) : null);
+  /** What to call the open project, which may not have got a name yet. */
+  function title() {
+    const { root, entry } = project;
+    const text = unnamed.includes(root) && workspace.textOf(entry);
+    return (text && nameFrom(text.slice(0, 2000))) || nameOf(root);
+  }
 
   /** Everything new, in one place. */
   function start() {
@@ -386,7 +390,7 @@ export function createProjects({ workspace, notes, stats }) {
     start,
     blank,
     nameNew,
-    titleOf,
+    title,
     rename,
     showTrash,
     nameOf,
