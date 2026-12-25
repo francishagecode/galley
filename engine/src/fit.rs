@@ -3,7 +3,7 @@
 //! suits the eyes. What a document says about its paper is left out of its sources;
 //! everything else is as its author has it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use parking_lot::Mutex;
@@ -308,10 +308,12 @@ pub fn slices(doc: &PagedDocument) -> Vec<Slice> {
     let mut slices = Vec::new();
     for (index, page) in doc.pages().iter().enumerate() {
         let size = page.frame.size();
+        let bottoms = cuts(&page.frame);
+        let mut pieces = deal(&page.frame, Abs::zero(), &bottoms);
         let mut top = Abs::zero();
-        for bottom in cuts(&page.frame) {
+        for (number, bottom) in bottoms.into_iter().enumerate() {
             let mut frame = Frame::hard(Size::new(size.x, bottom - top));
-            for (pos, item) in between(&page.frame, top, bottom) {
+            for (pos, item) in pieces.remove(&number).unwrap_or_default() {
                 frame.push(Point::new(pos.x, pos.y - top), item);
             }
             let piece = Page {
@@ -371,66 +373,82 @@ fn cuts(frame: &Frame) -> Vec<Abs> {
 /// From where to where there's something to see, for everything in `frame`.
 fn vertical_spans(frame: &Frame, ts: Transform, spans: &mut Vec<(Abs, Abs)>) {
     for (pos, item) in frame.items() {
-        let ts = ts.pre_concat(Transform::translate(pos.x, pos.y));
-        let (from, to) = match item {
-            FrameItem::Group(group) => {
-                vertical_spans(&group.frame, ts.pre_concat(group.transform), spans);
-                continue;
-            }
-            FrameItem::Text(text) => {
-                // A lone sign may be a large one, as in equations.
-                let (above, below) = if text.glyphs.len() < 4 {
-                    let bounds = text.bbox(); // upside down
-                    (-bounds.max.y, bounds.min.y)
-                } else {
-                    (text.size, text.size * 0.35)
-                };
-                if !above.to_pt().is_finite() {
-                    continue; // only spaces
-                }
-                let end = Point::new(text.width(), below);
-                (Point::new(Abs::zero(), -above), end)
-            }
-            FrameItem::Shape(shape, _) => {
-                let bounds = shape.bbox(true);
-                (bounds.min, bounds.max)
-            }
-            FrameItem::Image(_, size, _) => (Point::zero(), size.to_point()),
-            FrameItem::Link(..) | FrameItem::Tag(_) => continue,
-        };
-        let corners = [from, to, Point::new(from.x, to.y), Point::new(to.x, from.y)];
-        let ys = corners.map(|corner| corner.transform(ts).y);
-        let least = ys.into_iter().min().expect("there are four");
-        let most = ys.into_iter().max().expect("there are four");
-        spans.push((least, most));
+        item_spans(
+            item,
+            ts.pre_concat(Transform::translate(pos.x, pos.y)),
+            spans,
+        );
     }
 }
 
-/// What of `frame` can be seen between `top` and `bottom`, and perhaps a little more.
-fn between(frame: &Frame, top: Abs, bottom: Abs) -> Vec<(Point, FrameItem)> {
-    let mut found = Vec::new();
+fn item_spans(item: &FrameItem, ts: Transform, spans: &mut Vec<(Abs, Abs)>) {
+    let (from, to) = match item {
+        FrameItem::Group(group) => {
+            return vertical_spans(&group.frame, ts.pre_concat(group.transform), spans);
+        }
+        FrameItem::Text(text) => {
+            // A lone sign may be a large one, as in equations.
+            let (above, below) = if text.glyphs.len() < 4 {
+                let bounds = text.bbox(); // upside down
+                (-bounds.max.y, bounds.min.y)
+            } else {
+                (text.size, text.size * 0.35)
+            };
+            if !above.to_pt().is_finite() {
+                return; // only spaces
+            }
+            let end = Point::new(text.width(), below);
+            (Point::new(Abs::zero(), -above), end)
+        }
+        FrameItem::Shape(shape, _) => {
+            let bounds = shape.bbox(true);
+            (bounds.min, bounds.max)
+        }
+        FrameItem::Image(_, size, _) => (Point::zero(), size.to_point()),
+        FrameItem::Link(..) | FrameItem::Tag(_) => return,
+    };
+    let corners = [from, to, Point::new(from.x, to.y), Point::new(to.x, from.y)];
+    let ys = corners.map(|corner| corner.transform(ts).y);
+    let least = ys.into_iter().min().expect("there are four");
+    let most = ys.into_iter().max().expect("there are four");
+    spans.push((least, most));
+}
+
+/// What's in `frame`, for each piece of the page that shows any of it. The frame is at
+/// `y` on the page, whose pieces end at `bottoms`.
+fn deal(frame: &Frame, y: Abs, bottoms: &[Abs]) -> BTreeMap<usize, Vec<(Point, FrameItem)>> {
+    let mut pieces = BTreeMap::<usize, Vec<_>>::new();
+    let mut spans = Vec::new();
     for (pos, item) in frame.items() {
         match item {
             FrameItem::Link(..) | FrameItem::Tag(_) => {}
             FrameItem::Group(group) if group.transform.is_identity() && group.clip.is_none() => {
-                let inner = between(&group.frame, top - pos.y, bottom - pos.y);
-                if !inner.is_empty() {
+                for (piece, inner) in deal(&group.frame, y + pos.y, bottoms) {
                     let mut group = group.clone();
                     group.frame = Frame::new(group.frame.size(), FrameKind::Hard);
                     group.frame.push_multiple(inner);
-                    found.push((*pos, FrameItem::Group(group)));
+                    let group = (*pos, FrameItem::Group(group));
+                    pieces.entry(piece).or_default().push(group);
                 }
             }
             _ => {
-                let mut one = Frame::soft(Size::zero());
-                one.push(*pos, item.clone());
-                let mut spans = Vec::new();
-                vertical_spans(&one, Transform::identity(), &mut spans);
-                if spans.iter().any(|&(from, to)| from < bottom && to > top) {
-                    found.push((*pos, item.clone()));
+                spans.clear();
+                let at = Transform::translate(pos.x, y + pos.y);
+                item_spans(item, at, &mut spans);
+                let Some(from) = spans.iter().map(|span| span.0).min() else {
+                    continue;
+                };
+                let to = spans.iter().map(|span| span.1).max().unwrap_or(from);
+                let first = bottoms.partition_point(|&bottom| bottom <= from);
+                for piece in first..bottoms.len() {
+                    let top = piece.checked_sub(1).map_or(Abs::zero(), |i| bottoms[i]);
+                    if top >= to {
+                        break;
+                    }
+                    pieces.entry(piece).or_default().push((*pos, item.clone()));
                 }
             }
         }
     }
-    found
+    pieces
 }
