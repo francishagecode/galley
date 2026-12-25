@@ -135,10 +135,13 @@ let dictionaries; // once the app is ready
 
 const nodeCommands = {
   read_file_text: ({ path }) => readText(path),
-  write_file_text: async ({ path: file, content, keep }) => {
-    // Not being able to keep what was there is no reason not to save.
-    if (keep) await fileHistory.before(path.resolve(file), content).catch(() => {});
-    await writeText(file, content);
+  write_file_text: ({ path: file, content, keep }) => {
+    const name = path.resolve(file);
+    const keeping = {
+      before: () => fileHistory.before(name, content),
+      after: () => fileHistory.saved(name, content),
+    };
+    return writeText(file, content, keep ? keeping : {});
   },
   import_assets: ({ root, folder, paths }) => importAssets(root, folder, paths),
   write_asset: ({ root, folder, name, data }) => writeAsset(root, folder, name, data),

@@ -2769,6 +2769,7 @@ async function showEarlier(path) {
       if (path !== activePath) return;
       const changes = textChanges(getDocText(view), earlier);
       view.dispatch({ changes, annotations: isolateHistory.of("full"), userEvent: "input" });
+      view.focus(); // so that undoing it works right away
       flashStatus(`${fileName(path)} is as it was on ${when}. Undo to have it back.`);
     },
   });
@@ -2777,6 +2778,7 @@ async function showEarlier(path) {
 async function reloadBuffer(path) {
   const buf = buffers.get(path);
   if (!buf) return;
+  const { diskText } = buf;
   let disk;
   try {
     disk = await invoke("read_file_text", { path });
@@ -2785,6 +2787,7 @@ async function reloadBuffer(path) {
   }
   // Our own save, or a touch that changed nothing.
   if (disk === buf.diskText || buffers.get(path) !== buf) return;
+  if (buf.diskText !== diskText) return reloadBuffer(path); // saved meanwhile, so that's old
   if (settings.fileHistory) projects.keepReplaced(path, buf.diskText).catch(() => {});
   buf.diskText = disk;
   buf.crlf = hasCrlf(disk);

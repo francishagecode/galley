@@ -13,6 +13,7 @@ const taken = (file) => new Error(`There's already something called ${path.basen
  * be replaced by "\ufffd", and saved like that.
  */
 export async function readText(file) {
+  await saving.get(file)?.catch(() => {}); // so it's not what's just being replaced
   const data = await fs.readFile(file);
   try {
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data);
@@ -24,10 +25,18 @@ export async function readText(file) {
 // Saves of one file wait for each other, so the last one is what stays.
 const saving = new Map();
 
-/** Saves `text` as `file`, which has either its old text or all of the new at any time. */
-export async function writeText(file, text) {
-  const before = saving.get(file);
-  const mine = (before ?? Promise.resolve()).catch(() => {}).then(() => replaceText(file, text));
+/**
+ * Saves `text` as `file`, which has either its old text or all of the new at any time.
+ * `before()` and `after()` are done right before and after that, in the same turn. If
+ * they fail, that's no reason not to save.
+ */
+export async function writeText(file, text, { before, after } = {}) {
+  const save = async () => {
+    await before?.().catch(() => {});
+    await replaceText(file, text);
+    await after?.().catch(() => {});
+  };
+  const mine = (saving.get(file) ?? Promise.resolve()).catch(() => {}).then(save);
   saving.set(file, mine);
   try {
     await mine;

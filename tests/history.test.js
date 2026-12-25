@@ -28,6 +28,12 @@ describe("earlier versions of files", () => {
     await history.before(of, text, at);
     await writeFile(of, text);
     await utimes(of, at / 1000, at / 1000);
+    await history.saved(of, text);
+  };
+  /** What another program does. */
+  const write = async (text, at, of = file) => {
+    await writeFile(of, text);
+    await utimes(of, at / 1000, at / 1000);
   };
   const texts = async (of = file) =>
     Promise.all((await history.versions(of)).map((at) => history.text(of, at)));
@@ -54,6 +60,36 @@ describe("earlier versions of files", () => {
     assert.deepEqual(await texts(), ["two", "one"]);
   });
 
+  it("are kept of a file that wasn't touched for long, and for as long as others", async () => {
+    await write("from last year", now - 300 * DAY);
+    await save("new", now);
+    assert.deepEqual(await texts(), ["from last year"]);
+    assert.deepEqual(await history.versions(file), [now - 300 * DAY]);
+    await history.prune(now + 80 * DAY);
+    assert.deepEqual(await texts(), ["from last year"]);
+    await history.prune(now + 91 * DAY);
+    assert.deepEqual(await texts(), []);
+  });
+
+  it("are kept after a save that changed nothing", async () => {
+    await write("one", now - DAY);
+    await save("one", now - 2 * MINUTE);
+    await save("", now - MINUTE);
+    assert.deepEqual(await texts(), ["one"]);
+  });
+
+  it("are always kept of what another program wrote", async () => {
+    await write("one", now - DAY);
+    await save("two", now - 4 * MINUTE);
+    await write("theirs", now - 3 * MINUTE);
+    await history.replaced(file, "two", now - 3 * MINUTE);
+    await save("mine", now - 2 * MINUTE);
+    assert.deepEqual((await texts()).sort(), ["one", "theirs", "two"]);
+    // But not every time, if it's all theirs.
+    for (let i = 60; i > 0; i--) await history.replaced(file, `theirs ${i}`, now - i * 1000);
+    assert.equal((await texts()).length, 3);
+  });
+
   it("go along when the file or its folder is renamed", async () => {
     const [chapter, other] = [path.join(dir, "a", "x.typ"), path.join(dir, "ab", "x.typ")];
     for (const it of [chapter, other]) {
@@ -71,8 +107,9 @@ describe("earlier versions of files", () => {
   it("go away when they're old, too much, or not wanted", async () => {
     const times = [0, 1, 2, 3].map((i) => now - 2 * DAY - i * 10 * MINUTE);
     const hours = new Set(times.map((at) => Math.floor(at / HOUR)));
-    assert.equal(times.length - outdated(times, now).length, hours.size);
-    assert.deepEqual(outdated([now, now - HOUR, now - 91 * DAY], now), [now - 91 * DAY]);
+    const gone = (all) => outdated(all.map((at) => ({ at, kept: at })), now).map(({ at }) => at); // prettier-ignore
+    assert.equal(times.length - gone(times).length, hours.size);
+    assert.deepEqual(gone([now, now - HOUR, now - 91 * DAY]), [now - 91 * DAY]);
 
     for (let i = 5; i > 0; i--) await history.replaced(file, `text ${i}`, now - i * HOUR);
     await history.prune(now, 60);

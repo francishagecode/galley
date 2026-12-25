@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {
   access,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -39,6 +40,15 @@ test("own templates are copies of a project, without what's only its own", async
   assert.equal(entrypoint, "main.typ");
   assert.deepEqual((await readdir(folder)).sort(), ["chapters", "main.typ"]);
   assert.equal(await readFile(path.join(folder, "chapters", "a.typ"), "utf8"), "= A");
+
+  // A project that's opened by a link to it is copied as well.
+  await symlink(root, path.join(dir, "linked"));
+  const linked = path.join(dir, "linked");
+  await own.add({ root: linked, name: "Linked", entry: path.join(linked, "main.typ") });
+  const other = (await own.list()).find(({ name }) => name === "Linked");
+  assert.ok((await lstat((await own.get(other.id)).folder)).isDirectory());
+  assert.equal((await own.get(other.id)).entrypoint, "main.typ");
+  await own.remove(other.id);
 
   // One of the same name takes its place; a picture that isn't there is no problem.
   await writeFile(path.join(root, "main.typ"), "= Two");

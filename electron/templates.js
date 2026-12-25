@@ -3,7 +3,7 @@
 // page and what it's called.
 
 import { randomBytes } from "node:crypto";
-import { copyFile, cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"; // prettier-ignore
+import { copyFile, cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"; // prettier-ignore
 import path from "node:path";
 
 // What belongs to that one project, or isn't written by anyone.
@@ -59,6 +59,8 @@ export class OwnTemplates {
   async add({ root, name, entry, picture = null }) {
     name = String(name ?? "").trim();
     if (!name) throw new Error("Give it a name.");
+    const main = entry ? path.relative(root, entry) : null;
+    root = await realpath(root); // or it would only be a link to the project
     await measure(root, MOST);
     const before = (await this.list()).filter((it) => it.name === name);
     const id = randomBytes(6).toString("hex");
@@ -70,7 +72,7 @@ export class OwnTemplates {
         (!LEFT_OUT.has(path.basename(source)) && !(await lstat(source)).isSymbolicLink());
       await cp(root, path.join(made, "files"), { recursive: true, filter });
       if (picture) await copyFile(picture, path.join(made, "picture.png")).catch(() => {});
-      const about = { name, entry: entry ? path.relative(root, entry) : null };
+      const about = { name, entry: main };
       await writeFile(path.join(made, "about.json"), JSON.stringify(about));
       await rename(made, path.join(this.dir, id));
     } catch (e) {

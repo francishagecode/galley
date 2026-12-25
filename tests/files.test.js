@@ -65,6 +65,21 @@ describe("a project's files", () => {
     );
   });
 
+  it("are saved in order, whatever is done before and after", async () => {
+    const seen = [];
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    const slow = { before: () => wait(40), after: async () => seen.push(await text("order.typ")) };
+    const failing = { before: () => Promise.reject(new Error("no")) };
+    const saves = [
+      writeText(at("order.typ"), "one", slow),
+      writeText(at("order.typ"), "two", failing),
+      writeText(at("order.typ"), "three"),
+    ];
+    assert.equal(await readText(at("order.typ")), "three"); // not what's being replaced
+    await Promise.all(saves);
+    assert.deepEqual(seen, ["one"]);
+  });
+
   const links = process.platform !== "win32"; // making them needs a permission there
   it("stay links when they're saved", { skip: !links }, async () => {
     await writeFile(at("real.typ"), "old");
