@@ -2180,6 +2180,18 @@ button.sheet-row:active {
   height: 20px;
 }
 
+/* A box is small, but what it takes to tick it isn't: all of the row before the name. */
+.phone :is(.git-change, .git-heading) {
+  position: relative;
+}
+
+.phone .git-panel :is(.git-change, .git-heading) > input[type="checkbox"]::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 44px;
+}
+
 .phone .field {
   font-size: 14px;
 }
@@ -2449,6 +2461,10 @@ button.sheet-row:active {
   gap: 10px 16px;
   min-height: 62px;
   padding: 13px 16px;
+}
+
+.phone .settings-row.is-pressable:not(.is-disabled):active {
+  background: var(--hover);
 }
 
 .phone .settings-row h3 {

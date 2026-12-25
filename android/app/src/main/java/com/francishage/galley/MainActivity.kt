@@ -275,7 +275,10 @@ class MainActivity : Activity() {
             // Only what other apps offer: their files, not a path of ours they name.
             val offered = uris.filter { it.scheme == "content" && it.authority?.startsWith(packageName) != true }
             val files = offered.mapNotNull { runCatching { Imports(this).copy(it) }.getOrNull() }
-            if (files.isNotEmpty() || uris.isEmpty()) runOnUiThread { then(files) }
+            runOnUiThread {
+                if (files.isNotEmpty() || uris.isEmpty()) then(files)
+                else launched(JSONObject().put("kind", "failed"))
+            }
         }
     }
 

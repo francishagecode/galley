@@ -301,7 +301,8 @@ window.galley = {
     listen,
     /**
      * Calls back with what the app was asked for from outside: `{ kind }` is
-     * "note", "open" (with `path`) or "share" (with `text` and `files`).
+     * "note", "page", "open" or "project" (with `path`), "share" (with `text` and
+     * `files`), or "failed" when a file couldn't be read.
      */
     onLaunch(callback) {
       openListener = callback;

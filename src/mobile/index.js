@@ -875,6 +875,7 @@ export function createPhone(workspace) {
       if (request.kind === "note") notes.write();
       else if (request.kind === "page") await screen.blank();
       else if (request.kind === "share") notes.write(request);
+      else if (request.kind === "failed") toast("That file couldn't be opened.");
       else if (request.kind === "project") {
         // Any app can ask for this, so it's only for what's in Projects.
         if (screen.isProject(request.path)) await workspace.openFolderProject(request.path);

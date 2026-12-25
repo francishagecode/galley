@@ -607,6 +607,13 @@ export function createSettingsMenu({ settings, defaults, onChange, git, askIdent
       change(row.key, defaults[row.key]);
       control.focus(); // the button just went away
     });
+    // For a switch, the whole row will do.
+    if (row.control === "switch") {
+      el.classList.add("is-pressable");
+      el.addEventListener("click", (e) => {
+        if (!e.target.closest("button")) control.el.click();
+      });
+    }
     el.classList.toggle("is-stacked", Boolean(control.below));
     el.append(text, control.el);
 
