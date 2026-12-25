@@ -89,8 +89,8 @@ export function fuzzyScore(query, text) {
     if (ch === " ") continue;
     const found = t.indexOf(ch, ti);
     if (found < 0) return -1;
-    run = found === ti ? run + 1 : 0;
     const wordStart = found === 0 || /[\s/\\._-]/.test(t[found - 1]);
+    run = Math.max(found === ti ? run + 1 : 0, Number(wordStart));
     score += 1 + run * 2 + (wordStart ? 3 : 0) - Math.min(found - ti, 5) * 0.1;
     ti = found + 1;
   }

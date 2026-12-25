@@ -104,7 +104,7 @@ import { createSettingsMenu, THEMES } from "./settings.js";
 import { insertOwnSnippet, snippetSource } from "./snippets.js";
 import { createTables } from "./tables.js";
 import { createStatusLine, pickSection } from "./status-line.js";
-import { isForPick, quickPick, showContextMenu, timeAgo } from "./ui.js";
+import { fuzzyScore, isForPick, quickPick, showContextMenu, timeAgo } from "./ui.js";
 import {
   importPlace,
   packagesIn,
@@ -4880,22 +4880,59 @@ async function pickCommand() {
     const at = recentCommands.indexOf(id);
     return at < 0 ? recentCommands.length : at;
   };
+  const items = list
+    .sort((a, b) => recency(a) - recency(b))
+    .map((c) => ({
+      label: c.title,
+      detail: c.group,
+      keys: shortcutLabel(commands, c.id),
+      value: c.id,
+    }));
   const id = await quickPick({
-    placeholder: "Type a command…",
-    items: list
-      .sort((a, b) => recency(a) - recency(b))
-      .map((c) => ({
-        label: c.title,
-        detail: c.group,
-        keys: shortcutLabel(commands, c.id),
-        value: c.id,
-      })),
-    match: (item) => `${item.detail} ${item.label}`,
-    empty: "No command matches",
+    placeholder: "Type a command or a setting…",
+    items: [...items, ...settingItems()],
+    score: commandScore,
+    empty: "No command or setting matches",
   });
   if (!id) return;
+  if (id.key) return changeSetting(id);
   recentCommands = [id, ...recentCommands.filter((x) => x !== id)].slice(0, 5);
   commands.run(id);
+}
+
+/** The settings, which the palette has after the commands. */
+const settingItems = () =>
+  settingsMenu.list().map((row) => ({
+    label: row.title,
+    detail: ["Setting", row.place[0], row.value].filter(Boolean).join(" · "),
+    value: row,
+  }));
+
+// What has the words typed in it comes first, commands before settings. Then come the
+// commands that only have the letters; settings have to be asked for by their words.
+function commandScore(query, { label, detail, value }) {
+  const isSetting = Boolean(value.key);
+  const text = isSetting ? `setting ${value.place.join(" ")} ${label}` : `${detail} ${label}`;
+  const words = query.toLowerCase().split(/\s+/);
+  const isIn = query && words.every((word) => text.toLowerCase().includes(word));
+  if (isSetting && !isIn) return -1;
+  const score = Math.max(fuzzyScore(query, label), fuzzyScore(query, text));
+  return isIn ? 100 + score - (isSetting ? 4 : 0) : score;
+}
+
+/** Changes the setting of a row right away if it's a matter of choosing, or shows it. */
+async function changeSetting({ key, title, control, options, page }) {
+  if (control === "switch") {
+    settingsMenu.change(key, !settings[key]);
+    return flashStatus(`${title}: ${settings[key] ? "on" : "off"}`);
+  }
+  if (control !== "select") return settingsMenu.open(page, key);
+  const value = await quickPick({
+    placeholder: title,
+    items: Object.entries(options).map(([value, label]) => ({ label, value })),
+    selected: settings[key],
+  });
+  if (value !== undefined) settingsMenu.change(key, value);
 }
 
 async function pickTheme() {

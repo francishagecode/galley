@@ -1102,9 +1102,11 @@ export function createSettingsMenu({
   const reflectors = [];
   let shown = PAGES[0].id;
 
-  const found = []; // { row, el, section } for the search
+  const found = []; // { row, text, el, section } for the search
 
   const written = (value) => (typeof value === "object" ? JSON.stringify(value) : value);
+  const isOff = (row) =>
+    Boolean((row.needs && !settings[row.needs]) || (row.unless && settings[row.unless]));
   const isChanged = ({ key }) => written(settings[key]) !== written(defaults[key]);
 
   function reflect() {
@@ -1178,8 +1180,7 @@ export function createSettingsMenu({
     el.append(text, control.el);
 
     reflectors.push(() => {
-      const off =
-        (row.needs && !settings[row.needs]) || Boolean(row.unless && settings[row.unless]);
+      const off = isOff(row);
       control.reflect(settings[row.key]);
       control.setDisabled(off);
       el.classList.toggle("is-disabled", off);
@@ -1212,7 +1213,7 @@ export function createSettingsMenu({
         const rowEl = buildRow(row);
         const words = [page.label, section.title, row.title, row.description];
         words.push(...Object.values(row.options ?? row.actions ?? {}));
-        found.push({ text: words.join(" ").toLowerCase(), el: rowEl, section: el, page: page.id });
+        found.push({ row, text: words.join(" ").toLowerCase(), el: rowEl, section: el });
         group.append(rowEl);
       }
       el.append(element("h2", "", { textContent: section.title }), group);
@@ -1302,12 +1303,25 @@ export function createSettingsMenu({
     for (const { key } of changed) change(key, defaults[key]);
   });
 
-  function open(page) {
+  /** What the setting of a row is now, in words, where that's short. */
+  function valueOf({ key, control, scale, options }) {
+    const value = settings[key];
+    if (control === "switch") return value ? "On" : "Off";
+    if (control === "number") return String(value / scale);
+    return options?.[value] ?? "";
+  }
+
+  /** Shows a page (the last one if it's not said), and the row of the setting `key` there. */
+  function open(page, key) {
     // Not over another dialog or palette, which would still get its keys.
     if (document.querySelector("dialog[open], .modal-scrim, .quickpick-scrim")) return;
     reflect();
     dialog.showModal();
     showPage(page ?? shown);
+    const el = key && found.find(({ row }) => row.key === key)?.el;
+    if (!el) return;
+    el.scrollIntoView({ block: "center" });
+    el.querySelector(":is(input, select, textarea, button):not(.settings-reset)")?.focus();
   }
 
   function close() {
@@ -1336,6 +1350,19 @@ export function createSettingsMenu({
   return {
     open,
     close,
+    change,
+    /**
+     * The settings that can be changed now, for the command palette: their rows, with the
+     * `page` and the `section` they're in and what they are (`value`).
+     */
+    list: () =>
+      PAGES.flatMap(({ id, label, sections = [] }) =>
+        sections.flatMap(({ title, rows }) =>
+          rows
+            .filter((row) => row.key && !isOff(row))
+            .map((row) => ({ ...row, page: id, place: [label, title], value: valueOf(row) })),
+        ),
+      ),
     /** The settings were changed from elsewhere. */
     refresh() {
       reflect();
