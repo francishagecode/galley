@@ -462,6 +462,7 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
       await eventually(() => assert.match(source("afar/main.typ"), /afar and near/));
       await button("More").tap();
       await inSheet("Save and sync").tap();
+      await page.locator(".toast", { hasText: /^Sent / }).waitFor(); // before the server goes
       await eventually(() => assert.match(server.read("main.typ"), /afar and near/));
     } finally {
       server.close();
