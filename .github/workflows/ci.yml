@@ -120,6 +120,8 @@ jobs:
         run: |
           mkdir -p target/device-shots
           cp "$RUNNER_TEMP/emulator.log" target/device-shots/
+          # Now and then it stops answering, for a reason that isn't known yet.
+          (free -m; top -b -n 1 | head -20; sudo dmesg | tail -40) > target/device-shots/host.txt
           timeout 20 adb logcat -d > target/device-shots/logcat.txt
       - uses: actions/upload-artifact@v4
         if: always()

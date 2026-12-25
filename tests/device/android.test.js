@@ -30,16 +30,23 @@ const device = (await android.devices().catch(() => [])).find((d) =>
 
 describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator" }, () => {
   let dir, page;
+  let gone = false; // the emulator itself, which no step can do anything about
   const run = (...args) =>
     execFileSync("adb", ["-s", device.serial(), ...args], { encoding: "utf8", timeout: 120_000 });
   const adb = (...args) => {
+    if (gone) throw new Error("The emulator stopped answering, in an earlier step.");
     try {
       return run(...args);
     } catch (e) {
       // A busy emulator drops the connection now and then.
       if (!/device (offline|'.*' not found)/.test(e.stderr)) throw e;
       execFileSync("adb", ["reconnect", "offline"]);
-      run("wait-for-device");
+      try {
+        run("wait-for-device");
+      } catch (cause) {
+        gone = true;
+        throw new Error("The emulator stopped answering. That's not the app.", { cause });
+      }
       return run(...args);
     }
   };
