@@ -239,6 +239,12 @@ export function createExport({
   return {
     toggle,
     again,
+    /** Asks for an export of one page. */
+    page(number) {
+      if (!FORMATS[options.format].pages) options.format = DEFAULTS.format;
+      options.pages = String(number);
+      toggle(true);
+    },
     /** The user saved: exports again, if that's wanted. */
     saved() {
       if (last?.onSave && isOf(last, source())) return run(last, { quiet: true });

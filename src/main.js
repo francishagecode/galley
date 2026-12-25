@@ -2880,9 +2880,9 @@ const presenter = createPresenter({
   where: () => (previewEl.ownerDocument.hasFocus() ? previewEl.ownerDocument : document),
 });
 
-async function present() {
+async function present(from = shownPage() - 1) {
   if (!previewEl.children.length) return flashStatus("There are no pages to present yet.");
-  const last = await presenter.start(shownPage() - 1);
+  const last = await presenter.start(from);
   if (previewShown()) showPage(last + 1);
 }
 
@@ -2966,6 +2966,11 @@ previewEl.addEventListener("click", async (e) => {
     if (arrange.selected) showSource(arrange.selected, { focus: false });
     return;
   }
+  goToSource(pageEl, e);
+});
+
+/** Goes to what made the page there, in the editor, or where the link there leads. */
+async function goToSource(pageEl, { clientX, clientY }) {
   const vbWidth = Number(pageEl.dataset.vbWidth);
   const vbHeight = Number(pageEl.dataset.vbHeight);
   if (!vbWidth || !vbHeight) return;
@@ -2973,8 +2978,8 @@ previewEl.addEventListener("click", async (e) => {
   const rect = pageEl.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return;
 
-  const xPt = ((e.clientX - rect.left) / rect.width) * vbWidth;
-  const yPt = ((e.clientY - rect.top) / rect.height) * vbHeight;
+  const xPt = ((clientX - rect.left) / rect.width) * vbWidth;
+  const yPt = ((clientY - rect.top) / rect.height) * vbHeight;
 
   const pageIndex = Array.prototype.indexOf.call(previewEl.children, pageEl);
   if (pageIndex < 0) return;
@@ -3001,6 +3006,39 @@ previewEl.addEventListener("click", async (e) => {
   }
   gotoOffset(view, fromEngine(syncKey(), result.offset_utf16));
   if (popOut.isOut) window.focus();
+}
+
+const COPY_SCALE = 2; // pixels per point, which is 144 dpi
+
+async function copyPage({ hash, vbWidth }) {
+  const width = Math.min(Math.round(Number(vbWidth) * COPY_SCALE), 16384);
+  try {
+    await invoke("copy_page", { image: `${hash}-${width}.png` });
+    flashStatus("Copied the page as an image.");
+  } catch (e) {
+    flashStatus(`Couldn't copy the page: ${String(e.message ?? e)}`);
+  }
+}
+
+previewEl.addEventListener("contextmenu", (e) => {
+  const pageEl = e.target.closest(".page");
+  if (!pageEl) return;
+  const { clientX, clientY } = e;
+  const number = [...previewEl.children].indexOf(pageEl) + 1;
+  showContextMenu(e, [
+    { label: "Go to Source", action: () => goToSource(pageEl, { clientX, clientY }) },
+    "-",
+    { label: "Copy Page as Image", action: () => copyPage(pageEl.dataset) },
+    {
+      label: `Export Page ${number}…`,
+      action() {
+        if (popOut.isOut) window.focus();
+        setFocusMode(false);
+        exporting.page(number);
+      },
+    },
+    { label: "Present from Here", action: () => present(number - 1) },
+  ]);
 });
 
 /* =====================================================================
@@ -4307,7 +4345,7 @@ commands.bind({
   "view.zoomReset": () => setZoom(100),
   "view.zoomFit": fitZoom,
   "view.zoomPage": fitWholePage,
-  "view.present": present,
+  "view.present": () => present(),
   "view.single": () => choosePageLayout("single"),
   "view.spread": () => choosePageLayout("spread"),
   "view.pairs": () => choosePageLayout("pairs"),

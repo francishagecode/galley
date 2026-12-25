@@ -11,6 +11,9 @@ let closeOpenMenu = null;
 export function showContextMenu(event, items) {
   event.preventDefault();
   closeOpenMenu?.();
+  // The preview can be in another window.
+  const document = event.target?.ownerDocument ?? window.document;
+  const view = document.defaultView;
   const menu = document.createElement("div");
   menu.className = "context-menu";
   menu.setAttribute("role", "menu");
@@ -24,7 +27,8 @@ export function showContextMenu(event, items) {
     button.setAttribute("role", "menuitem");
     button.textContent = item.label;
     button.disabled = Boolean(item.disabled);
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (e) => {
+      e.stopPropagation(); // not a click beside what the action opens
       close();
       item.action();
     });
@@ -35,7 +39,7 @@ export function showContextMenu(event, items) {
   (dialogs[dialogs.length - 1] ?? document.body).appendChild(menu);
 
   // Keep it on screen.
-  const { innerWidth, innerHeight } = window;
+  const { innerWidth, innerHeight } = view;
   const rect = menu.getBoundingClientRect();
   menu.style.left = `${Math.min(event.clientX, innerWidth - rect.width - 6)}px`;
   menu.style.top = `${Math.min(event.clientY, innerHeight - rect.height - 6)}px`;
@@ -57,12 +61,12 @@ export function showContextMenu(event, items) {
     menu.remove();
     document.removeEventListener("keydown", onKey, true);
     document.removeEventListener("pointerdown", onPointer, true);
-    window.removeEventListener("blur", close);
+    view.removeEventListener("blur", close);
     closeOpenMenu = null;
   }
   document.addEventListener("keydown", onKey, true);
   document.addEventListener("pointerdown", onPointer, true);
-  window.addEventListener("blur", close);
+  view.addEventListener("blur", close);
   closeOpenMenu = close;
 }
 

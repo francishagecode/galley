@@ -4,6 +4,8 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
+  ClipboardItem,
   dialog,
   ipcMain,
   Menu,
@@ -146,6 +148,12 @@ const nodeCommands = {
     if (!/\.(pdf|png|svg|html)$/i.test(file)) throw new Error("It isn't a document.");
     const problem = await shell.openPath(file);
     if (problem) throw new Error(problem);
+  },
+  copy_page: async ({ image }) => {
+    const png = await engine.pagePng(image);
+    if (!png) throw new Error("The page isn't there any more.");
+    const type = "image/png";
+    await clipboard.write([new ClipboardItem({ [type]: new Blob([png], { type }) })]);
   },
   list_packages: async () => {
     const list = await packages.list();
