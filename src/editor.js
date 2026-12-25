@@ -59,6 +59,7 @@ const PREFERENCES = {
   continueLists: true,
   suggestWhileTyping: true,
   scrollPastEnd: true,
+  typewriter: false,
 };
 
 function keyOf(settings) {
@@ -71,6 +72,16 @@ const running = (command) => (view) => {
   if (tr) view.dispatch(tr);
   return Boolean(tr);
 };
+
+// Keeps the line that's written in the middle. Not when it's clicked on: the
+// text moving from under the pointer would select some of it.
+const typewriter = EditorState.transactionExtender.of((tr) => {
+  const byKeyboard =
+    tr.docChanged || (tr.isUserEvent("select") && !tr.isUserEvent("select.pointer"));
+  if (!byKeyboard || !tr.scrollIntoView) return null;
+  const { head } = tr.newSelection.main;
+  return { effects: EditorView.scrollIntoView(head, { y: "center" }) };
+});
 
 function preferenceExtensions(settings, plain) {
   const s = { ...PREFERENCES, ...settings };
@@ -86,8 +97,12 @@ function preferenceExtensions(settings, plain) {
     // Before the default Enter, but after picking a completion with it.
     s.continueLists && !plain ? keymap.of([{ key: "Enter", run: running(continueList) }]) : [],
     s.scrollPastEnd ? scrollPastEnd() : [],
+    s.typewriter ? typewriter : [],
     autocompletion({
       activateOnTyping: s.suggestWhileTyping,
+      // Asked before the preview compiles (see scheduleCompile in main.js),
+      // which would have the question wait for it.
+      activateOnTypingDelay: 5,
       defaultKeymap: false, // see the keymap in buildExtensions
       closeOnBlur: true,
       icons: true,
@@ -125,6 +140,7 @@ const themedEditor = EditorView.theme(
       position: "relative",
     },
     ".cm-content": {
+      maxWidth: "var(--ed-width)", // see textWidth in preferences.js
       caretColor: "var(--accent-text, var(--fg))",
       padding: "14px 16px 14px 4px",
     },
@@ -388,7 +404,9 @@ const notOurs = (bindings) => bindings.filter(({ key }) => !OWN_KEYS.has(key));
 const typstExtensions = (opts) => [
   typstLanguage,
   typstFolding,
-  opts.complete ? EditorState.languageData.of(() => [{ autocomplete: opts.complete }]) : [],
+  EditorState.languageData.of(() =>
+    (opts.complete ?? []).map((autocomplete) => ({ autocomplete })),
+  ),
   opts.extensions ?? [],
   typstWysiwygPlugin,
   syntaxHighlighting(typstHighlightStyle),

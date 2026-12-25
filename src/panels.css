@@ -404,3 +404,45 @@ button.status-part:focus-visible {
 .presenter.is-idle .presenter-count {
   opacity: 0;
 }
+
+/* ---------- layout ---------- */
+
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 2px;
+  transition: background-color 0.15s ease;
+}
+
+.sidebar-resizer:hover::after,
+.sidebar-resizer.dragging::after {
+  background: var(--accent);
+  transition-delay: 0.1s;
+}
+
+/* Text that's narrower than the pane is in the middle of it. */
+.cm-editor .cm-scroller {
+  justify-content: safe center;
+}
+
+/* ---------- dark pages ---------- */
+
+/* White turns black, while colors stay about what they were. */
+.dark-pages :is(.preview .page, .presenter) img {
+  filter: invert(0.92) hue-rotate(180deg);
+}
+
+.dark-pages .preview .page {
+  background: #141414;
+}

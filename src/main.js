@@ -19,6 +19,7 @@ import {
   projects,
   reveal,
   save,
+  setWindowZoom,
   takeLaunchTarget,
   watch,
 } from "./platform.js";
@@ -59,9 +60,18 @@ import { createFileTree, treeRows } from "./file-tree.js";
 import { askLine, askPage, nextProblem, pickHeading, pickProblem } from "./go-to.js";
 import { createHome } from "./home.js";
 import { createLanguage } from "./language.js";
+import {
+  DEFAULT_SETTINGS,
+  LIMITS,
+  loadSettings,
+  readSettingsFile,
+  saveSettings,
+  settingsFile,
+} from "./preferences.js";
 import { createPresenter } from "./present.js";
 import { createSearchPanel } from "./search-panel.js";
-import { createSettingsMenu, THEMES } from "./settings.js";
+import { createSettingsMenu, isLightTheme, THEMES } from "./settings.js";
+import { snippetSource } from "./snippets.js";
 import { createStatusLine } from "./status-line.js";
 import { quickPick, showContextMenu } from "./ui.js";
 import { createOutline, fileOutline, headingAt } from "./outline.js";
@@ -96,64 +106,6 @@ $ integral_0^infinity e^(-x^2) dif x = sqrt(pi)/2 $
    Settings (persisted)
    --------------------------------------------------------------------- */
 
-const SETTINGS_KEY = "galley.settings.v2";
-// Bumped by UI changes that migrate saved settings. 2: Carbon replaced Mariana
-// as the default theme. 3: Midnight replaced Carbon, and JetBrains Mono the
-// system's monospace font.
-const UI_VERSION = 3;
-const DEFAULT_SETTINGS = {
-  fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-  fontSize: 14, // px
-  lineHeight: 16, // tenths -> 1.6
-  tabSize: 2,
-  theme: "midnight",
-  lineNumbers: true,
-  sidebarVisible: true,
-  autosave: true,
-  autosaveDelay: 1000, // ms of idle before autosave fires
-  sidebarTab: "outline", // the sidebar's lower section: "outline", "search", "images" or "git"
-  outlineScope: "file", // the outline of the open "file", or of the whole "document"
-  statusLine: true, // problems, line and column, words and page along the bottom
-  hoverInfo: true, // say what the thing under the pointer is
-  showTextFiles: true, // list bibliographies, data and notes with the Typst files
-  thumbSize: "m", // the images' thumbnails: "s", "m" or "l"
-  gitNewProjects: true, // track new projects with Git
-  gitMedia: "git", // how they keep media: "git", "lfs" or "local"
-  gitAutoFetch: true, // look for new commits on the server now and then
-  shortcuts: {}, // the changed ones, by command: { "file.save": ["Mod+S"] }
-  uiVersion: UI_VERSION,
-};
-
-function loadSettings() {
-  try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return structuredClone(DEFAULT_SETTINGS);
-    const stored = JSON.parse(raw);
-    const s = { ...structuredClone(DEFAULT_SETTINGS), ...stored };
-    // Move settings still at an old default to the new one, once; picking the
-    // old one again afterwards sticks.
-    if (!(stored.uiVersion >= UI_VERSION)) {
-      if (s.theme === "carbon" || (s.theme === "mariana" && !(stored.uiVersion >= 2))) {
-        s.theme = DEFAULT_SETTINGS.theme;
-      }
-      if (s.fontFamily === "ui-monospace, 'SF Mono', Menlo, monospace") {
-        s.fontFamily = DEFAULT_SETTINGS.fontFamily;
-      }
-      s.uiVersion = UI_VERSION;
-      saveSettings(s);
-    }
-    return s;
-  } catch {
-    return structuredClone(DEFAULT_SETTINGS);
-  }
-}
-
-function saveSettings(s) {
-  try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
-  } catch {}
-}
-
 const settings = loadSettings();
 
 /* =====================================================================
@@ -182,6 +134,8 @@ const project = {
   files: [], // list of DirEntryInfo from the engine
   collapsed: new Set(), // collapsed folder rel-paths in the tree
   cursors: {}, // where the cursor was in files opened before, by path
+  fonts: [], // font files among them, which the document can use
+  options: projectOptions(), // see ProjectOptions in engine/src/typst_world.rs
   entry: null, // the main file the preview compiles ("folder" only)
   missingEntry: null, // the main file, while the branch that's out hasn't got it
 };
@@ -293,7 +247,8 @@ function handleEdit(update) {
     arrange.mapChanges(activePath, update.changes);
   }
   updateStatus();
-  scheduleCompile();
+  if (reload) scheduleCompile();
+  else compileEdit();
   scheduleOutline();
   searchPanel.refresh();
   if (!reload) scheduleAutosave();
@@ -309,7 +264,7 @@ const language = createLanguage({
 function editorOptions() {
   return {
     settings,
-    complete: language.complete,
+    complete: [language.complete, snippetSource(() => settings.snippets)],
     extensions: [language.hover, ctrlClick],
     onCursor() {
       scheduleCursorSync();
@@ -350,34 +305,52 @@ function applyEditorSettings() {
    Settings → DOM
    --------------------------------------------------------------------- */
 
+const lightSystem = matchMedia("(prefers-color-scheme: light)");
+
+/** The setting that says which theme shows now. */
+const themeKey = () =>
+  !settings.matchSystem ? "theme" : lightSystem.matches ? "lightTheme" : "darkTheme";
+
 function applySettings() {
   const root = document.documentElement;
   root.style.setProperty("--ed-font", settings.fontFamily);
-  // JetBrains Mono joins "==" and "===" into one shape, which hides the level
-  // of a heading. Other fonts keep the ligatures they're picked for.
-  const plain = settings.fontFamily.startsWith("'JetBrains Mono'");
-  root.style.setProperty("--ed-ligatures", plain ? "none" : "normal");
+  root.style.setProperty("--ed-ligatures", settings.ligatures ? "normal" : "none");
   root.style.setProperty("--ed-size", `${settings.fontSize}px`);
   root.style.setProperty("--ed-line", (settings.lineHeight / 10).toFixed(2));
+  const limited = settings.wordWrap && settings.textWidth > 0;
+  root.style.setProperty("--ed-width", limited ? `${settings.textWidth}ch` : "none");
+  root.style.setProperty("--sidebar-w", `${settings.sidebarWidth}px`);
+  setWindowZoom(settings.uiScale / 100);
 
-  if (!Object.hasOwn(THEMES, settings.theme)) settings.theme = DEFAULT_SETTINGS.theme;
-  for (const t of Object.keys(THEMES)) document.body.classList.remove(`theme-${t}`);
-  document.body.classList.add(`theme-${settings.theme}`);
+  for (const key of ["theme", "lightTheme", "darkTheme"]) {
+    if (!Object.hasOwn(THEMES, settings[key])) settings[key] = DEFAULT_SETTINGS[key];
+  }
+  const theme = settings[themeKey()];
+  for (const t of Object.keys(THEMES)) document.body.classList.toggle(`theme-${t}`, t === theme);
+  const dark = settings.pageColors === "dark" && !isLightTheme(theme);
+  document.body.classList.toggle("dark-pages", dark || settings.pageColors === "always");
 }
 
 applySettings();
+lightSystem.addEventListener("change", applySettings);
 
 const settingsMenu = createSettingsMenu({
   settings,
   defaults: DEFAULT_SETTINGS,
   git: { call: gitCall, askIdentity },
   shortcuts: () => commands,
+  actions: { exportSettings, importSettings },
+  project: {
+    project: () => project.id && { name: projectName(), options: project.options },
+    pickFolder: () => open({ multiple: false, directory: true }),
+    change(options) {
+      project.options = options;
+      saveProjectState();
+      scheduleCompile();
+    },
+  },
   onChange(key) {
-    applySettings();
-    applyEditorSettings();
-    applyStatusLine();
-    renderFileTree();
-    saveSettings(settings);
+    settingsChanged();
     if (key === "gitAutoFetch") git.refreshSoon();
     if (key !== "autosave") return;
     // Turning autosave on saves what's unsaved already.
@@ -385,6 +358,52 @@ const settingsMenu = createSettingsMenu({
     else if (dirty) scheduleAutosave();
   },
 });
+
+/** Brings everything in line with the settings, and keeps them. */
+function settingsChanged() {
+  applySettings();
+  applyEditorSettings();
+  applyStatusLine();
+  renderFileTree();
+  saveSettings(settings);
+  // What was waiting for a pause or a save may not have to any more.
+  if (previewBehind) compileEdit();
+}
+
+const SETTINGS_FILES = [{ name: "Galley settings", extensions: ["json"] }];
+
+async function exportSettings() {
+  const path = await save({ defaultPath: "galley-settings.json", filters: SETTINGS_FILES });
+  if (!path) return;
+  try {
+    await invoke("write_file_text", { path, content: settingsFile(settings) });
+  } catch (e) {
+    alertError("Couldn't write the settings.", e);
+  }
+}
+
+async function importSettings() {
+  const path = await open({ multiple: false, filters: SETTINGS_FILES });
+  if (!path) return;
+  let next;
+  try {
+    next = readSettingsFile(await invoke("read_file_text", { path }), settings);
+  } catch (e) {
+    alertError(`Couldn't read ${fileName(path)}.`, e);
+    return;
+  }
+  const sure = await ask({
+    message: `Use the settings in ${fileName(path)}?`,
+    detail: "They replace the ones you have, shortcuts and snippets included.",
+    confirm: "Use Them",
+    cancel: "Cancel",
+  });
+  if (!sure) return;
+  commands.replaceKeys(next.shortcuts);
+  Object.assign(settings, next, { shortcuts: settings.shortcuts });
+  settingsChanged();
+  settingsMenu.refresh();
+}
 
 function openSettings(page) {
   exporting.toggle(false);
@@ -406,6 +425,11 @@ function dirName(p) {
 
 function isInside(path, dir) {
   return path.startsWith(dir.replace(/[\\/]$/, "") + "/") || path.startsWith(dir + "\\");
+}
+
+/** What a project asks of Typst, from what was `stored` for it. */
+function projectOptions({ inputs, fontFolders } = {}) {
+  return { inputs: inputs ?? {}, fontFolders: fontFolders ?? [] };
 }
 
 function projectName() {
@@ -619,7 +643,9 @@ async function triggerCompile() {
     needsRecompile = true;
     return;
   }
+  clearTimeout(pauseTimer);
   compiling = true;
+  previewBehind = false;
   statusEl.classList.add("working");
   try {
     await compile();
@@ -628,12 +654,62 @@ async function triggerCompile() {
     statusEl.classList.remove("working");
     scheduleCounts();
     scheduleDocumentOutline();
-    if (needsRecompile) {
+    // Whoever has a question about the text goes before the next compile,
+    // which can take a while in a long document.
+    if (textWaiters.size) sendText();
+    else if (needsRecompile) {
       needsRecompile = false;
       queueMicrotask(triggerCompile);
     } else if (cursorSyncPending) {
       syncPreviewToCursor();
     }
+  }
+}
+
+// After typing, the preview follows at once, once there's a pause, or only
+// when the file is saved.
+const PAUSE = 800;
+let pauseTimer = null;
+
+function compileEdit() {
+  if (settings.previewUpdate === "typing") return scheduleCompile();
+  previewBehind = true;
+  clearTimeout(pauseTimer);
+  if (settings.previewUpdate === "pause") pauseTimer = setTimeout(scheduleCompile, PAUSE);
+  scheduleCounts();
+}
+
+// Whether edits are waiting to be compiled on purpose.
+let previewBehind = false;
+
+// Those waiting for the engine to have the text as it is in the editor, each a
+// function to call with whether it does.
+const textWaiters = new Set();
+
+const tellTextWaiters = () => {
+  for (const tell of [...textWaiters]) tell(!hasUnsentEdits());
+};
+
+/** Gives the engine what's been typed, to compile later. */
+async function sendText() {
+  if (compiling) return; // once that's done
+  compiling = true;
+  try {
+    if (hasUnsentEdits()) {
+      previewCurrent = false;
+      previewBehind = true;
+      await exchange({ textOnly: true });
+    }
+  } catch (e) {
+    console.warn("sending the text failed:", e);
+    for (const sync of syncByFile.values()) sync.hash = null;
+  } finally {
+    compiling = false;
+    tellTextWaiters();
+    if (needsRecompile) {
+      needsRecompile = false;
+      scheduleCompile(); // after what was waited for has been asked
+    } else if (cursorSyncPending) syncPreviewToCursor();
   }
 }
 
@@ -693,25 +769,37 @@ function applyHashes(result) {
   }
 }
 
+/**
+ * Sends the open files' edits and compiles, or not with `textOnly`. Resolves to
+ * the engine's result, or null when another project was opened meanwhile.
+ */
+async function exchange({ textOnly = false } = {}) {
+  const started = session;
+  let result;
+  // A second time in full, if patches turned out not to fit.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    result = await invoke("compile_typst", {
+      session,
+      root: compileRoot(),
+      entry: previewTarget(),
+      files: collectFileUpdates(),
+      options: { ...project.options, fonts: project.fonts },
+      textOnly,
+    });
+    if (started !== session) return null;
+    applyHashes(result);
+    if (!result.resync.length) break;
+  }
+  return result;
+}
+
 async function compile() {
   const target = previewTarget();
   const started = session;
-  const request = () => ({
-    session,
-    root: compileRoot(),
-    entry: target,
-    files: collectFileUpdates(),
-  });
   let result;
   try {
-    result = await invoke("compile_typst", request());
-    if (started !== session) return; // a different project opened meanwhile
-    applyHashes(result);
-    if (result.resync.length) {
-      result = await invoke("compile_typst", request());
-      if (started !== session) return;
-      applyHashes(result);
-    }
+    result = await exchange();
+    if (!result) return;
   } catch (e) {
     if (started !== session) return;
     // The engine may or may not have taken the edits; start from full text.
@@ -981,6 +1069,7 @@ let cursorSyncGeneration = 0;
 
 function scheduleCursorSync() {
   clearTimeout(cursorSyncTimer);
+  if (!settings.followCursor) return;
   cursorSyncTimer = setTimeout(() => {
     cursorSyncPending = true;
     syncPreviewToCursor();
@@ -1004,7 +1093,7 @@ async function syncPreviewToCursor() {
     return;
   }
   // Retried when the compile in progress (or about to start) finishes.
-  if (compiling || compileTimer || !getSyncState().pending.empty) return;
+  if (compiling || compileTimer || previewBehind || !getSyncState().pending.empty) return;
   if (previewedPath !== previewTarget()) return;
   cursorSyncPending = false;
   const path = activePath;
@@ -1134,6 +1223,7 @@ function flushProjectState() {
         fit: fits.single,
         spreadFit: fits.spread,
         exported: exporting.last,
+        options: project.options,
       },
     })
     .catch((e) => console.warn("saving project state failed:", e));
@@ -1173,6 +1263,8 @@ function resetWorkspace() {
   entrySources = null;
   previewedPath = undefined;
   previewCurrent = false;
+  previewBehind = false;
+  clearTimeout(pauseTimer);
   usedImages = new Set();
   places.clear();
   searchPanel.clear();
@@ -1191,6 +1283,8 @@ function resetWorkspace() {
     files: [],
     collapsed: new Set(),
     cursors: {},
+    fonts: [],
+    options: projectOptions(),
     entry: null,
     missingEntry: null,
   });
@@ -1233,13 +1327,19 @@ function pickInitialFile(files) {
   return anyTyp ? anyTyp.path : null;
 }
 
+function setProjectFiles(files) {
+  project.files = files;
+  const fonts = files.filter((f) => !f.is_dir && /\.(ttf|otf|ttc|otc)$/i.test(f.name));
+  project.fonts = fonts.map(({ path, modified }) => ({ path, modified }));
+}
+
 async function refreshProjectFiles() {
   if (project.kind !== "folder") return;
   try {
-    project.files = await invoke("list_project_files", { root: project.root });
+    setProjectFiles(await invoke("list_project_files", { root: project.root }));
   } catch (e) {
     setError("List failed: " + e);
-    project.files = [];
+    setProjectFiles([]);
   }
   renderFileTree();
   showProjectImages();
@@ -1290,9 +1390,10 @@ async function openFolderProject(root, preferredActive = null, { quiet = false }
   project.kind = "folder";
   project.id = root;
   project.root = root;
-  project.files = files;
+  setProjectFiles(files);
   project.collapsed = new Set(record.state?.collapsed ?? []);
   project.cursors = record.state?.cursors ?? {};
+  project.options = projectOptions(record.state?.options);
   project.entry = has(record.entry) ? record.entry : pickInitialFile(files);
   restoreViewState(record.state);
   watch(root);
@@ -1339,6 +1440,7 @@ async function openLoneFile(path, { quiet = false } = {}) {
   project.kind = "file";
   project.id = path;
   project.cursors = record.state?.cursors ?? {};
+  project.options = projectOptions(record.state?.options);
   const buf = addBuffer(path, content);
   view.setState(buf.state);
   applyEditorSettings();
@@ -1650,6 +1752,7 @@ async function saveBuffer(path) {
         dirty = false;
         buf2.dirty = false;
         updateStatus();
+        if (previewBehind) triggerCompile();
       }
     } else if (buf2.state.doc.toString() === content) {
       buf2.dirty = false;
@@ -1940,11 +2043,20 @@ async function pickProject() {
    Export
    --------------------------------------------------------------------- */
 
+/** What's exported is the last compile, so everything typed has to be in it. */
+async function exportReady() {
+  if (previewBehind || hasUnsentEdits()) scheduleCompile();
+  const until = performance.now() + 30_000;
+  while ((compiling || compileTimer || needsRecompile) && performance.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 const exporting = createExport({
   popover: (options) => makePopover(exportPanel, exportBtn, options),
   pageCount: () => pageHashByIndex.length,
   source: () => previewedPath ?? activePath,
-  ready: () => engineCaughtUp(30_000),
+  ready: exportReady,
   status(text, { working = false } = {}) {
     if (!working) return flashStatus(text);
     clearTimeout(flashStatus.timer);
@@ -2600,6 +2712,33 @@ function applySidebarVisibility() {
   sidebarToggleBtn.classList.toggle("is-active", settings.sidebarVisible);
 }
 
+// Dragging the sidebar's edge makes it wider or narrower; a double click puts
+// it back.
+const sidebarResizerEl = document.getElementById("sidebar-resizer");
+sidebarResizerEl.addEventListener("pointerdown", (e) => {
+  const start = settings.sidebarWidth - e.clientX;
+  const [least, most] = LIMITS.sidebarWidth;
+  const drag = new AbortController();
+  const end = () => {
+    drag.abort();
+    sidebarResizerEl.classList.remove("dragging");
+    saveSettings(settings);
+  };
+  const move = ({ clientX }) => {
+    settings.sidebarWidth = Math.round(Math.min(most, Math.max(least, start + clientX)));
+    applySettings();
+  };
+  sidebarResizerEl.setPointerCapture(e.pointerId);
+  sidebarResizerEl.classList.add("dragging");
+  sidebarResizerEl.addEventListener("pointermove", move, { signal: drag.signal });
+  sidebarResizerEl.addEventListener("lostpointercapture", end, { signal: drag.signal });
+});
+sidebarResizerEl.addEventListener("dblclick", () => {
+  settings.sidebarWidth = DEFAULT_SETTINGS.sidebarWidth;
+  applySettings();
+  saveSettings(settings);
+});
+
 function toggleSidebar(on = !settings.sidebarVisible) {
   settings.sidebarVisible = on;
   applySidebarVisibility();
@@ -2896,16 +3035,21 @@ const hasUnsentEdits = () =>
 
 /**
  * Waits up to `patience` ms for the engine to have the text the editor shows,
- * whether or not it compiled. Resolves to whether it does.
+ * whether or not it's compiled. Resolves to whether it does.
  */
-async function engineCaughtUp(patience) {
-  const until = performance.now() + patience;
-  const has = () => !compiling && !compileTimer && !needsRecompile && !hasUnsentEdits();
-  while (project.kind && !has()) {
-    if (performance.now() > until) return false;
-    await new Promise((resolve) => setTimeout(resolve, 15));
-  }
-  return Boolean(project.kind);
+function engineCaughtUp(patience) {
+  if (!project.kind) return Promise.resolve(false);
+  if (!compiling && !hasUnsentEdits()) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const tell = (has) => {
+      clearTimeout(timer);
+      textWaiters.delete(tell);
+      resolve(has && Boolean(project.kind));
+    };
+    const timer = setTimeout(tell, patience, false);
+    textWaiters.add(tell);
+    sendText();
+  });
 }
 
 /** Whether the engine has compiled exactly what the editor shows. */
@@ -2922,7 +3066,7 @@ async function engineReady(timeout = 4000) {
   const until = performance.now() + timeout;
   while (!engineInSync()) {
     const idle = !compiling && !compileTimer && !needsRecompile;
-    if (idle && !hasUnsentEdits() && !previewCurrent) {
+    if (idle && !hasUnsentEdits() && !previewCurrent && !previewBehind) {
       flashStatus("Fix the compile error first, then try again.");
       return false;
     }
@@ -3256,9 +3400,10 @@ async function pickCommand() {
 }
 
 async function pickTheme() {
-  const before = settings.theme;
+  const key = themeKey();
+  const before = settings[key];
   const show = (theme) => {
-    settings.theme = theme;
+    settings[key] = theme;
     applySettings();
   };
   const theme = await quickPick({
@@ -3409,7 +3554,7 @@ async function migrateLegacyProject() {
     if (launch && (await openFolderProject(launch.root, launch.file))) return;
     const legacy = await migrateLegacyProject();
     const last = legacy ? { kind: "folder", id: legacy } : await projects.session();
-    if (last) {
+    if (last && settings.restoreSession) {
       const opened =
         last.kind === "file"
           ? await openLoneFile(last.id, { quiet: true })

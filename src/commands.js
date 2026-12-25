@@ -158,6 +158,13 @@ export function createCommands({ overrides, changed, available, typing, mac = fa
     defaultKeys: (id) => BY_ID.get(id).keys,
     isChanged: (id) => id in overrides,
     reset: (id) => setKeys(id, BY_ID.get(id).keys),
+    /** Takes `next` (like `overrides`) for all the changed shortcuts. */
+    replaceKeys(next) {
+      for (const id of Object.keys(overrides)) delete overrides[id];
+      Object.assign(overrides, next);
+      byKeys = null;
+      changed();
+    },
     /** Hands every shortcut pressed to `callback` instead of running it; null to stop. */
     record: (callback) => (recorder = callback),
     /** The commands that do something. */

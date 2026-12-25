@@ -353,12 +353,12 @@ ipcMain.handle("galley:close-window", (event) => {
 
 // Tints the window controls drawn over the title bar to match the theme.
 // Not every platform has an overlay to tint (macOS draws its own).
-ipcMain.on("galley:title-bar", (event, { color, symbolColor } = {}) => {
+ipcMain.on("galley:title-bar", (event, { color, symbolColor, zoom = 1 } = {}) => {
   try {
     BrowserWindow.fromWebContents(event.sender)?.setTitleBarOverlay({
       color,
       symbolColor,
-      height: 44,
+      height: Math.round(44 * zoom),
     });
   } catch {}
 });

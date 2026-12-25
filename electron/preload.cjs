@@ -9,6 +9,12 @@ async function call(channel, ...args) {
   return result.value;
 }
 
+// The window buttons are drawn over the title bar, so they're in its colors, and
+// as high as it is at the window's zoom.
+let titleBarColors = {};
+const updateTitleBar = () =>
+  ipcRenderer.send("galley:title-bar", { ...titleBarColors, zoom: webFrame.getZoomFactor() });
+
 contextBridge.exposeInMainWorld("galley", {
   invoke: (command, args) => call("galley:invoke", command, args),
   open: (options) => ipcRenderer.invoke("galley:open", options),
@@ -31,8 +37,15 @@ contextBridge.exposeInMainWorld("galley", {
   onOpenRequest: (callback) => ipcRenderer.on("galley:open", (_event, target) => callback(target)),
   onCloseRequested: (callback) => ipcRenderer.on("galley:close-requested", () => callback()),
   closeWindow: () => ipcRenderer.invoke("galley:close-window"),
-  setTitleBarColors: (colors) => ipcRenderer.send("galley:title-bar", colors),
-  setZoom: (factor) => webFrame.setZoomFactor(factor),
+  setTitleBarColors(colors) {
+    titleBarColors = colors;
+    updateTitleBar();
+  },
+  setZoom(factor) {
+    if (Math.abs(webFrame.getZoomFactor() - factor) < 0.001) return;
+    webFrame.setZoomFactor(factor);
+    updateTitleBar();
+  },
   // Where a dropped file is on disk (Electron no longer puts it on `File`).
   pathForFile: (file) => webUtils.getPathForFile(file),
 });

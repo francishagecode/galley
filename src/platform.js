@@ -63,7 +63,7 @@ export const onCloseRequested = (callback) => window.galley.onCloseRequested(cal
 export const closeWindow = () => window.galley.closeWindow();
 
 /** Scales the whole window; 1 is the normal size. */
-export const setZoom = (factor) => window.galley.setZoom(factor);
+export const setWindowZoom = (factor) => window.galley.setZoom(factor);
 
 /** Opens a web or mail address outside Galley. */
 export const openExternal = (url) => window.open(url, "_blank", "noopener");

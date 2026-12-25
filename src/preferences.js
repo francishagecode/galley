@@ -1,0 +1,187 @@
+// Galley's settings: what there is, what they are to begin with, and which
+// values make sense. They're kept in localStorage, and can be written to a file
+// and read back, so what's read may have been written by hand, or by an older
+// or newer Galley.
+
+const STORAGE_KEY = "galley.settings.v2";
+
+// Bumped by UI changes that migrate saved settings. 2: Carbon replaced Mariana
+// as the default theme. 3: Midnight replaced Carbon, and JetBrains Mono the
+// system's monospace font.
+const UI_VERSION = 3;
+
+export const DEFAULT_SETTINGS = {
+  // Text
+  fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+  fontSize: 14, // px
+  lineHeight: 16, // tenths -> 1.6
+  ligatures: false, // "==" and the like as one shape
+  // Lines
+  tabSize: 2,
+  wordWrap: true,
+  textWidth: 0, // the widest a line gets, in characters; 0 for as wide as the pane
+  lineNumbers: true,
+  activeLine: true, // the cursor's is marked
+  folding: true,
+  scrollPastEnd: true,
+  typewriter: false, // keep the cursor's line in the middle
+  // Typing
+  suggestWhileTyping: true,
+  hoverInfo: true, // say what the thing under the pointer is
+  closeBrackets: true,
+  continueLists: true,
+  snippets: [], // the user's own: { name, text }
+  // Preview
+  previewUpdate: "typing", // when it follows edits: while "typing", after a "pause", or on "save"
+  followCursor: true, // it scrolls to what's being written
+  pageColors: "paper", // "paper" as they are, "dark" in dark themes, or "always" dark
+  // Window
+  theme: "midnight",
+  matchSystem: false, // one of the next two instead, by the system's setting
+  lightTheme: "paper",
+  darkTheme: "midnight",
+  uiScale: 100, // %
+  statusLine: true, // problems, line and column, words and page along the bottom
+  showTextFiles: true, // list bibliographies, data and notes with the Typst files
+  sidebarVisible: true,
+  sidebarWidth: 256, // px
+  sidebarTab: "outline", // its lower section: "outline", "search", "images" or "git"
+  outlineScope: "file", // the outline of the open "file", or of the whole "document"
+  thumbSize: "m", // the images' thumbnails: "s", "m" or "l"
+  // Files
+  restoreSession: true, // open the last project at startup
+  autosave: true,
+  autosaveDelay: 1000, // ms of idle before autosave fires
+  // Git
+  gitNewProjects: true, // track new projects with Git
+  gitMedia: "git", // how they keep media: "git", "lfs" or "local"
+  gitAutoFetch: true, // look for new commits on the server now and then
+
+  shortcuts: {}, // the changed ones, by command: { "file.save": ["Mod+S"] }
+  uiVersion: UI_VERSION,
+};
+
+/** The least and most of the settings that are numbers. */
+export const LIMITS = {
+  fontSize: [8, 32],
+  lineHeight: [10, 26],
+  tabSize: [1, 8],
+  textWidth: [0, 200],
+  autosaveDelay: [500, 10_000],
+  uiScale: [70, 160],
+  sidebarWidth: [190, 520],
+};
+
+/** What the settings with a few choices can be. Themes are checked where they're used. */
+const CHOICES = {
+  previewUpdate: ["typing", "pause", "save"],
+  pageColors: ["paper", "dark", "always"],
+  sidebarTab: ["outline", "search", "images", "git"],
+  outlineScope: ["file", "document"],
+  thumbSize: ["s", "m", "l"],
+  gitMedia: ["git", "lfs", "local"],
+};
+
+const CHECKS = {
+  snippets: (value) =>
+    Array.isArray(value)
+      ? value
+          .filter((it) => typeof it?.name === "string" && typeof it?.text === "string")
+          .map(({ name, text }) => ({ name, text }))
+      : null,
+  shortcuts: (value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.entries(value).filter(
+            ([, keys]) => Array.isArray(keys) && keys.every((k) => typeof k === "string"),
+          ),
+        )
+      : null,
+};
+
+/** A setting's `value` if it makes sense, or null. */
+function checked(key, value) {
+  if (CHECKS[key]) return CHECKS[key](value);
+  if (typeof value !== typeof DEFAULT_SETTINGS[key]) return null;
+  if (LIMITS[key]) {
+    const [least, most] = LIMITS[key];
+    return Number.isFinite(value) ? Math.min(most, Math.max(least, value)) : null;
+  }
+  return CHOICES[key] && !CHOICES[key].includes(value) ? null : value;
+}
+
+/**
+ * All the settings, from what was `stored`: what's missing or makes no sense is
+ * as it comes, and what's unknown is left out.
+ */
+export function completeSettings(stored) {
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  if (!stored || typeof stored !== "object") return settings;
+  for (const key of Object.keys(settings)) {
+    if (Object.hasOwn(stored, key)) settings[key] = checked(key, stored[key]) ?? settings[key];
+  }
+  // Move settings still at an old default to the new one, once; picking the
+  // old one again afterwards sticks.
+  if (!(stored.uiVersion >= UI_VERSION)) {
+    const { theme, fontFamily } = stored;
+    if (theme === "carbon" || (theme === "mariana" && !(stored.uiVersion >= 2))) {
+      settings.theme = DEFAULT_SETTINGS.theme;
+    }
+    if (fontFamily === "ui-monospace, 'SF Mono', Menlo, monospace") {
+      settings.fontFamily = DEFAULT_SETTINGS.fontFamily;
+    }
+  }
+  settings.uiVersion = UI_VERSION;
+  return settings;
+}
+
+export function loadSettings() {
+  try {
+    return completeSettings(JSON.parse(localStorage.getItem(STORAGE_KEY)));
+  } catch {
+    return completeSettings(null);
+  }
+}
+
+export function saveSettings(settings) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  } catch {}
+}
+
+// Where the window is and how it's divided belong to this computer.
+const LOCAL = ["sidebarVisible", "sidebarWidth", "sidebarTab", "outlineScope", "uiVersion"];
+
+/** The settings that were changed, as the text of a file. */
+export function settingsFile(settings) {
+  const changed = Object.entries(settings).filter(
+    ([key, value]) =>
+      !LOCAL.includes(key) && JSON.stringify(value) !== JSON.stringify(DEFAULT_SETTINGS[key]),
+  );
+  return `${JSON.stringify({ galley: "settings", ...Object.fromEntries(changed) }, null, 2)}\n`;
+}
+
+/**
+ * The settings in a file's `text`, those it doesn't have being as they come, and
+ * the ones about this computer's window as in `current`. Throws if it isn't one.
+ */
+export function readSettingsFile(text, current) {
+  let stored;
+  try {
+    stored = JSON.parse(text);
+  } catch {
+    throw new Error("It isn't a settings file.");
+  }
+  if (stored?.galley !== "settings") throw new Error("It isn't a file of Galley's settings.");
+  const kept = Object.fromEntries(LOCAL.map((key) => [key, current[key]]));
+  return completeSettings({ ...stored, ...kept });
+}
+
+/** A `font-family` for the font called `name`, with fallbacks. */
+export function fontFamilyOf(name) {
+  const clean = name.replace(/["'\\;{}<>]/g, "").trim();
+  return clean ? `'${clean}', ui-monospace, monospace` : DEFAULT_SETTINGS.fontFamily;
+}
+
+/** The first font of a `font-family`, for a field to type it in. */
+export const fontNameOf = (family) => family.split(",")[0].replace(/['"]/g, "").trim();

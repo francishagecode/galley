@@ -6,6 +6,8 @@ import { isMac } from "./chrome.js";
 import { h } from "./dom.js";
 import { formatKeys, isShortcut } from "./keys.js";
 import { ask } from "./platform.js";
+import { fontFamilyOf, fontNameOf, LIMITS } from "./preferences.js";
+import { buildProject, buildSnippets } from "./settings-pages.js";
 
 /** Themes by the name of their class in styles.css (`theme-<name>`). */
 export const THEMES = {
@@ -17,6 +19,7 @@ export const THEMES = {
   paper: "Paper",
   solar: "Solar",
 };
+export const isLightTheme = (theme) => theme === "paper" || theme === "solar";
 
 const FONTS = {
   "'JetBrains Mono', ui-monospace, monospace": "JetBrains Mono",
@@ -37,6 +40,12 @@ const ICONS = {
     '<svg viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 1 10-10c0 2.8-2.2 4-4 4h-2.3a1.7 1.7 0 0 0-1.3 2.8c.9 1.1.2 3.2-2.4 3.2Z"/><path d="M13.5 6.5h.01M17.5 10.5h.01M8.5 7.5h.01M6.5 12.5h.01"/></svg>',
   keyboard:
     '<svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M9 15h6"/></svg>',
+  preview:
+    '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
+  snippets:
+    '<svg viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2 2 2 0 0 0-2 2v5a2 2 0 0 1-2 2h-1"/></svg>',
+  project:
+    '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>',
   git: '<svg viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
   chevron: '<svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
@@ -47,11 +56,23 @@ const ICONS = {
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
 };
 
+const number = (key, { scale = 1, step = 1, ...row }) => ({
+  key,
+  control: "number",
+  scale,
+  step,
+  min: LIMITS[key][0] / scale,
+  max: LIMITS[key][1] / scale,
+  ...row,
+});
+
 // Each row changes the setting named `key`. Numbers show as `value / scale`,
-// with `min`, `max` and `step` as shown. A row whose `needs` setting is off is
-// disabled. A row with `git` instead of a `key` isn't a setting of Galley's: it
-// shows something kept elsewhere (see GIT_CONTROLS). A page with `build` instead
-// of `sections` makes its own content (see SHORTCUTS).
+// with `min`, `max` and `step` as shown. A row whose `needs` setting is off, or
+// whose `unless` setting is on, is disabled. A row with `git` instead of a `key`
+// isn't a setting of Galley's: it shows something kept elsewhere (see
+// GIT_CONTROLS), and one with `actions` has buttons (see createSettingsMenu). A
+// page with `build` instead of `sections` makes its own content, which `about`
+// says for the search.
 const PAGES = [
   {
     id: "general",
@@ -66,16 +87,50 @@ const PAGES = [
             description: "Save files on their own, shortly after you stop typing.",
             control: "switch",
           },
-          {
-            key: "autosaveDelay",
+          number("autosaveDelay", {
             title: "Autosave delay",
             description: "How long to wait after the last edit, in seconds.",
-            control: "number",
             scale: 1000,
-            min: 0.5,
-            max: 5,
             step: 0.5,
             needs: "autosave",
+          }),
+        ],
+      },
+      {
+        title: "Starting",
+        rows: [
+          {
+            key: "restoreSession",
+            title: "Open the last project",
+            description: "Go on where you left off, rather than with the list of projects.",
+            control: "switch",
+          },
+        ],
+      },
+      {
+        title: "Window",
+        rows: [
+          {
+            key: "showTextFiles",
+            title: "List other text files",
+            description: "Bibliographies, data and notes, along with the Typst files.",
+            control: "switch",
+          },
+          {
+            key: "statusLine",
+            title: "Status line",
+            description: "Problems, line and column, words and page, along the bottom.",
+            control: "switch",
+          },
+        ],
+      },
+      {
+        title: "These settings",
+        rows: [
+          {
+            title: "Take them with you",
+            description: "Write what you've changed to a file, or read it on another computer.",
+            actions: { exportSettings: "Export…", importSettings: "Import…" },
           },
         ],
       },
@@ -92,47 +147,142 @@ const PAGES = [
             key: "fontFamily",
             title: "Font",
             description: "Fonts that aren't installed fall back to the system's.",
-            control: "select",
-            options: FONTS,
+            control: "font",
           },
-          {
-            key: "fontSize",
-            title: "Font size",
-            description: "In pixels.",
-            control: "number",
-            min: 10,
-            max: 24,
-            step: 1,
-          },
-          {
-            key: "lineHeight",
+          number("fontSize", { title: "Font size", description: "In pixels." }),
+          number("lineHeight", {
             title: "Line height",
             description: "As a multiple of the font size.",
-            control: "number",
             scale: 10,
-            min: 1.2,
-            max: 2.2,
             step: 0.1,
+          }),
+          {
+            key: "ligatures",
+            title: "Ligatures",
+            description: "Join characters like == and => into one shape, if the font can.",
+            control: "switch",
           },
         ],
       },
       {
-        title: "Layout",
+        title: "Lines",
         rows: [
           {
-            key: "tabSize",
+            key: "wordWrap",
+            title: "Wrap long lines",
+            description: "Rather than scroll sideways.",
+            control: "switch",
+          },
+          number("textWidth", {
+            title: "Widest line",
+            description: "In characters, with the text in the middle. 0 uses the whole pane.",
+            step: 5,
+            needs: "wordWrap",
+          }),
+          number("tabSize", {
             title: "Tab size",
             description: "How many spaces each level of indentation takes.",
-            control: "number",
-            min: 2,
-            max: 8,
-            step: 1,
-          },
+          }),
           {
             key: "lineNumbers",
             title: "Line numbers",
             description: "Number the lines beside the text.",
             control: "switch",
+          },
+          {
+            key: "activeLine",
+            title: "Mark the cursor's line",
+            description: "Shade the line that's being written.",
+            control: "switch",
+          },
+          {
+            key: "folding",
+            title: "Folding arrows",
+            description: "To fold sections and blocks away, beside the text.",
+            control: "switch",
+          },
+        ],
+      },
+      {
+        title: "Scrolling",
+        rows: [
+          {
+            key: "scrollPastEnd",
+            title: "Scroll past the end",
+            description: "Until the last line is at the top.",
+            control: "switch",
+          },
+          {
+            key: "typewriter",
+            title: "Keep the cursor in the middle",
+            description: "The text moves rather than the line that's being written.",
+            control: "switch",
+          },
+        ],
+      },
+      {
+        title: "Typing",
+        rows: [
+          {
+            key: "suggestWhileTyping",
+            title: "Suggest while typing",
+            description: "Otherwise only when asked, with Ctrl+Space.",
+            control: "switch",
+          },
+          {
+            key: "hoverInfo",
+            title: "Explain what's under the pointer",
+            description: "Values, functions and fonts, in a box beside them.",
+            control: "switch",
+          },
+          {
+            key: "closeBrackets",
+            title: "Close brackets and quotes",
+            description: "And put them around what's selected.",
+            control: "switch",
+          },
+          {
+            key: "continueLists",
+            title: "Continue lists",
+            description: "Enter in a list starts the next item.",
+            control: "switch",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: "preview",
+    label: "Preview",
+    sections: [
+      {
+        title: "Following the text",
+        rows: [
+          {
+            key: "previewUpdate",
+            title: "Update",
+            description: "A long document may be calmer to write with after a pause.",
+            control: "select",
+            options: { typing: "While typing", pause: "After a pause", save: "When saving" },
+          },
+          {
+            key: "followCursor",
+            title: "Follow the cursor",
+            description: "Scroll the preview to what's being written.",
+            control: "switch",
+          },
+        ],
+      },
+      {
+        title: "Pages",
+        rows: [
+          {
+            key: "pageColors",
+            title: "Colors",
+            description:
+              "Dark pages are easier on the eyes at night. Pictures look inverted too, and exports stay as they are.",
+            control: "select",
+            options: { paper: "As they are", dark: "Dark in dark themes", always: "Always dark" },
           },
         ],
       },
@@ -150,12 +300,62 @@ const PAGES = [
             title: "Theme",
             description: "Colors the whole window, including syntax highlighting.",
             control: "themes",
+            unless: "matchSystem",
           },
+          {
+            key: "matchSystem",
+            title: "Match the system",
+            description: "Go light and dark along with the rest of the computer.",
+            control: "switch",
+          },
+          {
+            key: "lightTheme",
+            title: "When it's light",
+            description: "The theme to use then.",
+            control: "select",
+            options: THEMES,
+            needs: "matchSystem",
+          },
+          {
+            key: "darkTheme",
+            title: "When it's dark",
+            description: "The theme to use then.",
+            control: "select",
+            options: THEMES,
+            needs: "matchSystem",
+          },
+        ],
+      },
+      {
+        title: "Size",
+        rows: [
+          number("uiScale", {
+            title: "Scale",
+            description: "Of everything in the window, in percent.",
+            step: 5,
+          }),
         ],
       },
     ],
   },
-  { id: "keyboard", label: "Keyboard", build: buildShortcuts },
+  {
+    id: "keyboard",
+    label: "Keyboard",
+    build: buildShortcuts,
+    about: "keyboard shortcuts keys commands",
+  },
+  {
+    id: "snippets",
+    label: "Snippets",
+    build: buildSnippets,
+    about: "snippets templates own text completions",
+  },
+  {
+    id: "project",
+    label: "This Project",
+    build: buildProject,
+    about: "this project inputs sys.inputs fonts font folders",
+  },
   {
     id: "git",
     label: "Git",
@@ -252,6 +452,39 @@ const CONTROLS = {
       reflect: (value) => (el.value = value),
       setDisabled: (off) => (el.disabled = off),
       focus: () => el.focus(),
+    };
+  },
+
+  // One of FONTS, or any other by its name.
+  font(row, commit) {
+    const select = element("select", "");
+    select.setAttribute("aria-label", row.title);
+    for (const [value, label] of Object.entries(FONTS)) select.add(new Option(label, value));
+    select.add(new Option("Another…", ""));
+    const name = element("input", "settings-input", { type: "text", spellcheck: false });
+    name.setAttribute("aria-label", "Font name");
+    name.placeholder = "Name of the font";
+    select.addEventListener("change", () => {
+      name.hidden = select.value !== "";
+      if (select.value) commit(select.value);
+      else {
+        name.focus();
+        name.select();
+      }
+    });
+    name.addEventListener("change", () => commit(fontFamilyOf(name.value)));
+    const el = element("div", "settings-font");
+    el.append(select, name);
+    return {
+      el,
+      reflect(value) {
+        const listed = Object.hasOwn(FONTS, value);
+        select.value = listed ? value : "";
+        name.hidden = listed;
+        name.value = fontNameOf(value);
+      },
+      setDisabled: (off) => (select.disabled = name.disabled = off),
+      focus: () => select.focus(),
     };
   },
 
@@ -516,21 +749,44 @@ function buildShortcuts({ shortcuts }) {
     resetAll.disabled = !commands.all().some(({ id }) => commands.isChanged(id));
   }
 
-  return { el, reflect, leave: () => recording && (stop(), (note.textContent = "")) };
+  return {
+    el,
+    reflect,
+    leave: () => recording && (stop(), (note.textContent = "")),
+    /** Lists the commands that match; for the search over all pages. */
+    search(query) {
+      filter.value = query;
+      reflect();
+      return list.querySelector(".settings-row") !== null;
+    },
+  };
 }
 
 /**
  * Builds the settings screen over `settings`, which it changes in place:
  * `onChange(key)` is called after each change. `defaults` has the values the
  * reset buttons go back to. `git` is for the rows about Git (see GIT_CONTROLS),
- * and `shortcuts()` gives the commands (see commands.js) for the Keyboard page.
+ * `actions` for those with buttons, by name, and `shortcuts()` gives the commands
+ * (see commands.js) for the Keyboard page. `project` is for the page about the
+ * open one (see buildProject).
  */
-export function createSettingsMenu({ settings, defaults, onChange, git, shortcuts }) {
+export function createSettingsMenu({
+  settings,
+  defaults,
+  onChange,
+  git,
+  actions,
+  shortcuts,
+  project,
+}) {
   const dialog = element("dialog", "settings");
   dialog.setAttribute("aria-label", "Settings");
   dialog.innerHTML = `
     <div class="settings-window" tabindex="-1" autofocus>
-      <nav class="settings-nav" aria-label="Settings sections"></nav>
+      <nav class="settings-nav" aria-label="Settings sections">
+        <input type="search" class="settings-filter" placeholder="Find a setting"
+          spellcheck="false" aria-label="Find a setting">
+      </nav>
       <div class="settings-main">
         <header class="settings-header">
           <span class="settings-crumb">Settings</span>${ICONS.chevron}
@@ -545,11 +801,14 @@ export function createSettingsMenu({ settings, defaults, onChange, git, shortcut
       </div>
     </div>`;
   const navEl = dialog.querySelector(".settings-nav");
+  const findEl = navEl.querySelector(".settings-filter");
   const scrollEl = dialog.querySelector(".settings-scroll");
   const crumbEl = dialog.querySelector(".settings-crumb.is-current");
   const restoreEl = dialog.querySelector(".settings-restore");
   const reflectors = [];
   let shown = PAGES[0].id;
+
+  const found = []; // { row, el, section } for the search
 
   const isChanged = (row) => settings[row.key] !== defaults[row.key];
 
@@ -581,8 +840,28 @@ export function createSettingsMenu({ settings, defaults, onChange, git, shortcut
     );
   }
 
+  function buildActionsRow(row) {
+    return h(
+      "div",
+      { class: "settings-row" },
+      h("div", { class: "settings-row-text" }, h("h3", {}, row.title), h("p", {}, row.description)),
+      h(
+        "div",
+        { class: "settings-git" },
+        ...Object.entries(row.actions).map(([name, label]) =>
+          h(
+            "button",
+            { type: "button", class: "btn-outline sm", on: { click: () => actions[name]() } },
+            label,
+          ),
+        ),
+      ),
+    );
+  }
+
   function buildRow(row) {
     if (row.git) return buildGitRow(row);
+    if (row.actions) return buildActionsRow(row);
     const el = element("div", "settings-row");
     const text = element("div", "settings-row-text");
     const title = element("h3", "", { textContent: row.title });
@@ -604,7 +883,8 @@ export function createSettingsMenu({ settings, defaults, onChange, git, shortcut
     el.append(text, control.el);
 
     reflectors.push(() => {
-      const off = row.needs !== undefined && !settings[row.needs];
+      const off =
+        (row.needs && !settings[row.needs]) || Boolean(row.unless && settings[row.unless]);
       control.reflect(settings[row.key]);
       control.setDisabled(off);
       el.classList.toggle("is-disabled", off);
@@ -622,13 +902,24 @@ export function createSettingsMenu({ settings, defaults, onChange, git, shortcut
     const body = element("div", "settings-page");
     let custom = null;
     if (page.build) {
-      custom = page.build({ shortcuts });
+      custom = page.build({
+        shortcuts,
+        settings,
+        changed: () => onChange("snippets"),
+        ...project,
+      });
       body.append(custom.el);
     }
     for (const section of page.sections ?? []) {
       const el = element("section", "settings-section");
       const group = element("div", "settings-group");
-      group.append(...section.rows.map(buildRow));
+      for (const row of section.rows) {
+        const rowEl = buildRow(row);
+        const words = [page.label, section.title, row.title, row.description];
+        words.push(...Object.values(row.options ?? row.actions ?? {}));
+        found.push({ text: words.join(" ").toLowerCase(), el: rowEl, section: el, page: page.id });
+        group.append(rowEl);
+      }
       el.append(element("h2", "", { textContent: section.title }), group);
       body.append(el);
     }
@@ -636,7 +927,44 @@ export function createSettingsMenu({ settings, defaults, onChange, git, shortcut
     return { ...page, tab, body, custom };
   });
 
+  /** Shows only the rows that have all the words typed, of every page. */
+  function search() {
+    const query = findEl.value.trim().toLowerCase();
+    if (!query) return showPage(shown);
+    const words = query.split(/\s+/);
+    const matches = (text) => words.every((word) => text.includes(word));
+    const sections = new Set();
+    for (const { text, el, section } of found) {
+      el.hidden = !matches(text);
+      section.hidden = !(sections.has(section) || !el.hidden);
+      if (!el.hidden) sections.add(section);
+    }
+    let any = false;
+    for (const page of pages) {
+      page.custom?.leave();
+      let on = [...page.body.querySelectorAll(":scope > section")].some((el) => sections.has(el));
+      if (page.custom) {
+        page.custom.reflect();
+        on = page.custom.search?.(query) || matches(page.about);
+      }
+      page.body.hidden = !on;
+      any ||= on;
+      page.tab.classList.remove("is-active");
+      page.tab.removeAttribute("aria-current");
+    }
+    crumbEl.textContent = any ? "Search" : "Nothing found";
+    restoreEl.hidden = true;
+    scrollEl.classList.add("is-search");
+    scrollEl.scrollTop = 0;
+  }
+
   function showPage(id) {
+    if (scrollEl.classList.contains("is-search")) {
+      findEl.value = "";
+      scrollEl.classList.remove("is-search");
+      for (const { el, section } of found) el.hidden = section.hidden = false;
+      for (const page of pages) page.custom?.search?.("");
+    }
     for (const page of pages) {
       page.custom?.leave();
       if (page.id === id && dialog.open) page.custom?.reflect();
@@ -652,11 +980,18 @@ export function createSettingsMenu({ settings, defaults, onChange, git, shortcut
     scrollEl.scrollTop = 0;
   }
 
+  findEl.addEventListener("input", search);
+  findEl.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !findEl.value) return;
+    e.preventDefault(); // which would close the settings
+    showPage(shown);
+  });
+
   // Arrow keys move between sections, as in T3 Code.
   navEl.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
-    const tabs = pages.map((page) => page.tab);
+    const tabs = [findEl, ...pages.map((page) => page.tab)];
     tabs[tabs.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
   });
 
@@ -706,6 +1041,11 @@ export function createSettingsMenu({ settings, defaults, onChange, git, shortcut
   return {
     open,
     close,
+    /** The settings were changed from elsewhere. */
+    refresh() {
+      reflect();
+      for (const page of pages) if (!page.body.hidden) page.custom?.reflect();
+    },
     get visible() {
       return dialog.open;
     },
