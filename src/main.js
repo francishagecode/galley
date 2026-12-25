@@ -98,7 +98,7 @@ import { htmlToTypst, linkOn } from "./paste.js";
 import { createPopOut } from "./pop-out.js";
 import { createPresenter } from "./present.js";
 import { createSearchPanel } from "./search-panel.js";
-import { languageName, setLanguages } from "./languages.js";
+import { createScrollAlong } from "./scroll-along.js";
 import { createSettingsMenu, THEMES } from "./settings.js";
 import { snippetSource } from "./snippets.js";
 import { createTables } from "./tables.js";
@@ -123,6 +123,7 @@ import {
   sourceKey,
   writeEntry,
 } from "./sources.js";
+import { languageName, setLanguages } from "./languages.js";
 import { createOutline, fileOutline, headingAt } from "./outline.js";
 import {
   changeLevel,
@@ -1786,6 +1787,38 @@ function scrollPreviewTo(slot, [left, y, width, height], { onlyIfHidden = false 
   }
   return true;
 }
+
+/* ----- Scrolling along with the text ----- */
+
+createScrollAlong({
+  view,
+  wanted: () =>
+    settings.scrollTogether &&
+    project.kind &&
+    previewShown() &&
+    !compiling && // it would have to wait, and be too late
+    (!activePath || isTypst(activePath)) &&
+    previewedPath === previewTarget(),
+  placesAround: (offsetUtf16) => invoke("places_around", { path: activePath, offsetUtf16 }),
+  // A title page or an outline comes before the first text.
+  atStart() {
+    if (activePath !== previewedPath) return false;
+    cancelCursorSync();
+    previewScrollEl.scrollTop = 0;
+    return true;
+  },
+  show(places, { between, height }) {
+    const [top, bottom] = places.map(({ page, y, size }) => {
+      const slot = previewEl.children[page];
+      const box = slot?.getBoundingClientRect();
+      return box && box.top + ((y - size) / Number(slot.dataset.vbHeight)) * box.height;
+    });
+    if (top === undefined || bottom === undefined) return; // pages that aren't shown yet
+    cancelCursorSync();
+    const at = previewScrollEl.getBoundingClientRect().top + height * previewScrollEl.clientHeight;
+    previewScrollEl.scrollTop += top + (bottom - top) * between - at;
+  },
+});
 
 /* ----- Finding text on the pages ----- */
 

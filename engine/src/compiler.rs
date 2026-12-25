@@ -23,7 +23,7 @@ use typst_layout::PagedDocument;
 use crate::find::FindArgs;
 use crate::typst_world::{untitled_id, EditorWorld, Package, ProjectOptions, SharedAssets};
 use crate::visual::{self, ImageOp, Target};
-use crate::{export, find, ide, names, refer, signature, Shared};
+use crate::{export, find, ide, names, place, refer, signature, Shared};
 
 /// Work the compile thread hands off to another thread, so a long export
 /// doesn't hold up the live preview.
@@ -347,6 +347,14 @@ impl Compiler {
                 .and_then(|a: ClickArgs| json(self.jump_from_click(a.page_index, a.x, a.y)?)),
             "jump_from_cursor" => parse(args).and_then(|a: CursorArgs| {
                 json(self.jump_from_cursor(a.path.as_deref(), a.offset_utf16)?)
+            }),
+            "places_around" => parse(args).and_then(|a: CursorArgs| {
+                let (_, source) = self.source(a.path.as_deref())?;
+                let cursor = source.lines().utf16_to_byte(a.offset_utf16 as usize);
+                json(match (&self.document, cursor) {
+                    (Some(doc), Some(cursor)) => place::around(doc, &source, cursor),
+                    _ => vec![],
+                })
             }),
             "complete" => parse(args).and_then(|a: CompleteArgs| {
                 let packages = self.packages.get_or_insert_with(|| {

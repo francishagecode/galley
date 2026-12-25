@@ -56,6 +56,7 @@ export const DEFAULT_SETTINGS = {
   previewUpdate: "typing", // when it follows edits: while "typing", after a "pause", or on "save"
   previewSide: "right", // of the text; or "left", or "below"
   followCursor: true, // it scrolls to what's being written
+  scrollTogether: false, // it scrolls along with the text
   pageColors: "paper", // "paper" as they are, "dark" in dark themes, or "always" dark
   // Window
   theme: "midnight",

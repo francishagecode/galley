@@ -269,6 +269,42 @@ fn untitled_documents_compile_and_jump() {
 }
 
 #[test]
+fn text_that_is_on_a_page_is_found_around_a_place() {
+    let text = "#set page(height: 5cm)\n#outline()\n= Title\n#let unseen = [Not there]\n\nFirst é paragraph\n\
+        #v(2cm)\n// a note\n#pagebreak()\nSecond one\n";
+    let p = Project::new(&[("main.typ", text)]);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    let around = |what: &str| {
+        let args = json!({ "path": p.path("main.typ"), "offsetUtf16": utf16_offset(text, what) });
+        let places = call(&engine, "places_around", args);
+        let place = |place: &Value| {
+            (
+                place["offset_utf16"].as_u64().unwrap() as u32,
+                place["page"].as_u64().unwrap(),
+            )
+        };
+        places
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(place)
+            .collect::<Vec<_>>()
+    };
+    let first = (utf16_offset(text, "First"), 0);
+    let second = (utf16_offset(text, "Second"), 1);
+    // The title is in the outline too, and what's never shown is nowhere.
+    assert_eq!(around("Title"), [first]);
+    assert_eq!(around("there]"), [first]);
+    assert_eq!(
+        around("paragraph"),
+        [(utf16_offset(text, "paragraph"), 0), second]
+    );
+    assert_eq!(around("a note"), [first, second]);
+    assert_eq!(around("one\n"), [(utf16_offset(text, "one\n"), 1)]);
+}
+
+#[test]
 fn a_compile_says_which_language_the_document_is_in() {
     for (text, language) in [
         ("Hello", json!(null)),

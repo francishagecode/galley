@@ -456,6 +456,12 @@ const PAGES = [
             description: "Scroll the preview to what's being written.",
             control: "switch",
           },
+          {
+            key: "scrollTogether",
+            title: "Scroll together",
+            description: "Scroll the preview along when you scroll the text.",
+            control: "switch",
+          },
         ],
       },
       {

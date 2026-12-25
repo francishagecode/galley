@@ -24,6 +24,7 @@ mod find;
 mod format;
 mod ide;
 mod names;
+mod place;
 mod raster;
 mod refer;
 mod select;
