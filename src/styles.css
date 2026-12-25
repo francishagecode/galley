@@ -1394,8 +1394,13 @@ body.sidebar-hidden .topbar {
   color: var(--fg-faint);
 }
 
-.export-actions .btn-primary {
-  width: 100%;
+.export-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.export-actions button {
+  flex: 1;
   height: 32px;
 }
 

@@ -74,7 +74,8 @@ to a window of its own for a second screen, and present full screen (`F5`).
 Right-click a page to copy it as an image or its text, export only that one or
 present from there. The magnifier finds text on the pages, also what isn't in the
 source like that, such as "Figure 3". **Export** (`Ctrl+E`) takes page ranges like `1-3, 7`, and `Ctrl+Shift+E`
-does the last export again. It can also be done whenever you save.
+does the last export again. It can also be done whenever you save. **Print** is in the
+same panel, with the system's dialog.
 
 ## Keyboard
 

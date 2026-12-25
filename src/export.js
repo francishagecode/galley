@@ -103,6 +103,7 @@ export function createExport({
   let last = null;
   let written = null; // the file to open, from an export made since it was opened
   let running = null;
+  let printing = false;
   // While the panel is about one page, what was chosen before that.
   let before = null;
 
@@ -229,6 +230,35 @@ export function createExport({
     }
   }
 
+  /** Prints the document, with the system's dialog. */
+  async function print() {
+    if (printing) return; // the dialog is there already
+    printing = true;
+    const started = session();
+    status("Printing…", { working: true });
+    try {
+      await ready();
+      if (started !== session()) return status("Nothing was printed");
+      const old = isBehind();
+      const from = source();
+      const { printed, problem, file } = await invoke("print_document", {
+        name: from ? fileName(from).replace(/\.typ$/i, "") : "untitled",
+        request: exportRequest({ ...DEFAULTS, format: "pdf", source: from }, null),
+      });
+      if (problem) {
+        // It can be printed from whatever shows PDFs here.
+        await openFile("pdf", file);
+        return status(`Printing didn't work (${problem}), so it's open as a PDF`);
+      }
+      const as = old ? " as it was before the error" : "";
+      status(printed ? `Sent to the printer${as}` : "Nothing was printed");
+    } catch (e) {
+      failed(`Printing failed: ${e.message ?? e}`);
+    } finally {
+      printing = false;
+    }
+  }
+
   // A bundle is a folder of files, which can be anything.
   const openFile = (format, path) =>
     format === "bundle"
@@ -244,6 +274,10 @@ export function createExport({
   }
 
   $("go").addEventListener("click", chooseAndExport);
+  $("print").addEventListener("click", () => {
+    toggle(false);
+    print();
+  });
   $("again").addEventListener("click", () => {
     toggle(false);
     // With what's chosen in the panel now, if it's still the same kind of file.
@@ -256,6 +290,7 @@ export function createExport({
   return {
     toggle,
     again,
+    print,
     /** Asks for an export of one page, which leaves the choices for the others alone. */
     page(number) {
       before ??= { format: options.format, pages: options.pages };

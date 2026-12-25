@@ -34,6 +34,7 @@ const COMMAND_ROWS = [
   ["file.saveAs", "Save As…", "File", "workspace", "Mod+Shift+S"],
   ["file.export", "Export…", "File", "workspace", "Mod+E"],
   ["file.exportAgain", "Export Again", "File", "workspace", "Mod+Shift+E"],
+  ["file.print", "Print…", "File", "workspace"],
 
   ["edit.undo", "Undo", "Edit", "workspace"],
   ["edit.redo", "Redo", "Edit", "workspace"],

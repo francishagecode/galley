@@ -48,6 +48,7 @@ import { PackageIndex } from "./packages.js";
 import { Dictionaries } from "./dictionaries.js";
 import { lookUpDoi } from "./doi.js";
 import { LastPages } from "./last-pages.js";
+import { print } from "./print.js";
 import { Unsaved } from "./unsaved.js";
 import { createProjectFolder, ProjectStore, THUMB_SCHEME } from "./projects.js";
 
@@ -149,6 +150,18 @@ const nodeCommands = {
     if (!/\.(pdf|png|svg|html)$/i.test(file)) throw new Error("It isn't a document.");
     const problem = await shell.openPath(file);
     if (problem) throw new Error(problem);
+  },
+  print_document: async ({ name, request }) => {
+    const result = await asking(
+      print({
+        name,
+        parent: mainWindow,
+        write: (file) =>
+          engine.invoke("export_document", JSON.stringify({ ...request, path: file })),
+      }),
+    );
+    exported.add(result.file); // to open it instead
+    return result;
   },
   copy_page: async ({ image }) => {
     const png = await engine.pagePng(image);

@@ -4837,6 +4837,7 @@ commands.bind({
   "file.saveAs": saveFileAs,
   "file.export": () => exporting.toggle(),
   "file.exportAgain": { run: exporting.again },
+  "file.print": { run: exporting.print },
 
   "edit.undo": () => undo(view),
   "edit.redo": () => redo(view),
