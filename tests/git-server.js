@@ -1,6 +1,8 @@
 // A Git server on this computer, for tests: `git http-backend` behind a login.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import path from "node:path";
 
 /**
  * Serves the repositories in `root`. `allow({ user, secret, url })` says whether a
@@ -63,4 +65,26 @@ export async function serveGit(root, { allow = () => true, onRequest, protocol =
     host: `127.0.0.1:${server.address().port}`,
     close: () => (server.closeAllConnections(), server.close()),
   };
+}
+
+/**
+ * Serves a new repository, `name`.git, with `files` (`{ name: content }`) in it; `dir`
+ * is a folder for it. Resolves to `{ host, url, read, close }`: `read(file)` is what
+ * it has now.
+ */
+export async function serveProject(dir, name, files) {
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+  const ada = ["-c", "user.name=Ada", "-c", "user.email=ada@example.com"];
+  mkdirSync(dir, { recursive: true });
+  git("init", "-q", "-b", "main", "work");
+  for (const [file, content] of Object.entries(files)) {
+    writeFileSync(path.join(dir, "work", file), content);
+  }
+  git("-C", "work", "add", ".");
+  git("-C", "work", ...ada, "commit", "-qm", "Start");
+  git("clone", "-q", "--bare", "work", `${name}.git`);
+  git("-C", `${name}.git`, "config", "http.receivepack", "true");
+  const { host, close } = await serveGit(dir);
+  const read = (file) => git("-C", `${name}.git`, "show", `main:${file}`);
+  return { host, url: `http://${host}/${name}.git`, read, close };
 }

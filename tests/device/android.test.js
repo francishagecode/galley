@@ -11,6 +11,7 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { _android as android } from "playwright-core";
+import { serveProject } from "../git-server.js";
 
 const APP = "com.francishage.galley";
 const ACTIVITY = `${APP}/.MainActivity`;
@@ -210,6 +211,52 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
       return false;
     });
     assert.ok(inFront().includes(APP));
+  });
+
+  step("a project comes from a server, and what's changed goes back", async () => {
+    const server = await serveProject(path.join(dir, "server"), "afar", {
+      "main.typ": "= From afar\n",
+    });
+    const port = `tcp:${server.host.split(":")[1]}`;
+    adb("reverse", port, port); // there, it's this computer's
+    try {
+      await button("Projects").click();
+      await button("New project").click();
+      await inSheet("Clone from Git").click();
+      const dialog = page.locator("dialog[open]", { hasText: "Clone a repository" });
+      await dialog.locator("input").first().fill(server.url);
+      await dialog.getByRole("button", { name: "Clone", exact: true }).click();
+      await page.locator(".cm-line", { hasText: "From afar" }).click();
+      await page.locator("body.keyboard-open").waitFor();
+      shell("input text Nearer");
+      await page.locator(".cm-line", { hasText: "Nearer" }).waitFor();
+      await button("More").first().click();
+      await inSheet("Save and sync").click();
+      await until("the server to have it", () => server.read("main.typ").includes("Nearer"));
+    } finally {
+      server.close();
+    }
+  });
+
+  step("a package comes from Typst Universe", async () => {
+    // Which is out of our hands: when it's away, that's not for this test to say.
+    const there = await fetch("https://packages.typst.org/preview/index.json").catch(() => null);
+    if (!there?.ok) return;
+    const address = await download(
+      "sum.typ",
+      '#import "@preview/example:0.1.0": add\n#set page(width: 200pt, height: 100pt + add(1, 2) * 100pt)\nSum\n',
+    );
+    start(`-a android.intent.action.VIEW -d ${address} -t application/octet-stream --grant-read-uri-permission`); // prettier-ignore
+    await title("sum").waitFor();
+    await page.getByRole("tab", { name: "Read" }).click();
+    // Twice as high as wide is what the package made of it.
+    await until("the page", () =>
+      page
+        .locator(".page img")
+        .first()
+        .evaluate((img) => Math.abs(img.naturalHeight / img.naturalWidth - 2) < 0.02),
+    );
+    await page.getByRole("tab", { name: "Write" }).click();
   });
 
   step("a Typst file from another app opens", async () => {

@@ -10,6 +10,7 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { chromium, devices } from "playwright-core";
 import { startAndroidDev } from "../scripts/dev-android.js";
+import { serveProject } from "./git-server.js";
 
 const chrome = [
   process.env.GALLEY_CHROME,
@@ -440,6 +441,31 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await open("Boats at sea"); // another file of that name
     assert.deepEqual(copies().sort(), ["Harbour", "Harbour 2"]);
     assert.equal(readFileSync(project("Harbour/main.typ"), "utf8"), "Boats at rest");
+    await button("Projects").tap();
+  });
+
+  step("a project comes from a server, and what's changed goes back", async () => {
+    const server = await serveProject(path.join(dir, "server"), "afar", {
+      "main.typ": "= From afar\n",
+    });
+    try {
+      if (await button("Projects").isVisible()) await button("Projects").tap();
+      await button("New project").tap();
+      await inSheet("Clone from Git").tap();
+      const dialog = page.locator("dialog[open]", { hasText: "Clone a repository" });
+      assert.equal(await dialog.getByText("Location").isVisible(), false);
+      await dialog.locator("input").first().fill(server.url);
+      await dialog.getByRole("button", { name: "Clone", exact: true }).tap();
+      await page.locator(".cm-line", { hasText: "From afar" }).tap();
+      await page.keyboard.press("End");
+      await type(" and near");
+      await eventually(() => assert.match(source("afar/main.typ"), /afar and near/));
+      await button("More").tap();
+      await inSheet("Save and sync").tap();
+      await eventually(() => assert.match(server.read("main.typ"), /afar and near/));
+    } finally {
+      server.close();
+    }
     await button("Projects").tap();
   });
 
