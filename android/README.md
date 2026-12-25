@@ -36,6 +36,16 @@ type: "back" })` in the console is the back gesture. Projects are in
 
 `npm test` runs through it the same way, in Chrome (`tests/android-ui.test.js`).
 
+What only Android can show has a test too: sharing, saving, printing, files from
+other apps, the Git it came with. With a debug APK built and an emulator running:
+
+```bash
+npm run test:device
+```
+
+It never runs on a phone, as it starts by clearing the app's data. Every pull request
+goes through it on Android 14 and 16, and keeps a picture of each step with the run.
+
 ## Building the app
 
 You need:
@@ -86,7 +96,8 @@ itself, and the web view updates by itself on people's phones. What's left:
 - **Git and Git LFS**, at the top of `scripts/android-tools.js`: a version, and for
   Git its checksum. Worth doing when there's a security fix.
 - **Android**, once a year: `targetSdk` and `compileSdk` in `app/build.gradle.kts`,
-  for Google Play.
+  for Google Play. Put the new version in `.github/workflows/ci.yml` as well, to see
+  the app run on it first.
 - **Gradle's plugin**, in `build.gradle.kts`, when Android Studio asks for it.
 
 ## Good to know

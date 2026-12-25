@@ -52,13 +52,18 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     rmSync(dir, { recursive: true, force: true });
   });
 
-  /** Waits for `check` to give something, and gives that. */
+  /** Waits for `check` to give something, and gives that. Until then it may fail. */
   async function until(what, check, seconds = 30) {
+    let cause;
     for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(500)) {
-      const found = await check();
-      if (found) return found;
+      try {
+        const found = await check();
+        if (found) return found;
+      } catch (e) {
+        cause = e;
+      }
     }
-    throw new Error(`Waited for ${what}, for ${seconds} seconds`);
+    throw new Error(`Waited for ${what}, for ${seconds} seconds`, { cause });
   }
 
   async function attach() {
@@ -78,14 +83,11 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
   /** Taps what says `text` in the system's own windows. */
   async function tapSystem(text) {
     const at = await until(`"${text}" on the screen`, () => {
-      try {
-        const ui = shell("uiautomator dump /sdcard/ui.xml >/dev/null && cat /sdcard/ui.xml");
-        const nodes = ui.match(/<node [^>]*>/g) ?? [];
-        const node = nodes.find((n) => new RegExp(`(text|content-desc)="${text}"`, "i").test(n));
-        return node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1);
-      } catch {
-        return null; // it can't while something moves
-      }
+      // It can't while something moves.
+      const ui = shell("uiautomator dump /sdcard/ui.xml >/dev/null && cat /sdcard/ui.xml");
+      const nodes = ui.match(/<node [^>]*>/g) ?? [];
+      const node = nodes.find((n) => new RegExp(`(text|content-desc)="${text}"`, "i").test(n));
+      return node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1);
     });
     const [left, top, right, bottom] = at.map(Number);
     shell(`input tap ${(left + right) >> 1} ${(top + bottom) >> 1}`);
@@ -103,14 +105,24 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     return `content://media/external/file/${id}`;
   }
 
-  // Each step goes on from the one before, so after one that fails there's no point.
+  /** Opens the app like its icon does, once whatever's there is gone. */
+  async function restart() {
+    shell("input keyevent KEYCODE_HOME");
+    await sleep(2000);
+    shell(`am force-stop ${APP}`);
+    start("-a android.intent.action.MAIN -c android.intent.category.LAUNCHER");
+    await attach();
+  }
+
+  // Each step goes on from the one before; after one that fails, from a restart.
   let failed = false;
   let count = 0;
   function step(name, fn) {
-    test(name, { timeout: 180_000 }, async (t) => {
-      if (failed) return t.skip("a step before it failed");
+    test(name, { timeout: 180_000 }, async () => {
+      const again = failed;
       failed = true;
       try {
+        if (again) await restart();
         await fn();
         failed = false;
       } finally {
@@ -186,7 +198,7 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     await button("More").click();
     await inSheet("Listen").click();
     // Past the title: what the voice said has come back to the page.
-    await page.locator(".cm-spoken", { hasText: "The water" }).waitFor({ timeout: 60_000 });
+    await page.locator(".cm-marked", { hasText: "The water" }).waitFor({ timeout: 60_000 });
     await page.locator("body:not(.listening)").waitFor({ timeout: 60_000 });
   });
 
@@ -243,11 +255,7 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
   });
 
   step("everything's there after a restart", async () => {
-    shell("input keyevent KEYCODE_HOME");
-    await sleep(2000);
-    shell(`am force-stop ${APP}`);
-    start("-a android.intent.action.MAIN -c android.intent.category.LAUNCHER");
-    await attach();
+    await restart();
     await title("tides").waitFor();
     await button("Projects").click();
     await page.locator(".project-card", { hasText: "Harbours" }).waitFor();
