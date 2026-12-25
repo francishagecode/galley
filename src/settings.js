@@ -117,6 +117,12 @@ const PAGES = [
             control: "switch",
           },
           {
+            key: "formatBar",
+            title: "Formatting buttons",
+            description: "Headings, bold, lists and the like, above the text.",
+            control: "switch",
+          },
+          {
             key: "statusLine",
             title: "Status line",
             description: "Problems, line and column, words and page, along the bottom.",
@@ -411,6 +417,12 @@ const PAGES = [
             unless: "matchSystem",
           },
           {
+            key: "accent",
+            title: "Accent",
+            description: "For buttons, links and what's selected.",
+            control: "color",
+          },
+          {
             key: "matchSystem",
             title: "Match the system",
             description: "Go light and dark along with the rest of the computer.",
@@ -564,6 +576,22 @@ const CONTROLS = {
       reflect: (value) => (el.value = value),
       setDisabled: (off) => (el.disabled = off),
       focus: () => el.focus(),
+    };
+  },
+
+  // A color, or "" for none of one's own.
+  color(row, commit) {
+    const input = element("input", "color-field", { type: "color" });
+    input.setAttribute("aria-label", row.title);
+    input.addEventListener("input", () => commit(input.value));
+    return {
+      el: input,
+      reflect(value) {
+        // To begin with, it's the color that's there now.
+        input.value = value || getComputedStyle(document.body).getPropertyValue("--accent").trim();
+      },
+      setDisabled: (off) => (input.disabled = off),
+      focus: () => input.focus(),
     };
   },
 

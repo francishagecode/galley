@@ -2,7 +2,7 @@
 // with what paste.js uses.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { escapeMarkup, toTypst } from "../src/paste.js";
+import { escapeMarkup, linkOn, toTypst } from "../src/paste.js";
 
 const VOID = new Set(["br", "hr", "img", "meta"]);
 
@@ -127,5 +127,28 @@ describe("pasting", () => {
       typst("<p><b>x</b></p><p>- 1</p><p>2. y</p><p>= z</p>"),
       "*x*\n\n\\- 1\n\n2\\. y\n\n\\= z",
     );
+  });
+});
+
+describe("an address pasted over text", () => {
+  it("makes it a link", () => {
+    assert.equal(
+      linkOn("https://a.org/b?c=1 ", "a *site*"),
+      '#link("https://a.org/b?c=1")[a *site*]',
+    );
+    assert.equal(linkOn("mailto:me@a.org", " me "), ' #link("mailto:me@a.org")[me] ');
+    assert.equal(
+      linkOn("http://a.org", "with [this] and \\]"),
+      '#link("http://a.org")[with [this] and \\]]',
+    );
+  });
+
+  it("takes its place otherwise", () => {
+    assert.equal(linkOn("https://a.org", ""), null);
+    assert.equal(linkOn("https://a.org", "https://b.org"), null);
+    assert.equal(linkOn("https://a.org", "one\n\ntwo"), null);
+    assert.equal(linkOn("https://a.org", "a] b"), null);
+    assert.equal(linkOn("https://a.org and more", "a"), null);
+    assert.equal(linkOn("text", "a"), null);
   });
 });

@@ -268,5 +268,24 @@ export function toTypst(body) {
 }
 
 /** The same for HTML as the clipboard has it. */
+/**
+ * `url`, as pasted over `selected` text, as a link on it; null if it isn't a link,
+ * or the text can't be in one.
+ */
+export function linkOn(url, selected) {
+  const to = url.trim();
+  if (!/^(?:https?:\/\/|mailto:)[^\s"<>]+$/i.test(to)) return null;
+  // Over another address, or several paragraphs, it's to take their place.
+  if (!selected.trim() || /^\s*https?:|\n\s*\n/i.test(selected)) return null;
+  let depth = 0;
+  for (const [ch] of selected.matchAll(/\\.|[[\]]/gs)) {
+    if (ch === "[") depth++;
+    else if (ch === "]" && --depth < 0) return null;
+  }
+  if (depth) return null;
+  const [, before, text, after] = /^(\s*)(.*?)(\s*)$/s.exec(selected);
+  return `${before}#link("${to.replaceAll("\\", "\\\\")}")[${text}]${after}`;
+}
+
 export const htmlToTypst = (html) =>
   toTypst(new DOMParser().parseFromString(html, "text/html").body);

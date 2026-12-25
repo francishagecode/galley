@@ -3,6 +3,8 @@
 // and read back, so what's read may have been written by hand, or by an older
 // or newer Galley.
 
+import { isColor } from "./accent.js";
+
 const STORAGE_KEY = "galley.settings.v2";
 
 // Bumped by UI changes that migrate saved settings. 2: Carbon replaced Mariana
@@ -53,7 +55,9 @@ export const DEFAULT_SETTINGS = {
   matchSystem: false, // one of the next two instead, by the system's setting
   lightTheme: "paper",
   darkTheme: "midnight",
+  accent: "", // a color like "#4a66c4" in place of the theme's; "" for that
   uiScale: 100, // %
+  formatBar: true, // buttons for markup above the text
   statusLine: true, // problems, line and column, words and page along the bottom
   showTextFiles: true, // list bibliographies, data and notes with the Typst files
   previewWindow: false, // the preview is in a window of its own
@@ -101,6 +105,7 @@ const CHOICES = {
 };
 
 const CHECKS = {
+  accent: (value) => (value === "" || isColor(value) ? value : null),
   snippets: (value) =>
     Array.isArray(value)
       ? value

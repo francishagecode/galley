@@ -83,7 +83,7 @@ import {
   saveSettings,
   settingsFile,
 } from "./preferences.js";
-import { htmlToTypst } from "./paste.js";
+import { htmlToTypst, linkOn } from "./paste.js";
 import { createPopOut } from "./pop-out.js";
 import { createPresenter } from "./present.js";
 import { createSearchPanel } from "./search-panel.js";
@@ -113,6 +113,7 @@ import { createPlaces } from "./places.js";
 import { movedPath } from "./references.js";
 import { createSpelling, spellingTheme, wordList } from "./spelling.js";
 import { isName, modeForInsert } from "./typst-language.js";
+import { applyAccent } from "./accent.js";
 import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
 import { createArrange, defaultWidth } from "./arrange.js";
 
@@ -377,7 +378,13 @@ function editorOptions() {
       scheduleCursorSync();
       cursorMoved();
     },
-    domHandlers: { dragover: onEditorDragOver, drop: onEditorDrop, paste: onEditorPaste },
+    domHandlers: {
+      dragover: onEditorDragOver,
+      drop: onEditorDrop,
+      paste: onEditorPaste,
+      keydown: notePlainPaste,
+      keyup: notePlainPaste,
+    },
     proseExtensions: [spelling.extension, spellingTheme],
   };
 }
@@ -444,6 +451,8 @@ function applySettings() {
   }
   const theme = settings[themeKey()];
   for (const t of Object.keys(THEMES)) document.body.classList.toggle(`theme-${t}`, t === theme);
+  applyAccent(settings.accent);
+  document.body.classList.toggle("no-format-bar", !settings.formatBar);
   const dark = settings.pageColors === "dark" && !isLightTheme(theme);
   document.body.classList.toggle("dark-pages", dark || settings.pageColors === "always");
 }
@@ -3765,10 +3774,43 @@ function pasteFormatted(e, html) {
   return true;
 }
 
+/** An address pasted over text makes it a link, unless it's pasted as plain text. */
+function pasteLink(e, url) {
+  if (pastingPlain || !settings.pasteFormatted || !isTypst(activePath ?? ".typ")) return false;
+  const { state } = view;
+  const links = state.selection.ranges.map(({ from, to }) =>
+    modeForInsert(state, from) === "markup" && modeForInsert(state, to) === "markup"
+      ? linkOn(url, state.sliceDoc(from, to))
+      : null,
+  );
+  if (links.includes(null)) return false;
+  e.preventDefault();
+  let i = 0;
+  view.dispatch(
+    state.changeByRange(({ from, to }) => {
+      const insert = links[i++];
+      return {
+        changes: { from, to, insert },
+        range: EditorSelection.cursor(from + insert.length),
+      };
+    }),
+    { userEvent: "input.paste", scrollIntoView: true },
+  );
+  return true;
+}
+
+// Whether the paste that's coming is Ctrl+Shift+V's.
+let pastingPlain = false;
+
+function notePlainPaste({ type, shiftKey, code }) {
+  if (type === "keydown" || code === "KeyV") pastingPlain = type === "keydown" && shiftKey;
+}
+
 function onEditorPaste(e) {
   const data = e.clipboardData;
   if (!data) return false;
-  if (data.getData("text/plain")) return pasteFormatted(e, data.getData("text/html"));
+  const text = data.getData("text/plain");
+  if (text) return pasteLink(e, text) || pasteFormatted(e, data.getData("text/html"));
   const file = [...data.files].find((f) => IMAGE_TYPE.test(f.type));
   if (!file) return false;
   e.preventDefault();

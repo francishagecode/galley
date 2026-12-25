@@ -39,7 +39,8 @@ bundles.
 - **Format** a document with `Alt+Shift+F` (`⌃⇧F` on a Mac), or whenever you save it. This is
   [typstyle](https://typstyle-rs.github.io/typstyle/), built in.
 - **Paste** tables from a spreadsheet, or formatted text from a web page or a
-  word processor, and it becomes Typst. `Ctrl+Shift+V` pastes only the text.
+  word processor, and it becomes Typst. An address pasted over text makes it a link. `Ctrl+Shift+V` pastes
+  only the text.
 - **Symbols** (`Ctrl+Alt+S`) and **packages** from Typst Universe are inserted
   from a list. _Update Packages_ moves all of a project's imports to the newest
   versions.
@@ -60,7 +61,7 @@ show single pages or spreads, zoom with `Ctrl`+wheel, go dark with the theme, mo
 to a window of its own for a second screen, and present full screen (`F5`).
 Right-click a page to copy it as an image, export only that one or present from
 there. **Export** (`Ctrl+E`) takes page ranges like `1-3, 7`, and `Ctrl+Shift+E`
-does the last export again.
+does the last export again. It can also be done whenever you save.
 
 ## Keyboard
 
@@ -84,7 +85,8 @@ Mac). All of them can be changed under _Settings > Keyboard_. Some to know:
 
 ## Settings
 
-Besides fonts, themes and what the editor does while you type, there are:
+Besides fonts, themes, an accent color, which bars there are and what the editor
+does while you type, there are:
 
 - **When the preview updates**: as you type, after a pause, or on saving, which is
   calmer in a very long document.
