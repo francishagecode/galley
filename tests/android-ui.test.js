@@ -100,7 +100,7 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await enter();
     await enter();
     await type("It is $x^2");
-    assert.deepEqual(await editorText(), ["= The sea", "- shells", "- salt", "It is $x^2$"]);
+    assert.deepEqual(await editorText(), ["= The sea", "- shells", "- salt", "", "It is $x^2$"]);
   });
 
   step("the bar's keys follow what's being written", async () => {
@@ -220,7 +220,7 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
 
   step("it's read aloud, until something's to be put right", async () => {
     const said = async (text) =>
-      eventually(async () => assert.equal((await page.locator(".cm-spoken").allTextContents()).join(""), text)); // prettier-ignore
+      eventually(async () => assert.equal((await page.locator(".cm-marked").allTextContents()).join(""), text)); // prettier-ignore
     await page.evaluate(() => globalThis.galleyDev.keyboard(false));
     const before = await page.locator(".cm-content").innerText();
     await button("More").tap();
@@ -230,15 +230,15 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     );
     assert.ok(args.sentences.length > 1);
     assert.doesNotMatch(args.sentences.join(" "), /[#*_$]/);
-    await page.locator(".cm-spoken").first().waitFor();
+    await page.locator(".cm-marked").first().waitFor();
     await button("Pause").tap();
-    const first = (await page.locator(".cm-spoken").allTextContents()).join("");
+    const first = (await page.locator(".cm-marked").allTextContents()).join("");
     await button("On a sentence").tap();
-    await eventually(async () => assert.notEqual((await page.locator(".cm-spoken").allTextContents()).join(""), first)); // prettier-ignore
+    await eventually(async () => assert.notEqual((await page.locator(".cm-marked").allTextContents()).join(""), first)); // prettier-ignore
     await button("Back a sentence").tap();
     await said(first);
     await button("Go on").tap();
-    await page.locator(".cm-spoken").first().tap();
+    await page.locator(".cm-marked").first().tap();
     await page.locator("body.writing").waitFor();
     await page.evaluate(() => globalThis.galleyDev.keyboard(false));
     await button("Go on").waitFor();
@@ -372,6 +372,17 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await page.goto(new URL("/", page.url()).href);
     await page.locator("body:not(.booting) .cm-content", { hasText: "The sea" }).waitFor();
     await button("Projects").tap();
+  });
+
+  step("what's written is found from the projects screen", async () => {
+    const search = page.getByRole("searchbox");
+    await search.tap();
+    await type("GULL");
+    await page.locator(".found-row", { hasText: "Birds of the coast" }).tap();
+    await page.locator(".cm-marked", { hasText: /^Gull$/ }).waitFor();
+    await button("Projects").tap();
+    assert.equal(await search.inputValue(), "");
+    await page.locator(".found-row").waitFor({ state: "detached" });
   });
 
   step("a file from elsewhere becomes a project, once", async () => {

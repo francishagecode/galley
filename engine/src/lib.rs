@@ -22,6 +22,7 @@ mod compiler;
 mod export;
 mod fit;
 mod raster;
+mod search;
 mod typst_world;
 mod visual;
 
@@ -144,13 +145,17 @@ impl Engine {
     /// Runs a command by name with JSON arguments (camelCase keys, as the
     /// frontend sends them); `reply` gets the JSON result.
     pub fn invoke(&self, command: String, args: String, reply: Reply) {
+        // These only read files, and needn't wait for a document.
         if command == "list_project_files" {
             std::thread::spawn(move || {
-                let result = serde_json::from_str::<ListArgs>(&args)
-                    .map_err(|e| e.to_string())
-                    .and_then(|a| list_project_files(&a.root))
-                    .and_then(|files| serde_json::to_string(&files).map_err(|e| e.to_string()));
-                reply(result)
+                let list = |a: ListArgs| list_project_files(&a.root);
+                reply(parse(&args).and_then(list).and_then(|files| json(&files)))
+            });
+            return;
+        }
+        if command == "search_projects" {
+            std::thread::spawn(move || {
+                reply(parse(&args).and_then(|args| json(&search::search(&args))))
             });
             return;
         }
@@ -228,6 +233,14 @@ impl Engine {
         );
         rx.recv().ok().flatten()
     }
+}
+
+fn parse<'a, T: Deserialize<'a>>(args: &'a str) -> Result<T, String> {
+    serde_json::from_str(args).map_err(|e| e.to_string())
+}
+
+fn json(value: &impl Serialize) -> Result<String, String> {
+    serde_json::to_string(value).map_err(|e| e.to_string())
 }
 
 fn crashed() -> String {

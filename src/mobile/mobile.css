@@ -300,12 +300,6 @@ body.phone {
   transition: scale 0.3s var(--ease);
 }
 
-.phone .cm-spoken {
-  border-radius: 4px;
-  background: var(--accent-3);
-  box-decoration-break: clone;
-}
-
 /* With the keyboard up every line counts: the title makes way for the text. */
 .phone.writing .phone-top {
   height: 46px;
@@ -2047,6 +2041,29 @@ button.sheet-row:active {
 .phone .home-section h2 {
   margin: 0 4px 10px;
   font-size: 13.5px;
+}
+
+.phone .found-list {
+  gap: 8px;
+}
+
+.phone .found-row {
+  gap: 4px;
+  padding: 13px 16px;
+  border-radius: 18px;
+  background: var(--field);
+}
+
+.phone .found-row:active {
+  background: var(--pressed);
+}
+
+.phone .found-name {
+  font-size: 13px;
+}
+
+.phone .found-text {
+  font-size: 15px;
 }
 
 .phone .project-grid {

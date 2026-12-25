@@ -3,7 +3,7 @@
 // Shown at launch when nothing was open, and on top of the open project when
 // asked for, with a way back to it.
 
-import { ask, createProject, git, isPhone, open, paths, projects, reveal } from "./platform.js";
+import { ask, createProject, git, invoke, isPhone, open, paths, projects, reveal } from "./platform.js"; // prettier-ignore
 import { check, h } from "./dom.js";
 import { TEMPLATES } from "./templates.js";
 import { showContextMenu, fuzzyScore, timeAgo } from "./ui.js";
@@ -99,7 +99,7 @@ function buildHome() {
         ).join("")}
       </div>
       <div class="home-search-row">
-        <input id="home-search" class="home-search" type="search" placeholder="Filter projects" spellcheck="false" aria-label="Filter projects" />
+        <input id="home-search" class="home-search" type="search" placeholder="Search" spellcheck="false" aria-label="Search projects and what's in them" />
       </div>
       <section id="home-pinned-wrap" class="home-section" hidden>
         <h2>Pinned</h2>
@@ -109,10 +109,14 @@ function buildHome() {
         <h2>Recent</h2>
         <div id="home-recent" class="project-grid"></div>
       </section>
+      <section id="home-found-wrap" class="home-section" hidden>
+        <h2>In the text</h2>
+        <div id="home-found" class="found-list"></div>
+      </section>
       <p id="home-empty" class="home-empty" hidden>
         Projects you open show up here, with a preview of their first page.
       </p>
-      <p id="home-no-match" class="home-empty" hidden>No projects match.</p>
+      <p id="home-no-match" class="home-empty" hidden>Nothing found.</p>
     </div>`;
   document.body.appendChild(home);
   return home;
@@ -121,6 +125,7 @@ function buildHome() {
 /**
  * Builds the projects screen. The callbacks open things; `openProject` gets a
  * record from `projects.list()` (or `{ kind, id }` for a new project), and
+ * `openAt` gets one with a file in it and an offset there, found in its text; and
  * `goBack` returns to the project that's still open underneath. `settings` has
  * whether new projects are tracked with Git, and how they keep media.
  * `projectMenu`, if any, shows what can be done with a project instead of a
@@ -128,6 +133,7 @@ function buildHome() {
  */
 export function createHome({
   openProject,
+  openAt,
   openFolder,
   openFile,
   openScratch,
@@ -142,6 +148,8 @@ export function createHome({
   const pinnedEl = document.getElementById("home-pinned");
   const recentWrap = document.getElementById("home-recent-wrap");
   const recentEl = document.getElementById("home-recent");
+  const foundWrap = document.getElementById("home-found-wrap");
+  const foundEl = document.getElementById("home-found");
   const emptyEl = document.getElementById("home-empty");
   const noMatchEl = document.getElementById("home-no-match");
   const backEl = document.getElementById("home-back");
@@ -156,18 +164,23 @@ export function createHome({
   document.getElementById("home-clone").addEventListener("click", () => cloneProject());
   document.getElementById("home-scratch").addEventListener("click", () => openScratch());
 
-  searchEl.addEventListener("input", render);
+  searchEl.addEventListener("input", () => {
+    render();
+    searchText();
+  });
   searchEl.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && searchEl.value) {
       e.preventDefault();
       searchEl.value = "";
       render();
+      searchText();
     } else if (e.key === "Enter") {
       const first = homeEl.querySelector(".project-card");
       if (first) activate(byId(first.dataset.id));
+      else foundEl.querySelector("button")?.click();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      homeEl.querySelector(".project-card")?.focus();
+      homeEl.querySelector(".project-card, .found-row")?.focus();
     }
   });
 
@@ -212,8 +225,48 @@ export function createHome({
     pinnedWrap.hidden = pinned.length === 0;
     recentWrap.hidden = recent.length === 0;
     emptyEl.hidden = records.length > 0;
-    noMatchEl.hidden = records.length === 0 || visible.length > 0;
-    searchEl.parentElement.hidden = records.length < (isPhone ? 6 : 2);
+    noMatchEl.hidden = records.length === 0 || visible.length > 0 || found.length > 0 || searching;
+    searchEl.parentElement.hidden = records.length < (isPhone ? 4 : 2);
+  }
+
+  /* ----- In what's written ----- */
+
+  let found = [];
+  let searching = null; // a timer, and then what's being looked for
+
+  function searchText() {
+    const query = searchEl.value.trim();
+    clearTimeout(searching);
+    searching = null;
+    // One letter is everywhere, but one of Chinese is a word.
+    if (query.length < 2 && !/\p{Lo}/u.test(query)) return showFound([]);
+    searching = setTimeout(async () => {
+      const asked = (searching = { query });
+      const roots = records.filter((r) => r.exists).map((r) => r.id);
+      const result = await invoke("search_projects", { roots, query }).catch(() => []);
+      if (searching !== asked) return;
+      searching = null;
+      showFound(result);
+    }, 200);
+  }
+
+  function showFound(result) {
+    found = result;
+    foundEl.replaceChildren(...found.map(foundRow));
+    foundWrap.hidden = !found.length;
+    render();
+  }
+
+  function foundRow(match) {
+    const record = byId(match.root);
+    const inside = match.rel_path && match.rel_path !== "main.typ" ? ` · ${match.rel_path}` : "";
+    const more = match.more ? h("small", {}, `+${match.more}`) : "";
+    return h(
+      "button",
+      { type: "button", class: "found-row", on: { click: () => openAt(record, match) } },
+      h("span", { class: "found-name" }, h("b", {}, record.name), inside, more),
+      h("span", { class: "found-text" }, match.before, h("mark", {}, match.found), match.after),
+    );
   }
 
   function card(r) {
@@ -569,6 +622,7 @@ export function createHome({
       homeEl.hidden = false;
       document.body.classList.add("home-visible");
       searchEl.value = "";
+      searchText();
       refresh().then(() => {
         if (homeEl.hidden || isPhone) return;
         (homeEl.querySelector(".project-card") ?? document.getElementById("home-new")).focus();

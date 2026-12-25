@@ -19,6 +19,9 @@ accessibility elements, which the CLI keeps behind `--features`, are always
 on. Exports cover PDF (including PDF/A and PDF/UA), PNG, SVG, HTML and
 bundles.
 
+The projects screen searches every project at once, in what's written as well as
+in the names, and opens the file right there.
+
 ## On Android
 
 Galley for Android is the same editor, engine and Git, made for writing with one

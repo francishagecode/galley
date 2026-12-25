@@ -20,7 +20,7 @@ import { applyFocus, focusExtension, isFocused, setFocus } from "./focus.js";
 import { hints } from "./hints.js";
 import { icon } from "./icons.js";
 import { createInsert } from "./insert.js";
-import { createListen, spokenField } from "./listen.js";
+import { createListen } from "./listen.js";
 import { createNotes } from "./notes.js";
 import { pasteExtension } from "./paste.js";
 import { createProjects } from "./projects.js";
@@ -335,7 +335,6 @@ export function createPhone(workspace) {
     contextField,
     phoneSearch(),
     focusExtension(),
-    spokenField,
     pasteExtension(),
     hints(),
     Prec.high(

@@ -1,9 +1,9 @@
 // Reads the document aloud, with the phone's own voice: what the eye skips, the ear
 // hears. The cursor goes along, so a tap in the text is all it takes to put something
 // right, and to go on from there.
-import { StateEffect, StateField } from "@codemirror/state";
-import { Decoration, EditorView } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 import { h } from "../dom.js";
+import { pointOut } from "../marked.js";
 import { icon } from "./icons.js";
 import { toast } from "./sheet.js";
 import { languageOf, sentencesOf } from "./spoken.js";
@@ -12,26 +12,6 @@ const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
 const SPEED_KEY = "galley.speed";
 // Given to the voice at a time. It goes on by itself, also with the screen off.
 const AHEAD = 200;
-
-const setSpoken = StateEffect.define();
-const mark = Decoration.mark({ class: "cm-spoken" });
-
-/** For every editor state: the sentence that's being said. */
-export const spokenField = StateField.define({
-  create: () => Decoration.none,
-  update(marks, tr) {
-    // It shows where something's to be put right, until that's being done.
-    if (tr.isUserEvent("input") || tr.isUserEvent("delete")) marks = Decoration.none;
-    marks = marks.map(tr.changes);
-    for (const effect of tr.effects) {
-      if (!effect.is(setSpoken)) continue;
-      const { value } = effect;
-      marks = value ? Decoration.set(mark.range(value.from, value.to)) : Decoration.none;
-    }
-    return marks;
-  },
-  provide: (field) => EditorView.decorations.from(field),
-});
 
 export function createListen({ workspace, haptic, onChange }) {
   const { view, project } = workspace;
@@ -93,7 +73,7 @@ export function createListen({ workspace, haptic, onChange }) {
   /** Shows the sentence, and puts the cursor there. */
   function show() {
     const { from, to } = sentences[current];
-    view.dispatch({ selection: { anchor: from }, effects: setSpoken.of({ from, to }) });
+    view.dispatch({ selection: { anchor: from }, effects: pointOut({ from, to }) });
     const box = view.scrollDOM.getBoundingClientRect();
     const at = view.coordsAtPos(from);
     const bottom = view.coordsAtPos(to)?.bottom ?? Infinity;
@@ -174,7 +154,7 @@ export function createListen({ workspace, haptic, onChange }) {
     if (!on) return;
     on = false;
     pause();
-    view.dispatch({ effects: setSpoken.of(null) });
+    view.dispatch({ effects: pointOut(null) });
     onChange();
   }
 

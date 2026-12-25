@@ -314,6 +314,27 @@ fn lists_project_files_off_the_compile_thread() {
     assert_eq!(rels, vec!["sub", "sub/ch.typ", "main.typ"]);
 }
 
+#[test]
+fn searches_the_sources_of_projects() {
+    let p = Project::new(&[
+        ("main.typ", "One\r\n\r\nThe lighthouse"),
+        ("sub/ch.typ", "nothing"),
+        ("data.csv", "lighthouse"),
+    ]);
+    let lone = Project::new(&[("lone.typ", "A Lighthouse, a lighthouse")]);
+    let lone = Path::new(&lone.root()).join("lone.typ");
+    let engine = Engine::new("galley-test");
+    let roots = json!([p.root(), lone, "/nowhere"]);
+    let args = json!({ "roots": roots, "query": " LIGHTHOUSE " });
+    let found = call(&engine, "search_projects", args);
+    let found = found.as_array().unwrap();
+    assert_eq!(found.len(), 2);
+    assert_eq!(found[0]["rel_path"], "main.typ");
+    assert_eq!(found[0]["offset"], 9);
+    assert_eq!(found[1]["path"], json!(lone));
+    assert_eq!(found[1]["more"], 1);
+}
+
 /// Language features new in Typst 0.15 compile, so the bundled compiler is
 /// current.
 #[test]

@@ -966,3 +966,61 @@ body.home-visible #app {
     opacity: 0;
   }
 }
+
+/* What was found in the text of projects: a line of it, and where it's from. */
+.found-list {
+  display: grid;
+  gap: 2px;
+}
+
+.found-row {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--r-lg);
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--fg-dim);
+  cursor: pointer;
+}
+
+.found-row:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+
+.found-name {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-faint);
+}
+
+.found-name b {
+  font-weight: 500;
+  color: var(--fg-dim);
+}
+
+.found-name small {
+  margin-left: 6px;
+  font-size: inherit;
+}
+
+.found-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 13.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}
+
+.found-text mark {
+  border-radius: 3px;
+  background: var(--accent-3);
+  color: inherit;
+}

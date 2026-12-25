@@ -24,6 +24,7 @@ import {
 } from "@codemirror/autocomplete";
 import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { setDiagnostics } from "@codemirror/lint";
+import { markedField } from "./marked.js";
 import { typstCompletions } from "./typst-complete.js";
 import { typstLanguage, typstHighlightStyle, typstWysiwygPlugin } from "./typst-language.js";
 
@@ -240,6 +241,11 @@ const themedEditor = EditorView.theme(
       lineHeight: "1.45",
       whiteSpace: "pre-wrap",
     },
+    ".cm-marked": {
+      borderRadius: "4px",
+      backgroundColor: "var(--accent-3)",
+      boxDecorationBreak: "clone",
+    },
     ".cm-diagnostic-error": { borderLeft: "3px solid var(--error)" },
     ".cm-diagnostic-warning": { borderLeft: "3px solid var(--warn, #e0a84a)" },
   },
@@ -256,6 +262,7 @@ function buildExtensions(onChange, opts) {
     highlightActiveLineGutter(),
     // On a touch screen the system's own selection has handles and a menu.
     opts.touch ? [] : [drawSelection(), dropCursor(), rectangularSelection()],
+    markedField,
     history(),
     bracketMatching(),
     closeBrackets(),

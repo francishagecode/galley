@@ -42,6 +42,7 @@ import { dialogOpen } from "./dom.js";
 import { createGit } from "./git.js";
 import { askClone, askIdentity } from "./git-dialogs.js";
 import { createHome } from "./home.js";
+import { pointOut } from "./marked.js";
 import { createSettingsMenu, LIGHT_THEMES, THEMES } from "./settings.js";
 import { quickPick, showContextMenu } from "./ui.js";
 import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
@@ -1011,6 +1012,7 @@ const ENTRY_FILE_CANDIDATES = ["main.typ", "book.typ", "index.typ"];
 
 const home = createHome({
   openProject: (record) => openRecord(record),
+  openAt: (record, place) => openAt(record, place),
   openFolder: () => openFolder(),
   openFile: () => openFile(),
   openScratch: () => openScratch(),
@@ -1024,6 +1026,18 @@ const home = createHome({
 function openRecord(record) {
   if (project.kind && record.id === project.id) return goBack();
   return record.kind === "file" ? openLoneFile(record.id) : openFolderProject(record.id);
+}
+
+/** Opens a record with something in one of its files pointed out. */
+async function openAt(record, { path, offset, found }) {
+  await openRecord(record);
+  if (project.id !== record.id) return;
+  if (path !== activePath && !(await loadFileIntoView(path))) return;
+  if (viewMode === "preview") applyViewMode("editor");
+  goTo(offset);
+  const { length } = view.state.doc; // of the file, which may have changed since
+  const to = Math.min(length, offset + found.length);
+  view.dispatch({ effects: pointOut({ from: Math.min(length, offset), to }) });
 }
 
 // Per-project view state, saved to the project's recents record.
