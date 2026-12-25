@@ -105,6 +105,8 @@ itself, and the web view updates by itself on people's phones. What's left:
 - Projects are folders in the app's own storage, which other apps get at through the
   system's Files app (`ProjectsProvider.kt`). The full access to storage that a
   folder elsewhere would need isn't something Google Play allows an editor.
+- Git runs what a repository's settings say, so one that comes in with a folder or an
+  archive keeps only settings that can't run anything (`web/disarm.js`).
 - Android runs programs only from the folder for an app's libraries, so Git is
   installed as `libgit.so`, and links give it its name back (`GalleyApp.kt`).
 - Git's own way to the web needs libcurl and OpenSSL. In their place is
