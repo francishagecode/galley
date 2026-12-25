@@ -67,7 +67,8 @@ bundles.
 - **Find** in one file (`Ctrl+F`) or all of them (`Ctrl+Shift+F`), and replace.
 - **Renaming or moving a file** changes the `#include`s, `#import`s and images that
   lead to it.
-- **New projects** start from a few built-in templates, or any on Typst Universe.
+- **New projects** start from a few built-in templates, any on Typst Universe, or your
+  own: _Save Project as Template_ makes one of the project that's open.
 
 The **preview** follows the cursor, and a click in it goes to the source. It's on the
 right of the text, on the left or below (_Settings > Preview_). It can

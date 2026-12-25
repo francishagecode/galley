@@ -33,6 +33,7 @@ const COMMAND_ROWS = [
   ["file.history", "Earlier Versions of This File…", "File", "workspace"],
   ["file.save", "Save", "File", "workspace", "Mod+S"],
   ["file.saveAs", "Save As…", "File", "workspace", "Mod+Shift+S"],
+  ["file.saveTemplate", "Save Project as Template…", "File", "workspace"],
   ["file.export", "Export…", "File", "workspace", "Mod+E"],
   ["file.exportAgain", "Export Again", "File", "workspace", "Mod+Shift+E"],
   ["file.print", "Print…", "File", "workspace"],

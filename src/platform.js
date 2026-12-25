@@ -55,6 +55,10 @@ export const projects = {
   /** Keeps `text`, which another program wrote over. */
   keepReplaced: (path, text) => window.galley.projects("keepReplaced", path, text),
   clearVersions: () => window.galley.projects("clearVersions"),
+  /** The user's own templates (see electron/templates.js), and making one of the open project. */
+  templates: () => window.galley.projects("templates"),
+  addTemplate: (options) => window.galley.projects("addTemplate", options),
+  removeTemplate: (id) => window.galley.projects("removeTemplate", id),
   /** Saves a page of the last compile as the project's thumbnail. */
   thumbnail: (id, pageHash) => window.galley.projects("thumbnail", id, pageHash),
 };

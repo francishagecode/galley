@@ -453,6 +453,45 @@ export function createHome({
       grid.appendChild(b);
     }
 
+    // The user's own, with a menu to let go of one.
+    projects.templates().then((own) => {
+      for (const { id, name, picture } of own) {
+        const card = h(
+          "button",
+          {
+            type: "button",
+            class: "template-card is-own",
+            role: "radio",
+            "aria-checked": "false",
+            "data-id": id,
+            title: name,
+            on: {
+              click: () => choose({ id, name, own: id }),
+              dblclick: () => dialog.requestSubmit(),
+              contextmenu: (e) =>
+                showContextMenu(e, [{ label: "Delete Template…", action: () => letGo(id, name) }]),
+            },
+          },
+          h("span", { class: "template-art" }, picture && h("img", { src: picture, alt: "" })),
+          h("span", { class: "template-label" }, name),
+          h("span", { class: "template-desc" }, "Your template"),
+        );
+        universe.before(card);
+      }
+    }, console.warn);
+
+    async function letGo(id, name) {
+      const sure = await ask({
+        message: `Delete the template "${name}"?`,
+        detail: "Projects that were made from it stay as they are.",
+        confirm: "Delete",
+      });
+      if (!sure) return;
+      await projects.removeTemplate(id);
+      grid.querySelector(`[data-id="${id}"]`)?.remove();
+      if (template.id === id) choose(TEMPLATES[0]);
+    }
+
     // One of the templates that come with packages: this card says which.
     const universe = h("button", {
       type: "button",
@@ -563,6 +602,7 @@ export function createHome({
           name: nameEl.value,
           files: template.files,
           template: template.package,
+          own: template.own,
         });
         if (!gitRow.hidden && track.input.checked) await startTracking(root, media.value);
         try {

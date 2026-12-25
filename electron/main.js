@@ -50,6 +50,7 @@ import { lookUpDoi } from "./doi.js";
 import { LastPages } from "./last-pages.js";
 import { print } from "./print.js";
 import { FileHistory } from "./history.js";
+import { OwnTemplates } from "./templates.js";
 import { Unsaved } from "./unsaved.js";
 import { createProjectFolder, ProjectStore, THUMB_SCHEME } from "./projects.js";
 
@@ -70,6 +71,9 @@ const lastPages = isPrimary
   ? new LastPages(path.join(app.getPath("userData"), "last-pages"))
   : null;
 const unsaved = isPrimary ? new Unsaved(path.join(app.getPath("userData"), "unsaved")) : null;
+const ownTemplates = isPrimary
+  ? new OwnTemplates(path.join(app.getPath("userData"), "templates"))
+  : null;
 const fileHistory = isPrimary
   ? new FileHistory(path.join(app.getPath("userData"), "history"))
   : null;
@@ -473,12 +477,13 @@ function handle(channel, fn) {
   });
 }
 
-handle("galley:create-project", async (_event, { parent, name, files, template }) => {
-  if (!template) return createProjectFolder({ parent, name, files });
-  const { folder, entrypoint } = await obtainTemplate(template);
+handle("galley:create-project", async (_event, options) => {
+  const { parent, name, files, template, own } = options;
+  if (!template && !own) return createProjectFolder({ parent, name, files });
+  const { folder, entrypoint } = own ? await ownTemplates.get(own) : await obtainTemplate(template);
   const root = await createProjectFolder({ parent, name, from: folder });
   projects.open({ kind: "folder", path: root });
-  projects.update(root, { entry: path.join(root, entrypoint) });
+  if (entrypoint) projects.update(root, { entry: path.join(root, entrypoint) });
   return root;
 });
 
@@ -510,6 +515,14 @@ const projectMethods = {
   versionText: (file, at) => fileHistory.text(path.resolve(file), at),
   keepReplaced: (file, text) => fileHistory.replaced(path.resolve(file), text),
   clearVersions: () => fileHistory.clear(),
+  /** The user's own templates (see templates.js). */
+  templates: () => ownTemplates.list(),
+  addTemplate({ name, entry }) {
+    if (!watchedRoot) throw new Error("There's no project open.");
+    const picture = projects.thumbPath(projects.thumbName(watchedRoot));
+    return ownTemplates.add({ root: watchedRoot, name, entry, picture });
+  },
+  removeTemplate: (id) => ownTemplates.remove(id),
   saveLastPages: (id, shown) => lastPages.save(id, shown, (name) => engine.pagePng(name)),
   thumbnail: async (id, pageHash) => {
     if (!/^[0-9a-f]{32}$/.test(pageHash)) return;

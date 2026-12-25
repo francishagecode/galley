@@ -711,9 +711,12 @@ body.home-visible #app {
 
 .template-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
-  margin-bottom: 18px;
+  max-height: max(190px, 100vh - 440px);
+  margin: -2px -2px 16px;
+  padding: 2px;
+  overflow-y: auto;
 }
 
 .template-card {
@@ -757,6 +760,25 @@ body.home-visible #app {
 
 .template-card.is-active .template-art svg {
   stroke: var(--accent-text);
+}
+
+.template-card.is-own .template-label {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.template-card.is-own .template-art {
+  display: grid;
+  place-items: center;
+  height: 58px;
+}
+
+.template-card.is-own img {
+  max-width: 64px;
+  max-height: 52px;
+  border-radius: 2px;
 }
 
 /* The one for all of Typst Universe's templates, below the others. */

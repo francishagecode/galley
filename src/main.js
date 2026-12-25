@@ -67,7 +67,7 @@ import { isForVim, loadVim, vimLoaded } from "./vim.js";
 import { textChanges } from "./diff.js";
 import { dialogOpen, field, h, showDialog } from "./dom.js";
 import { createGit } from "./git.js";
-import { askClone, askIdentity } from "./git-dialogs.js";
+import { askClone, askIdentity, askName } from "./git-dialogs.js";
 import { createFileActions, isText, isTypst, markupFor } from "./file-actions.js";
 import { createExport } from "./export.js";
 import { createFileTree, treeRows } from "./file-tree.js";
@@ -2593,6 +2593,33 @@ const asOnDisk = (buf, text) =>
   (buf?.diskText?.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK : "") +
   (buf?.crlf ? text.replaceAll("\n", "\r\n") : text);
 
+/** Makes a template of the project, to start others from (see electron/templates.js). */
+async function saveTemplate() {
+  const there = await projects.templates();
+  await saveAll();
+  const saved = await askName({
+    title: "Save Project as Template",
+    intro: "A copy of its files, for New Project to start from. Its history in Git stays here.",
+    value: project.name,
+    submit: "Save",
+    onSubmit: async (name) => {
+      name = name.trim();
+      const replace = there.some((it) => it.name === name);
+      const sure =
+        !replace ||
+        (await ask({
+          message: `Replace the template "${name}"?`,
+          detail: "Projects that were made from it stay as they are.",
+          confirm: "Replace",
+        }));
+      if (!sure) throw new Error("Give it another name then.");
+      await projects.addTemplate({ name, entry: project.entry });
+      return name;
+    },
+  });
+  if (saved) flashStatus(`New projects can start from "${saved}" now.`);
+}
+
 /** Shows what `path` was before, to look at or go back to. */
 async function showEarlier(path) {
   const times = await projects.versions(path);
@@ -4932,6 +4959,7 @@ commands.bind({
   "file.history": { run: () => showEarlier(activePath), enabled: () => Boolean(activePath) },
   "file.save": saveFile,
   "file.saveAs": saveFileAs,
+  "file.saveTemplate": { run: saveTemplate, enabled: inFolder },
   "file.export": () => exporting.toggle(),
   "file.exportAgain": { run: exporting.again },
   "file.print": { run: exporting.print },
