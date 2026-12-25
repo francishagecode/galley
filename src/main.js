@@ -415,7 +415,7 @@ function editorOptions() {
   return {
     settings: editorSettings(),
     complete: [language.complete, snippetSource(() => settings.snippets)],
-    extensions: [language.hover, language.signature.extension, ctrlClick],
+    extensions: [language.hover, language.signature.extension, ctrlClick, noteCopied],
     onCursor() {
       scheduleCursorSync();
       cursorMoved();
@@ -430,6 +430,10 @@ function editorOptions() {
     proseExtensions: [spelling.extension, spellingTheme],
   };
 }
+
+// What was last copied or cut in the editor, which is Typst whatever it looks like.
+let copiedHere = null;
+const noteCopied = EditorView.clipboardOutputFilter.of((text) => (copiedHere = text));
 
 // Ctrl+click on a name goes to where it's defined, and on an address or a path to what
 // it leads to. Elsewhere it puts another cursor there, as CodeMirror has it.
@@ -4444,6 +4448,7 @@ function toConvert(text, html) {
   if (mode === "math") return isTexMath(text) ? [text, "math"] : null;
   if (mode !== "markup") return null;
   if (html && hasTex(html)) return [html, "html"];
+  if (text.replace(/\r\n?/g, "\n") === copiedHere) return null;
   const from = languageOf(text);
   return from && [text, from];
 }

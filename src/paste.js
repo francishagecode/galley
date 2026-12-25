@@ -36,6 +36,19 @@ export function escapeMarkup(text) {
   });
 }
 
+const CODE_BLOCK = /^[ \t]*(`{3,})(?!`)[\s\S]*?^[ \t]*\1(?!`)/gm;
+
+/** `text`, Typst, with `change` done to what's between its blocks of code. */
+export function aroundCode(text, change) {
+  let out = "";
+  let from = 0;
+  for (const block of text.matchAll(CODE_BLOCK)) {
+    out += change(text.slice(from, block.index)) + block[0];
+    from = block.index + block[0].length;
+  }
+  return out + change(text.slice(from));
+}
+
 /** What `mark` of the style an element has: Google Docs has no other bold or italics. */
 function styled(node, mark) {
   const style = node.getAttribute?.("style") ?? "";

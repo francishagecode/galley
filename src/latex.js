@@ -2,11 +2,38 @@
 // that make up most of a paper. What isn't known stays, in a comment.
 
 import { tex2typst } from "tex2typst";
-import { escapeMarkup } from "./paste.js";
+import { aroundCode, escapeMarkup } from "./paste.js";
 
 const MATH_BLOCKS =
   "equation|displaymath|math|align|alignat|flalign|gather|multline|eqnarray|dmath|split";
 const isMathBlock = new RegExp(`^(?:${MATH_BLOCKS})\\*?$`);
+
+// What a "%" can be in without starting a comment, a comment, and what makes groups.
+const COMMENTS = new RegExp(
+  [
+    /\\begin\s*\{(verbatim|lstlisting|minted|alltt)\*?\}[^]*?(?:\\end\s*\{\1\*?\}|$)/,
+    /\\(?:url|href|path|nolinkurl)\s*\{[^{}]*\}|\\verb\*?([^a-zA-Z\s*])[^\n]*?\2/,
+    /(?<comment>%[^\n]*(?:\n[ \t]*(?!\n))?)|(?<opens>\{|\\begin(?![a-zA-Z]))|(?<closes>\}|\\end(?![a-zA-Z]))/,
+    /\\[^]/,
+  ]
+    .map(({ source }) => source)
+    .join("|"),
+  "g",
+);
+
+/**
+ * `source` without the comments in its groups and environments, where one in Typst could
+ * take a bracket along, or in all of it.
+ */
+function withoutComments(source, all = false) {
+  let depth = 0;
+  return source.replace(COMMENTS, (it, ...rest) => {
+    const { comment, opens, closes } = rest.at(-1);
+    if (opens) depth++;
+    if (closes) depth = Math.max(0, depth - 1);
+    return comment && (all || depth) ? "" : it;
+  });
+}
 
 /**
  * A formula: `{ typst, label, failed }`, without the `$`s. `label` is what LaTeX called
@@ -14,7 +41,7 @@ const isMathBlock = new RegExp(`^(?:${MATH_BLOCKS})\\*?$`);
  */
 export function formula(tex) {
   let label = null;
-  let source = tex
+  let source = withoutComments(tex, true)
     .replace(/\\label\s*\{([^{}]*)\}/g, (_, name) => ((label ??= labelName(name)), ""))
     .replace(/\\(?:nonumber|notag|displaystyle|textstyle|limits|nolimits)(?![a-zA-Z])/g, "")
     .replace(/\\tag\*?\s*\{[^{}]*\}/g, "")
@@ -51,17 +78,52 @@ const labelName = (name) =>
 const reference = (name) => `@${labelName(name)}`;
 const references = (names) => names.split(",").map(reference).join(" ");
 
+/** A citation, with what it has in brackets: `[before][after]`, or only what's after. */
+function citation(names, given) {
+  const after = given.at(-1);
+  const before = given.length > 1 && given[0] ? `${given[0]} ` : "";
+  return `${before}${references(names)}${after ? `[${after}]` : ""}`;
+}
+
+/** One that's part of the sentence. */
+function prose(names, given) {
+  const all = names.split(",").map(labelName);
+  return all
+    .map((name, i) => {
+      const after = i === all.length - 1 && given.at(-1);
+      return `#cite(<${name}>, form: "prose"${after ? `, supplement: [${after}]` : ""})`;
+    })
+    .join(" ");
+}
+
+const LENGTH =
+  /(?:^|,)\s*width\s*=\s*(?:([\d.]*)\s*\\(?:text|line|column)width|([\d.]+\s*(?:cm|mm|in|pt|em)))\s*(?:,|$)/;
+
+function image(file, given) {
+  const [, part, length] = LENGTH.exec(given.at(-1) ?? "") ?? [];
+  const share = part === undefined ? null : Number(part || 1) * 100;
+  const width = share ? `${Number(share.toFixed(1))}%` : length?.replace(/\s/g, "");
+  return `#image("${file}"${width ? `, width: ${width}` : ""})`;
+}
+
 /** `text` indented by `by`, but for its first line. */
 const indented = (text, by = "  ") => text.replace(/\n(?=[^\n])/g, `\n${by}`);
 const content = (text) => (text.includes("\n") ? `[\n  ${indented(text)}\n]` : `[${text}]`);
 
-const marked = (mark) => (it) => (it.trim() ? `${mark}${it.trim()}${mark}` : it);
+/** `it` between two `mark`s, or in `#name[…]` where those would be part of a word. */
+const marked = (mark, name) => (it, inWord) => {
+  const [, before, text, after] = /^(\s*)([^]*?)(\s*)$/.exec(it);
+  if (!text) return it;
+  const isPlain = !(inWord && !after) && !text.includes("\n\n") && !text.startsWith(mark);
+  return before + (isPlain ? `${mark}${text}${mark}` : `#${name}[${text}]`) + after;
+};
 const called = (call) => (it) => `#${call}[${it}]`;
 const heading = (level) => (it) => `\n${"=".repeat(level)} ${it.trim().replace(/\s+/g, " ")}`;
 
 // Commands with one argument, which is text itself.
 const AROUND = {
-  ...{ textbf: marked("*"), textit: marked("_"), emph: marked("_"), textsl: marked("_") },
+  ...{ textbf: marked("*", "strong"), textit: marked("_", "emph") },
+  ...{ emph: marked("_", "emph"), textsl: marked("_", "emph") },
   ...{ underline: called("underline"), uline: called("underline"), sout: called("strike") },
   ...{ textsc: called("smallcaps"), textsuperscript: called("super") },
   ...{ textsubscript: called("sub"), footnote: called("footnote") },
@@ -75,20 +137,25 @@ const AROUND = {
   ),
 };
 
+// How the rest of a group looks, and the command that does the same.
+const SWITCHES = {
+  ...{ bf: "textbf", bfseries: "textbf", it: "textit", itshape: "textit", em: "emph" },
+  ...{ sl: "textsl", slshape: "textsl", sc: "textsc", scshape: "textsc" },
+};
+
 // Those whose argument is a name, an address or the like.
 const NAMED = {
-  ...{ cite: references, citep: references, parencite: references, autocite: references },
-  citet: (names) => names.split(",").map((it) => `#cite(<${labelName(it)}>, form: "prose")`).join(" "), // prettier-ignore
+  ...{ cite: citation, citep: citation, parencite: citation, autocite: citation },
+  ...{ citet: prose, textcite: prose, footcite: (...it) => `#footnote[${citation(...it)}]` },
   ...{ ref: reference, eqref: reference, autoref: reference, cref: references, Cref: references },
   label: (name) => ` <${labelName(name)}>`,
   url: (url) => (/^https?:\/\/\S+$/.test(url) ? url : `#link("${url}")`),
-  includegraphics: (file) => `#image("${file}")`,
+  includegraphics: image,
   texttt: (it) => (it.includes("`") ? `#raw("${it}")` : `\`${it}\``),
   input: (file) => `#include "${file.replace(/\.tex$/, "")}.typ"`,
   bibliography: (files) => `#bibliography(${files.split(",").map((it) => `"${it.trim().replace(/(\.bib)?$/, ".bib")}"`).join(", ")})`, // prettier-ignore
 };
 NAMED.include = NAMED.input;
-NAMED.textcite = NAMED.citet;
 NAMED.addbibresource = NAMED.bibliography;
 
 // Those that are something by themselves.
@@ -120,9 +187,12 @@ const ACCENTS = {
 /** Reads LaTeX from the start to the end, or to the end of a group or environment. */
 class Reader {
   failed = 0; // formulas that couldn't be read
-  constructor(source) {
+  /** `last` is what's before it, and `joins` whether a word goes on after it. */
+  constructor(source, { last = "", joins = false } = {}) {
     this.source = source;
     this.at = 0;
+    this.last = last; // the end of what's been read
+    this.joins = joins;
   }
 
   /** What `pattern` (sticky) matches here, which is passed then; or null. */
@@ -153,9 +223,15 @@ class Reader {
 
   options = () => this.take(/\s*\[([^\]]*)\]/y)?.[1] ?? null;
 
+  /** Whether what's next would be one word with what comes before it. */
+  isBeforeWord() {
+    if (this.at >= this.source.length) return this.joins;
+    return /^(?:[\p{L}\p{N}]|\{|\\[^a-zA-Z\s\\])/u.test(this.source.slice(this.at, this.at + 3));
+  }
+
   /** `source` read on its own. */
-  read(source) {
-    const reader = new Reader(source);
+  read(source, around) {
+    const reader = new Reader(source, around);
     const text = reader.text();
     this.failed += reader.failed;
     return text;
@@ -172,13 +248,18 @@ class Reader {
   text() {
     const out = [];
     let plain = "";
+    const add = (typst) => {
+      if (!typst) return;
+      out.push(typst);
+      this.last = typst;
+    };
     const flush = () => {
-      if (plain) out.push(escapeMarkup(plain));
+      if (plain) add(escapeMarkup(plain));
       plain = "";
     };
     const put = (typst) => {
       flush();
-      out.push(typst);
+      add(typst);
     };
     while (this.at < this.source.length) {
       let match;
@@ -186,15 +267,17 @@ class Reader {
         put(this.math(match[1] ?? match[2], true));
       } else if ((match = this.take(/\$((?:\\[\s\S]|[^$\\])+)\$|\\\(([\s\S]*?)\\\)/y))) {
         put(this.math(match[1] ?? match[2], false));
-      } else if ((match = this.take(/%(.*)(?:\n[ \t]*|$)/y))) {
+      } else if ((match = this.take(/%(.*)(\n[ \t]*(?!\n))?/y))) {
         // By itself at the end of a line, it only keeps the line's end from being a space.
         const said = match[1].trim();
-        if (said) put(`// ${said}\n`);
+        const isLast = this.at === this.source.length && !match[2];
+        if (said) put(isLast ? `/* ${said.replaceAll("*/", "* /")} */` : `// ${said}\n`);
       } else if ((match = this.take(/``([\s\S]*?)''/y))) {
         put(`"${this.read(match[1])}"`);
       } else if ((match = this.take(/`([^`'\n]*)'/y))) {
         put(`'${this.read(match[1])}'`);
       } else if ((match = this.take(/\\([a-zA-Z]+)(\*?)/y))) {
+        flush();
         put(this.command(match[1], match[0]));
       } else if ((match = this.take(/\\([\s\S])/y))) {
         const [, ch] = match;
@@ -203,13 +286,23 @@ class Reader {
         else if (ch === "-") put("-?");
         else plain += /[,;:! \n]/.test(ch) ? " " : ch === "/" || ch === "@" ? "" : ch;
       } else if (this.source[this.at] === "{") {
-        put(this.read(this.group()));
+        flush();
+        put(this.braces(this.group()));
       } else if ((match = this.take(/[~}]/y))) {
         if (match[0] === "~") put("~");
       } else plain += this.source[this.at++];
     }
     flush();
     return out.join("");
+  }
+
+  /** What's in braces, which may start with how all of it looks: `{\bf this}`. */
+  braces(inner) {
+    const [start, name] = /^\s*\\([a-z]+)(?![a-zA-Z])\s*/.exec(inner) ?? [];
+    const around = { last: this.last, joins: this.isBeforeWord() };
+    if (!Object.hasOwn(SWITCHES, name ?? "")) return this.read(inner, around);
+    const isInWord = /[\p{L}\p{N}]$/u.test(this.last) || around.joins;
+    return AROUND[SWITCHES[name]](this.read(inner.slice(start.length)), isInWord);
   }
 
   lineBreak() {
@@ -239,11 +332,17 @@ class Reader {
     }
     if (Object.hasOwn(AROUND, name)) {
       this.options();
-      return AROUND[name](this.read(this.group() ?? ""));
+      const isAfterWord = /[\p{L}\p{N}]$/u.test(this.last);
+      const inner = this.read(this.group() ?? "");
+      return AROUND[name](inner, isAfterWord || this.isBeforeWord());
     }
     if (Object.hasOwn(NAMED, name)) {
-      this.options();
-      return NAMED[name]((this.group() ?? "").replace(/\\([_#%&])/g, "$1"));
+      const given = [];
+      for (let it; (it = this.options()) !== null; ) given.push(it);
+      const isCited = /cite/.test(name);
+      const about = isCited ? given.map((it) => this.read(it).trim()) : given;
+      const said = NAMED[name]((this.group() ?? "").replace(/\\([_#%&])/g, "$1"), about);
+      return /^@|\s@[^\s@]+$/.test(said) ? this.notJoined(said) : said;
     }
     if (name === "href") {
       const url = (this.group() ?? "").replace(/\\([_#%&])/g, "$1");
@@ -266,6 +365,14 @@ class Reader {
     return `/* ${whole} */${said === null ? "" : this.read(said)}`;
   }
 
+  /** `said`, which ends with a reference, so that what's next isn't a part of its name. */
+  notJoined(said) {
+    const next = this.source.slice(this.at, this.at + 3);
+    if (!/^(?:[.:]*[\p{L}\p{N}_-]|\[)/u.test(next)) return said;
+    const call = said.replace(/@([^\s@[\]]+)$/, "#ref(<$1>)");
+    return call !== said && /^[.[]/.test(next) ? `${call};` : call;
+  }
+
   environment(name) {
     const end = this.endOf(name);
     const inner = this.source.slice(this.at, end.from);
@@ -278,8 +385,11 @@ class Reader {
       );
       const language = /language=\s*(\w+)|\{(\w+)\}/.exec(options);
       const said = (language?.[1] ?? language?.[2] ?? "").toLowerCase();
-      return `\n\`\`\`${said}\n${code}\n\`\`\`\n`;
+      const longest = Math.max(2, ...(code.match(/`+/g) ?? []).map((it) => it.length));
+      const fence = "`".repeat(longest + 1);
+      return `\n${fence}${said}\n${code}\n${fence}\n`;
     }
+    if (kind === "comment") return `\n/*${inner.replaceAll("*/", "* /")}*/\n`;
     if (/^(?:itemize|enumerate|description)$/.test(kind)) return this.list(kind, inner);
     if (/^(?:tabular|tabularx|tabulary|longtable)$/.test(kind)) return `#${this.table(inner)}`;
     if (/^(?:figure|table|wrapfigure)$/.test(kind)) return this.figure(inner);
@@ -394,10 +504,11 @@ function split(source, pattern) {
 
 /** `source` in Typst, as `{ text, failed }`, with how many formulas couldn't be read. */
 export function latexToTypst(source) {
+  source = source.replace(/\r\n?/g, "\n");
   const body = /\\begin\s*\{document\}([\s\S]*?)(?:\\end\s*\{document\}|$)/.exec(source);
   // The title is given before the document begins.
-  const before = body ? source.slice(0, body.index) : "";
-  const reader = new Reader(body ? body[1] : source);
+  const before = body ? withoutComments(source.slice(0, body.index), true) : "";
+  const reader = new Reader(withoutComments(body ? body[1] : source));
   let head = "";
   for (const name of ["title", "author", "date"]) {
     const given = new RegExp(`\\\\${name}(?=\\s*\\{)`, "y");
@@ -407,9 +518,11 @@ export function latexToTypst(source) {
       if (part.take(given)) head += `${AROUND[name](reader.read(part.group()))}\n`;
     }
   }
-  const text = `${head}${reader.text()}`.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n");
+  const text = aroundCode(`${head}${reader.text()}`, (it) =>
+    it.replace(/(?<![ \t])[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n"),
+  );
   // The space around it is as it was.
   const [start] = /^\s*/.exec(source);
-  const [end] = /\s*$/.exec(source);
+  const end = source.slice(source.trimEnd().length);
   return { text: `${start}${text.trim()}${text.trim() ? end : ""}`, failed: reader.failed };
 }

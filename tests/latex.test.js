@@ -28,9 +28,52 @@ test("text, with what's special in Typst kept as text", () => {
   assert.equal(typst("\\foo{bar} x"), "/* \\foo */bar x");
 });
 
+test("comments, which take nothing along that's after them", () => {
+  assert.equal(typst("one % a\n\ntwo %\nthree\n% b"), "one // a\n\ntwo three\n/* b */");
+  assert.equal(
+    typst("\\textbf{foo % c\n} 5\\% \\url{http://a.b/%20c}"),
+    "*foo*  5% http://a.b/%20c",
+  );
+  assert.equal(typst("\\[ a = b % c\n\\] \\( x % } $ y\n\\)"), "$ a = b $\n$x$");
+  assert.equal(
+    typst("\\begin{tabular}{ll}\nA & B \\\\ % end\n% C & D \\\\\nE & F % last\n\\end{tabular}"),
+    "#table(\n  columns: 2,\n  align: (left, left),\n  [A], [B],\n  [E], [F],\n)",
+  );
+  const list = "\\begin{itemize}\n\\item a % } here\n% \\item no\n\\item b\n\\end{itemize}";
+  assert.equal(typst(list), "- a\n- b");
+  assert.equal(typst("\\begin{comment}a */ b\\end{comment}"), "/*a * / b*/");
+});
+
+test("words that are only partly bold, and what follows a reference", () => {
+  assert.equal(typst("\\textbf{A}bstract, \\emph{de}novo, un\\emph{do}"), "#strong[A]bstract, #emph[de]novo, un#emph[do]"); // prettier-ignore
+  assert.equal(typst("\\textbf{a }b, \\textbf{a}, (\\emph{b})"), "*a* b, *a*, (_b_)");
+  assert.equal(typst("{\\bf a} {\\it b}c {d}{\\em e}"), "*a* #emph[b]c d#emph[e]");
+  assert.equal(
+    typst("\\ref{f:a}--\\ref{f:b}, \\ref{c}a. \\ref{d}.b \\ref{e}. \\ref{f}[g]"),
+    "#ref(<f:a>)--@f:b, #ref(<c>)a. #ref(<d>);.b @e. #ref(<f>);[g]",
+  );
+});
+
+test("citations with what's before and after them", () => {
+  assert.equal(typst("\\citep[see][p.~5]{s} \\cite[][]{t}x"), "see @s[p.~5] #ref(<t>)x");
+  assert.equal(
+    typst("\\citet[ch.~\\emph{2}]{a,b}"),
+    '#cite(<a>, form: "prose") #cite(<b>, form: "prose", supplement: [ch.~_2_])',
+  );
+  assert.equal(typst("a\\footcite{x}"), "a#footnote[@x]");
+});
+
+test("code stays as it is", () => {
+  const code = "def a():\n    pass  \n\n\n% no\ndef b():\n    ```";
+  assert.equal(
+    typst(`\\begin{verbatim}\n${code}\n\\end{verbatim}\n\n\n\nx`),
+    `\`\`\`\`\n${code}\n\`\`\`\`\n\nx`,
+  );
+});
+
 test("sections, references and links", () => {
   assert.equal(typst("\\section{One}\\label{sec:a}\nText"), "= One <sec:a>\nText");
-  assert.equal(typst("\\cite[p.~3]{a, b} \\eqref{eq:x y}"), "@a @b @eq:x-y");
+  assert.equal(typst("\\cite[p.~3]{a, b} \\eqref{eq:x y}"), "@a @b[p.~3] @eq:x-y");
   assert.equal(typst("\\href{http://x.y/a\\_b}{\\emph{z}}"), '#link("http://x.y/a_b")[_z_]');
 });
 
@@ -45,7 +88,7 @@ test("figures and tables", () => {
     typst(
       "\\begin{figure}[ht]\\centering\\includegraphics[width=3cm]{a.png}\\caption{So \\textbf{it} is}\\label{f}\\end{figure}",
     ),
-    '#figure(\n  image("a.png"),\n  caption: [So *it* is],\n) <f>',
+    '#figure(\n  image("a.png", width: 3cm),\n  caption: [So *it* is],\n) <f>',
   );
   assert.equal(
     typst(
@@ -72,8 +115,13 @@ test("Markdown and LaTeX are told from Typst and from code", () => {
       "- [ ] do",
       "| a | b |\n|---|:-:|\n| 1 | 2 |",
       "## Sub",
+      "**In** Typst:\r\n\r\n```typ\r\n#set text(red)\r\n```",
+      "a **b** at https://x.y/z#top(1)",
     ],
-    latex: ["\\section{A}", "so \\(x^2\\) is", "\\begin{itemize}", "$\\alpha$", "\\[ a \\]"],
+    latex: [
+      ...["\\section{A}", "so \\(x^2\\) is", "\\begin{itemize}", "$\\alpha$", "\\[ a \\]"],
+      ...["the \\(n\\) of \\(f(x)\\)", "\\[\nE = m\\\\[2pt] c\n\\]"],
+    ],
     null: [
       "= Title\n\n*b* _i_ $a/b$ @c",
       "# comment\nls -l",
@@ -83,6 +131,11 @@ test("Markdown and LaTeX are told from Typst and from code", () => {
       "`**a**`",
       "```md\n# A\n\n**b**\n```",
       "a ---- b",
+      "the king \\[sic\\] was \\(quite\\) \\[…\\] #emph[dead] \\[1\\]",
+      "It is\n#mitex(`\n  \\frac{1}{2}\n`)\n**so**",
+      "- a\n  ```md\n  **b**\n  ```",
+      "= A /* **note** */\n// # B\n\n// **c**",
+      "#figure(```latex \\section{A} ```)",
     ],
   };
   for (const [language, texts] of Object.entries(cases)) {

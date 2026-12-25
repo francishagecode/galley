@@ -1,21 +1,34 @@
 // Markdown and LaTeX as Typst, for what's pasted or selected. What does the work is
 // only loaded then.
 
-import { toTypst } from "./paste.js";
+import { aroundCode, toTypst } from "./paste.js";
 
 // Commands and formulas that nothing but LaTeX has. What can be long has a limit, as
 // these are for any text that's pasted.
 const LATEX = [
-  /\\[a-zA-Z]{2,}\*?\s*(?:\[[^\]\n]*\])?\{/,
+  /\\[a-zA-Z]{2,}\*?\s*(?:\[[^\]\n]{0,200}\])?\{/,
   /\\begin\{[a-z]+\*?\}/i,
-  /\\\([\s\S]{0,500}?[a-zA-Z0-9][\s\S]{0,500}?\\\)/,
-  /\\\[[\s\S]{1,1000}?\\\]/,
   /\$[^$]{0,500}?\\[a-zA-Z]{2,}[^$]{0,500}\$/,
+];
+// Typst has brackets like these too: "the king \[sic\]".
+const TEX_BRACKETS = /\\\(((?:[^\\]|\\[^()])+)\\\)|\\\[((?:[^\\]|\\[^[\]])+)\\\]/g;
+
+/** Whether what's between `\(` and `\)`, or `\[` and `\]`, is a formula. */
+function isFormula([, inText, alone]) {
+  const inner = inText ?? alone;
+  if (/[=^_+<>]|\\[a-zA-Z]/.test(inner) || /^\s[^]*\s$/.test(inner)) return true;
+  return inText !== undefined && /[a-zA-Z0-9]/.test(inner) && !/[a-zA-Z]{3}/.test(inner);
+}
+
+// What only Typst has. In an address, a "#" follows something.
+const TYPST = [
+  /^[ \t]*#(?:let|set|show|import|include)\b/m,
+  /(?<![\\\w&/])#[a-zA-Z][\w-]{0,50}(?:\.[\w-]{1,50}){0,5}[([]/,
 ];
 
 const MARKDOWN = [
   // A comment in a script looks like a heading too, but rarely has a line to itself.
-  /(?:^|\n[ \t]*\n)#{1,6} [^\n]*[^\s#][^\n]*(?:\n[ \t]*(?:\n|$)|$)/,
+  /(?:^|\n[ \t]*\n)#{1,6} (?=[^\n]*[^\s#])[^\n]*(?:\n[ \t]*(?:\n|$)|$)/,
   /(?:^|[^*\\])\*\*(?=[^\s*])[^*\n]*[^\s*]\*\*(?!\*)/,
   /\[[^\]\n]{1,300}\]\((?:https?:|mailto:|\.{0,2}\/|#)[^)\s]*\)/,
   /^\s*[-*+] \[[ xX]\] /m,
@@ -28,13 +41,17 @@ const ENOUGH = 50_000; // characters to tell by
 
 /** What `text` is written in: "markdown", "latex", or null when it's neither or unclear. */
 export function languageOf(text) {
-  // A Typst document can say all sorts of things in its code.
-  if (/^#(?:let|set|show|import|include)\b/m.test(text)) return null;
-  const start = text.slice(0, ENOUGH);
-  const outside = start.replace(/^(`{3,})[\s\S]*?^\1/gm, "").replace(/`[^`\n]*`/g, "");
+  const outside = text
+    .slice(0, ENOUGH)
+    .replace(/\r\n?/g, "\n")
+    .replace(/(`{3,})(?!`)[^]*?\1/g, "")
+    .replace(/`(?:[^`\n]|\n(?![ \t]*\n))*`/g, "")
+    .replace(/\/\*[^]{0,2000}?\*\//g, "")
+    .replace(/^[ \t]*\/\/.*$/gm, "");
+  if (TYPST.some((it) => it.test(outside))) return null;
   if (MARKDOWN.some((it) => it.test(outside))) return "markdown";
   if (LATEX.some((it) => it.test(outside))) return "latex";
-  return null;
+  return outside.matchAll(TEX_BRACKETS).some(isFormula) ? "latex" : null;
 }
 
 /** Whether `html` has formulas that say what they are in TeX. */
@@ -52,14 +69,24 @@ function placeholders() {
   return {
     put: (typst) => `\ue000${pieces.push(typst) - 1}\ue001`,
     fill: (text) =>
-      text
-        .replace(/[ \t]*\ue000(\d+)\ue001/g, (whole, i) => {
-          const piece = pieces[i];
-          return (piece.startsWith("\n") ? "" : /^[ \t]*/.exec(whole)[0]) + piece;
-        })
-        .replace(/\n{3,}/g, "\n\n")
-        .trim(),
+      aroundCode(text, (it) =>
+        it
+          .replace(/[ \t]*\ue000(\d+)\ue001/g, (whole, i) => {
+            const piece = pieces[i];
+            return (piece.startsWith("\n") ? "" : /^[ \t]*/.exec(whole)[0]) + piece;
+          })
+          .replace(/\n{3,}/g, "\n\n"),
+      ).trim(),
   };
+}
+
+/** An address as a path of a file; one with a "%" of its own stays as it is. */
+function pathOf(address) {
+  try {
+    return decodeURI(address);
+  } catch {
+    return address;
+  }
 }
 
 async function markdownToTypst(source) {
@@ -87,19 +114,26 @@ async function markdownToTypst(source) {
       extension(
         "mathBlock",
         "block",
-        /\$\$|\\\[/,
-        /^ {0,3}(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\])[ \t]*(?:\n|$)/,
+        /(?<=\n) {0,3}(?:\$\$|\\\[)/,
+        /^ {0,3}(?:\$\$((?:(?!\$\$|\n[ \t]*\n)[^])+)\$\$|\\\[((?:(?!\\\]|\n[ \t]*\n)[^])+)\\\])[ \t]*(?:\n|$)/,
       ),
-      // "$5 and $6" isn't a formula.
+      // "$5 and $6" isn't a formula, nor is "$HOME/$USER".
       extension(
         "mathInline",
         "inline",
         /\$|\\\(/,
-        /^(?:\$\$?(?=\S)((?:\\[\s\S]|[^$\\])*?[^\s\\])\$\$?(?!\d)|\\\(([\s\S]+?)\\\))/,
+        /^(?:\$\$?(?=\S)((?:\\[\s\S]|[^$\\])*?[^\s\\])\$\$?(?!\d|[A-Z]{2})|\\\(([\s\S]+?)\\\))/,
       ),
     ],
   });
-  const { body } = new DOMParser().parseFromString(marked.parse(source), "text/html");
+  // What a file says about itself before it begins.
+  const [about, inner] = /^\s*---[ \t]*\r?\n([^]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(source) ?? [
+    "",
+    "",
+  ];
+  const isAbout = /^[\w-]+:/.test(inner);
+  const html = marked.parse(isAbout ? source.slice(about.length) : source);
+  const { body } = new DOMParser().parseFromString(html, "text/html");
   for (const box of body.querySelectorAll("input[type=checkbox]")) {
     box.replaceWith(box.checked ? "☑ " : "☐ ");
   }
@@ -108,12 +142,13 @@ async function markdownToTypst(source) {
     const isHere = !/^[a-z][a-z+.-]*:/i.test(from);
     const about = alt && `, alt: ${JSON.stringify(alt)}`;
     const typst = isHere
-      ? `#image(${JSON.stringify(decodeURI(from))}${about})`
+      ? `#image(${JSON.stringify(pathOf(from))}${about})`
       : `#link(${JSON.stringify(from)})[${alt.replace(/[[\]#*_$@<\\`]/g, "\\$&") || from}]`;
     image.replaceWith(held.put(typst));
   }
   const text = toTypst(body, { always: true });
-  return text && { text: held.fill(text), failed };
+  const kept = isAbout ? `/*\n${inner.replaceAll("*/", "* /")}\n*/\n\n` : "";
+  return text && { text: kept + held.fill(text), failed };
 }
 
 /** Formatted text with formulas, such as those of Wikipedia and of chats. */
