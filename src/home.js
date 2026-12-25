@@ -154,6 +154,7 @@ export function createHome({
   const noMatchEl = document.getElementById("home-no-match");
   const backEl = document.getElementById("home-back");
   let records = [];
+  let listed = false; // until then, there may well be some
   let current = null; // the project open underneath: { id, name }
 
   backEl.addEventListener("click", () => goBack());
@@ -208,6 +209,7 @@ export function createHome({
       console.warn("listing projects failed:", e);
       records = [];
     }
+    listed = true;
     render();
   }
 
@@ -224,7 +226,7 @@ export function createHome({
     recentEl.replaceChildren(...recent.map(card));
     pinnedWrap.hidden = pinned.length === 0;
     recentWrap.hidden = recent.length === 0;
-    emptyEl.hidden = records.length > 0;
+    emptyEl.hidden = !listed || records.length > 0;
     noMatchEl.hidden = records.length === 0 || visible.length > 0 || found.length > 0 || searching;
     searchEl.parentElement.hidden = records.length < (isPhone ? 4 : 2);
   }

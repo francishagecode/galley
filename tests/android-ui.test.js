@@ -413,7 +413,18 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     assert.equal(await page.locator(".phone-title b").textContent(), "Trip");
     await page.goto(new URL("/", page.url()).href);
     await page.locator("body:not(.booting) .cm-content", { hasText: "The sea" }).waitFor();
+    // The projects aren't read yet, which isn't to say there are none.
+    const empty = page.locator("#home-empty");
+    await empty.evaluate((el) => {
+      const look = () => (el.dataset.seen ||= el.hidden ? "" : "yes");
+      new globalThis.MutationObserver(look).observe(el, {
+        attributes: true,
+        attributeFilter: ["hidden"],
+      });
+    });
     await button("Projects").tap();
+    await page.locator(".project-card", { hasText: "Trip" }).waitFor();
+    assert.ok(!(await empty.getAttribute("data-seen")));
   });
 
   step("what's written is found from the projects screen", async () => {
