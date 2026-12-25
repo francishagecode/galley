@@ -3,7 +3,7 @@
 
 import { check, field, h, icon, iconButton, showDialog } from "./dom.js";
 import { parseConflicts } from "./diff.js";
-import { ask, git, onGitProgress, open, paths, versionThumbUrl } from "./platform.js";
+import { ask, git, isPhone, onGitProgress, open, paths, versionThumbUrl } from "./platform.js";
 import { showContextMenu, timeAgo } from "./ui.js";
 
 const PARENT_KEY = "galley.newProjectParent";
@@ -362,7 +362,7 @@ export async function askClone() {
       name,
       h(
         "div",
-        { class: "field" },
+        { class: "field", hidden: isPhone }, // it has one place for them
         h("span", {}, "Location"),
         h(
           "div",
