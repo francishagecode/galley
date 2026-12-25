@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS = {
   textWidth: 0, // the widest a line gets, in characters; 0 for as wide as the pane
   lineNumbers: true,
   activeLine: true, // the cursor's is marked
+  cursorBlink: true,
   folding: true,
   scrollPastEnd: true,
   typewriter: false, // keep the cursor's line in the middle

@@ -198,6 +198,12 @@ const PAGES = [
             control: "switch",
           },
           {
+            key: "cursorBlink",
+            title: "Blinking cursor",
+            description: "Otherwise it stays on.",
+            control: "switch",
+          },
+          {
             key: "folding",
             title: "Folding arrows",
             description: "To fold sections and blocks away, beside the text.",

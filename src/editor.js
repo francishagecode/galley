@@ -31,6 +31,7 @@ import {
 } from "@codemirror/autocomplete";
 import { search, searchKeymap, openSearchPanel } from "@codemirror/search";
 import { setDiagnostics } from "@codemirror/lint";
+import { cursorBlink } from "./blink.js";
 import { continueList, toggleHeading, toggleList, toggleWrap } from "./editing.js";
 import {
   typstFolding,
@@ -64,6 +65,7 @@ const PREFERENCES = {
   suggestWhileTyping: true,
   scrollPastEnd: true,
   typewriter: false,
+  cursorBlink: true,
   dimOthers: false, // all but the paragraph at the cursor
 };
 
@@ -141,6 +143,7 @@ function preferenceExtensions(settings, plain) {
     s.continueLists && !plain ? keymap.of([{ key: "Enter", run: running(continueList) }]) : [],
     s.scrollPastEnd ? scrollPastEnd() : [],
     s.typewriter ? typewriter : [],
+    cursorBlink(s.cursorBlink),
     s.dimOthers ? paragraphFocus : [],
     autocompletion({
       activateOnTyping: s.suggestWhileTyping,
