@@ -509,7 +509,7 @@ export function createPhone(workspace) {
           disabled: isEntry,
           action: () => workspace.setEntry(path),
         },
-        workspace.git.tracked && {
+        workspace.git.hasVersions && {
           icon: "history",
           label: "Its versions",
           action: () => workspace.git.fileVersions(path),
@@ -653,7 +653,11 @@ export function createPhone(workspace) {
             : "To look back at, or go back to",
           action: () => git.saveAndSync(),
         },
-        git.tracked && { icon: "history", label: "Versions", action: () => git.versions() },
+        git.hasVersions && {
+          icon: "history",
+          label: "Earlier versions",
+          action: () => git.versions(),
+        },
         project.kind === "folder" && { icon: "branch", label: git.ready ? "Changes and branches" : "Keep versions with Git", action: () => openPanel("git") }, // prettier-ignore
         project.kind === "folder" && { icon: "files", label: "Files", action: () => openPanel("files") }, // prettier-ignore
         project.kind === "folder" && { icon: "image", label: "Images", action: () => openPanel("images") }, // prettier-ignore

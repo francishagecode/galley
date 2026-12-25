@@ -4,6 +4,11 @@
    What's touched most is at the bottom; targets are at least 44 px.
    --------------------------------------------------------------------- */
 
+/* What's hidden stays so, whatever way it's laid out below. */
+.phone [hidden] {
+  display: none !important;
+}
+
 body.phone {
   --tap: 48px;
   --r-sheet: 22px;

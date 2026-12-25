@@ -155,6 +155,16 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
       });
       assert.match(log, /^Ada\n[\s\S]*main\.typ/);
     });
+    await eventually(async () => {
+      await button("More").tap();
+      const versions = inSheet("Earlier versions");
+      if (await versions.isVisible()) return versions.tap();
+      await back();
+      throw new Error("no versions to look at");
+    });
+    await page.locator("dialog[open]").getByText("Ada").first().waitFor();
+    await back();
+    await page.locator("dialog[open]").waitFor({ state: "detached" });
   });
 
   step("a quick note goes in Notes, on top", async () => {

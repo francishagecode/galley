@@ -1092,6 +1092,10 @@ export function createGit({ panelEl, chipEl, badgeEl, ...host }) {
     get ready() {
       return isReady();
     },
+    /** Whether there are versions to look at. */
+    get hasVersions() {
+      return isReady() && Boolean(status.head);
+    },
     /** Whether there's a server to sync with. */
     get shared() {
       return isReady() && status.remotes.length > 0;
