@@ -99,6 +99,7 @@ import {
   pickSymbol,
   symbolMarkup,
 } from "./insert.js";
+import { newLabel, pickReference, referenceTo } from "./refer.js";
 import { createOutline, fileOutline, headingAt } from "./outline.js";
 import {
   changeLevel,
@@ -4184,6 +4185,40 @@ async function listPackages() {
   }
 }
 
+/** Refers to something in the document, or a source, giving it a label if need be. */
+async function insertReference() {
+  const key = syncKey();
+  if (!isTypst(activePath ?? ".typ") || !(await engineReady())) return;
+  const targets = await invoke("list_references");
+  const picked = await pickReference(targets);
+  if (!picked || key !== syncKey()) return;
+  const changes = new Map();
+  let target = picked;
+  if (!picked.label) {
+    target = { ...picked, label: newLabel(picked, targets) };
+    const { path, untitled, offset } = picked.place;
+    const put = { from: offset, to: offset, insert: ` <${target.label}>` };
+    changes.set(untitled ? UNTITLED : path, [put]);
+  }
+  const { state } = view;
+  const { from, to } = state.selection.main;
+  const insert = referenceTo(target, {
+    mode: modeForInsert(state, from),
+    before: state.sliceDoc(state.doc.lineAt(from).from, from),
+    after: state.sliceDoc(to, Math.min(to + 20, state.doc.lineAt(to).to)),
+    selected: state.sliceDoc(from, to),
+  });
+  const here = [...(changes.get(key) ?? []), { from, to, insert }];
+  const [label] = here;
+  const moved = here.length > 1 && label.from <= from ? label.insert.length : 0;
+  const cursor = from + moved + insert.length;
+  await changeFiles(changes.set(key, here), {
+    userEvent: "input",
+    selection: { anchor: cursor },
+  });
+  view.focus();
+}
+
 async function insertPackage() {
   const packages = await listPackages();
   const chosen = packages && (await pickPackage(packages));
@@ -4329,6 +4364,7 @@ commands.bind({
     ),
   "format.rule": () => insertSnippet(view, "\n#line(length: 100%)\n"),
 
+  "insert.reference": insertReference,
   "insert.symbol": insertSymbol,
   "insert.package": insertPackage,
   "insert.updatePackages": updatePackages,

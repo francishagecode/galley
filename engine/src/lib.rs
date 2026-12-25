@@ -24,6 +24,7 @@ mod format;
 mod ide;
 mod names;
 mod raster;
+mod refer;
 mod select;
 mod signature;
 mod typst_world;

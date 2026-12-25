@@ -4,7 +4,12 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { EditorState } from "@codemirror/state";
 import { ensureSyntaxTree } from "@codemirror/language";
-import { completionPlace, engineCompletions, knownCompletions } from "../src/typst-complete.js";
+import {
+  completionPlace,
+  engineCompletions,
+  knownCompletions,
+  matchingLabels,
+} from "../src/typst-complete.js";
 import { isName, typstLanguage } from "../src/typst-language.js";
 
 /** A state for `text`, with the cursor at the "|" in it. */
@@ -93,6 +98,23 @@ describe("the engine's completions", () => {
     assert.equal(field.options.length, 1);
     const whole = engineCompletions({ from: 2, options }, { kind: "math", from: 2 });
     assert.ok(whole.options.some((o) => o.label === "frac"));
+  });
+
+  it("finds labels by what they're on", () => {
+    const sources = [
+      ["vaswani2017", "Attention Is All You Need"],
+      ["need-for-speed", "Fast cars"],
+      ["fig:attention", "A map"],
+      ["at-home", null],
+    ].map(([label, detail]) => ({ label, detail }));
+    const found = (typed) => matchingLabels(sources, typed).map((o) => o.label);
+    assert.equal(found("").length, 4);
+    assert.deepEqual(found("att"), ["fig:attention", "vaswani2017"]);
+    assert.deepEqual(found("need"), ["need-for-speed", "vaswani2017"]);
+    assert.deepEqual(found("all-need"), ["vaswani2017"]);
+    assert.deepEqual(found("vwn"), ["vaswani2017"]);
+    assert.deepEqual(found("eed"), ["need-for-speed"]);
+    assert.deepEqual(found("nothing"), []);
   });
 
   it("is nothing when there's nothing", () => {

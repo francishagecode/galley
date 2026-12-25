@@ -31,6 +31,8 @@ bundles.
   means.
 - **Move a section** by dragging its heading in the outline, or raise and lower it
   a level with everything under it (right-click the heading).
+- **References** (`Ctrl+Alt+R`) are picked from the document's sections, figures,
+  equations and sources by what they say. What has no label yet gets one.
 - **Colors** show beside their `rgb(…)`; click one to pick another.
 - **Your own snippets** complete by name, with places to fill in
   (_Settings > Snippets_).

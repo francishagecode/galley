@@ -148,7 +148,7 @@ pub struct Place {
     offset: u32,
 }
 
-fn place(world: &EditorWorld, id: FileId, byte: usize) -> Option<Place> {
+pub fn place(world: &EditorWorld, id: FileId, byte: usize) -> Option<Place> {
     let source = world.source(id).ok()?;
     Some(Place {
         path: world

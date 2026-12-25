@@ -22,7 +22,7 @@ use typst_layout::PagedDocument;
 
 use crate::typst_world::{untitled_id, EditorWorld, Package, ProjectOptions, SharedAssets};
 use crate::visual::{self, ImageOp, Target};
-use crate::{export, ide, names, signature, Shared};
+use crate::{export, ide, names, refer, signature, Shared};
 
 /// Work the compile thread hands off to another thread, so a long export
 /// doesn't hold up the live preview.
@@ -387,6 +387,9 @@ impl Compiler {
             "document_outline" => self
                 .compiled()
                 .and_then(|(world, doc)| json(ide::outline(world, doc))),
+            "list_references" => self
+                .compiled()
+                .and_then(|(world, doc)| json(refer::list(world, doc))),
             "count_words" => parse(args)
                 .and_then(|a: CountArgs| json(self.count_words(a.path.as_deref(), a.selection)?)),
             // Where a package is on disk, once it's been downloaded.

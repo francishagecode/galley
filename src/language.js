@@ -41,7 +41,8 @@ export function createLanguage({ invoke, caughtUp, path, hovers, hints }) {
     }
     const known = knownCompletions(place);
     const asked = ask("complete", pos, { explicit }).then(
-      (found) => found && engineCompletions(found, place),
+      (found) =>
+        found && engineCompletions(found, { ...place, typed: state.sliceDoc(place.from, pos) }),
     );
     const late = known && !explicit && new Promise((r) => setTimeout(r, PATIENCE, known));
     const found = await (late ? Promise.race([asked, late]) : asked);

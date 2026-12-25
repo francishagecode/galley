@@ -1395,6 +1395,72 @@ fn exports_the_file_asked_for_and_nothing_of_another_project() {
 }
 
 #[test]
+fn lists_what_can_be_referred_to() {
+    let main = r##"#set heading(numbering: "1.")
+#set math.equation(numbering: "(1)")
+#let fig(c) = figure(rect(), caption: c)
+= Größe <sec:size>
+#figure(table[a], caption: [Some _numbers_])
+#fig[Made elsewhere]
+#fig[Labelled] <fig:made>
+Inline $x$, and
+$ a + b $
+#[*bold* <word>]
+#for i in range(2) [#figure([#i], caption: [In a loop])]
+#include "part.typ"
+#bibliography("refs.bib")
+"##;
+    let part = "== Next // comment\n#heading(numbering: none)[Plain]\n";
+    let bib = "@article{doe, title = {On Things}, author = {Doe, J.}, year = 2020}\n";
+    let p = Project::new(&[("main.typ", main), ("part.typ", part), ("refs.bib", bib)]);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+
+    let found = call(&engine, "list_references", json!({}));
+    let found: Vec<_> = found
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| {
+            // Where a label would go: what's written before it on its line.
+            let place = &it["place"];
+            let before = place["path"].as_str().map(|path| {
+                let text = std::fs::read_to_string(path).unwrap();
+                let at = place["offset"].as_u64().unwrap() as usize;
+                let text: Vec<u16> = text.encode_utf16().take(at).collect();
+                let text = String::from_utf16(&text).unwrap();
+                text.lines().last().unwrap().to_string()
+            });
+            let known = before.or(it["label"].as_str().map(|label| format!("<{label}>")));
+            let numbered = if it["numbered"].as_bool().unwrap() {
+                ""
+            } else {
+                " (no number)"
+            };
+            format!(
+                "{} {}: {}{numbered}",
+                it["kind"].as_str().unwrap(),
+                it["text"].as_str().unwrap(),
+                known.unwrap()
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "heading Größe: <sec:size>",
+            "table Some numbers: #figure(table[a], caption: [Some _numbers_])",
+            "figure Labelled: <fig:made>",
+            "equation a + b: $ a + b $",
+            "other bold: <word> (no number)",
+            "heading Next: == Next",
+            "heading Plain: #heading(numbering: none)[Plain] (no number)",
+            "source On Things: <doe>",
+        ]
+    );
+}
+
+#[test]
 fn says_what_a_call_takes() {
     let lib = "#let note(body, color: red, ..rest) = body\n#let big = text.with(size: 20pt)\n";
     // Each call has its cursor at "|"; they're compiled without it.

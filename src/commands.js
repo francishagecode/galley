@@ -89,6 +89,7 @@ const COMMAND_ROWS = [
   ["format.table", "Table", "Format", "text"],
   ["format.rule", "Horizontal Rule", "Format", "text"],
 
+  ["insert.reference", "Insert Reference…", "Insert", "workspace", "Mod+Alt+R"],
   ["insert.symbol", "Insert Symbol…", "Insert", "workspace", "Mod+Alt+S"],
   ["insert.package", "Insert Package…", "Insert", "workspace"],
   ["insert.updatePackages", "Update Packages…", "Insert", "workspace"],

@@ -1,5 +1,6 @@
 import { snippetCompletion } from "@codemirror/autocomplete";
 import { modeAt } from "./typst-language.js";
+import { fuzzyScore } from "./ui.js";
 
 // What can be written at the cursor. The engine knows best (see language.js):
 // the document's own functions, its labels, a function's parameters. The lists
@@ -412,5 +413,47 @@ export function engineCompletions({ from, options }, place) {
     if (from === place.from) for (const o of known.values()) if (!seen.has(o.label)) list.push(o);
     return { from, options: list, validFor: VALID.field };
   }
+  if (place.kind === "ref") return labelCompletions(from, list, place.typed ?? "");
   return { from, options: list, validFor: VALID[place.kind] };
+}
+
+/** Labels are found by what they're on, or a source's title, as well. */
+function labelCompletions(from, all, typed) {
+  const filtered = (typed) => ({
+    from,
+    options: matchingLabels(all, typed),
+    filter: false,
+    getMatch: ({ label }) => {
+      const at = label.toLowerCase().indexOf(typed.toLowerCase());
+      return typed && at >= 0 ? [at, at + typed.length] : [];
+    },
+    update(_current, start, end, { state }) {
+      const typed = state.sliceDoc(start, end);
+      return VALID.ref.test(typed) ? { ...filtered(typed), from: start } : null;
+    },
+  });
+  return filtered(typed);
+}
+
+/**
+ * The `options` that fit what's typed, best first: labels that start with it,
+ * have a part that does, or have it somewhere; then those whose text has words
+ * that start with its parts; and labels with its letters in that order.
+ */
+export function matchingLabels(options, typed) {
+  if (!typed) return options;
+  const query = typed.toLowerCase();
+  const parts = query.split(/[_:.-]+/).filter(Boolean);
+  const rank = ({ label, detail }) => {
+    const name = label.toLowerCase();
+    if (name.startsWith(query)) return 0;
+    const at = name.indexOf(query);
+    if (at > 0) return /[_:.-]/.test(name[at - 1]) ? 1 : 2;
+    const words = detail?.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    if (parts.length && parts.every((part) => words.some((word) => word.startsWith(part))))
+      return 3;
+    return fuzzyScore(query, name) >= 0 ? 4 : Infinity;
+  };
+  const ranked = options.map((option) => [rank(option), option]).filter(([r]) => r < Infinity);
+  return ranked.sort(([a], [b]) => a - b).map(([, option]) => option);
 }

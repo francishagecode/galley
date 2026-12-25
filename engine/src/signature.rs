@@ -215,7 +215,7 @@ fn resolve(world: &EditorWorld, callee: &LinkedNode) -> Option<Known> {
         }
         SyntaxKind::FieldAccess | SyntaxKind::MathFieldAccess => {
             let target = callee.children().next()?;
-            let field = callee.children().last()?.get().full_text();
+            let field = callee.children().next_back()?.get().full_text();
             let Known::Value(value) = resolve(world, &target)? else {
                 return None;
             };
