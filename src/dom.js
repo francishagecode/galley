@@ -84,7 +84,8 @@ export function check(label, checked = false) {
 }
 
 /** Whether a dialog (the settings screen included) is over the window. */
-export const dialogOpen = () => document.querySelector("dialog[open], .modal-scrim") !== null;
+export const dialogOpen = () =>
+  document.querySelector("dialog[open], .modal-scrim, .quickpick-scrim") !== null;
 
 /**
  * Shows a dialog with `body` (nodes) and its buttons. `onSubmit` does the work:
