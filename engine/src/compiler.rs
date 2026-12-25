@@ -187,6 +187,10 @@ pub struct Compiler {
     /// How long the compiles that failed took since old results were last
     /// forgotten.
     failed_ms: u64,
+    /// What's left for `tidy`: the document before, and whether the last
+    /// compile succeeded and how long it took.
+    outdated: Option<Arc<PagedDocument>>,
+    untidy: Option<(bool, u64)>,
     /// Typst Universe's packages, once the frontend sent the list of them.
     package_index: Vec<Package>,
     /// Those and the ones on this machine; listed when first needed.
@@ -217,6 +221,8 @@ impl Compiler {
             compile_ms: 0,
             sources: vec![],
             failed_ms: 0,
+            outdated: None,
+            untidy: None,
             package_index: vec![],
             packages: None,
         }
@@ -587,7 +593,7 @@ impl Compiler {
                 self.shared.pages.lock().replace(store);
                 self.sources = read;
                 pages_ms = t_pages.elapsed().as_millis() as u64;
-                self.document = Some(Arc::new(doc));
+                self.outdated = self.document.replace(Arc::new(doc));
                 self.document_main = Some(main);
                 self.compile_ms = compile_ms;
                 result.success = true;
@@ -600,7 +606,7 @@ impl Compiler {
                 diagnostics = all;
             }
         }
-        self.forget_unused(result.success, compile_ms);
+        self.untidy = Some((result.success, compile_ms));
         result.diagnostics = diagnostics;
         result.timing = CompileTiming {
             apply_ms,
@@ -609,6 +615,15 @@ impl Compiler {
             total_ms: t_total.elapsed().as_millis() as u64,
         };
         Ok(result)
+    }
+
+    /// What a compile leaves to be cleared away. It can take a tenth as long as
+    /// the compile, so it's done once the preview has its answer.
+    pub fn tidy(&mut self) {
+        self.outdated = None;
+        if let Some((success, compile_ms)) = self.untidy.take() {
+            self.forget_unused(success, compile_ms);
+        }
     }
 
     /// Has Typst forget results that the last few compiles didn't use. It keeps

@@ -91,7 +91,10 @@ impl Engine {
                     let outcome =
                         catch_unwind(AssertUnwindSafe(|| compiler.handle(&command, &args)));
                     match outcome {
-                        Ok(Outcome::Done(result)) => reply(result),
+                        Ok(Outcome::Done(result)) => {
+                            reply(result);
+                            compiler.tidy();
+                        }
                         Ok(Outcome::Detach(work)) => {
                             std::thread::spawn(move || {
                                 let result = catch_unwind(AssertUnwindSafe(work))
