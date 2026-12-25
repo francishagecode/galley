@@ -1,10 +1,11 @@
 #!/bin/bash
-# Starts the emulator "galley" and waits until it's ready to be tested on. For CI.
+# Starts the emulator "galley", drawing with $GPU, and waits until it's ready to be
+# tested on. For CI.
 set -e
 
 "$ANDROID_HOME/emulator/emulator" -avd galley -no-window -no-audio -no-boot-anim \
   -no-snapshot -wipe-data -no-metrics -cores 4 -memory 4096 \
-  -gpu swiftshader_indirect -feature -Vulkan `# Android 16 has frozen with it` \
+  -gpu "$GPU" -feature -Vulkan `# Android 16 has frozen with it` \
   >> "$RUNNER_TEMP/emulator.log" 2>&1 &
 timeout 400 adb wait-for-device shell \
   'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'

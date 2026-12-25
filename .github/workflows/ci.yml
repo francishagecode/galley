@@ -68,13 +68,17 @@ jobs:
 
   # On the newest Android, and one that many phones still have.
   device:
+    name: device (${{ matrix.android }})
     needs: android
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        android: [34, 36]
+        include:
+          - { android: 34, gpu: swiftshader }
+          - { android: 36, gpu: swangle } # with the other, the emulator crashes too often
     env:
+      GPU: ${{ matrix.gpu }}
       IMAGE: system-images;android-${{ matrix.android }};google_apis;x86_64
       ANDROID_AVD_HOME: /home/runner/.android/avd
       ELECTRON_SKIP_BINARY_DOWNLOAD: 1
