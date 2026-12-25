@@ -652,8 +652,8 @@ fn compile_fitted(
     warned.output.is_ok().then_some(warned)
 }
 
-/// Where the character at byte `cursor` of `source` was laid out, on each page
-/// it appears on (text in a header repeats on every page). Like
+/// Where the character at byte `cursor` of `source` was laid out: everywhere, as
+/// a heading is in the table of contents too, and a header on every page. Like
 /// `typst_ide::jump_from_cursor`, but finds the glyph under the cursor rather
 /// than where its whole run of text starts, which in a long paragraph can be
 /// several lines earlier.
@@ -672,53 +672,68 @@ fn cursor_positions(doc: &PagedDocument, source: &Source, cursor: usize) -> Vec<
     doc.pages()
         .iter()
         .enumerate()
-        .filter_map(|(page, p)| {
-            let mut best = None;
-            find_glyph(
+        .flat_map(|(page, p)| {
+            let mut found = Glyphs::default();
+            find_glyphs(
                 &p.frame,
                 Transform::identity(),
                 node.span(),
                 within,
-                &mut best,
+                &mut found,
             );
-            best.map(|(_, point, size): (usize, Point, Abs)| DocPosition {
-                page,
-                x: point.x.to_pt(),
-                y: point.y.to_pt(),
-                size: Some(size.to_pt()),
-            })
+            found
+                .places
+                .into_iter()
+                .map(move |(point, size)| DocPosition {
+                    page,
+                    x: point.x.to_pt(),
+                    y: point.y.to_pt(),
+                    size: Some(size.to_pt()),
+                })
         })
         .collect()
 }
 
-/// Finds the last glyph of `span` at or before offset `within` in it.
-fn find_glyph(
-    frame: &Frame,
-    ts: Transform,
-    span: Span,
-    within: usize,
-    best: &mut Option<(usize, Point, Abs)>,
-) {
+/// The glyphs for one place in the source, and their size.
+#[derive(Default)]
+struct Glyphs {
+    offset: usize,
+    places: Vec<(Point, Abs)>,
+}
+
+/// Finds the last glyph of `span` at or before offset `within` in it, each time
+/// it's there.
+fn find_glyphs(frame: &Frame, ts: Transform, span: Span, within: usize, found: &mut Glyphs) {
     for (pos, item) in frame.items() {
         match item {
             FrameItem::Group(group) => {
                 let ts = ts
                     .pre_concat(Transform::translate(pos.x, pos.y))
                     .pre_concat(group.transform);
-                find_glyph(&group.frame, ts, span, within, best);
+                find_glyphs(&group.frame, ts, span, within, found);
             }
             FrameItem::Text(text) => {
                 let mut x = pos.x;
+                let mut best: Option<(usize, Abs)> = None;
                 for glyph in &text.glyphs {
                     let offset = usize::from(glyph.span.1);
                     if glyph.span.0 == span
                         && offset <= within
-                        && best.as_ref().is_none_or(|(b, ..)| offset >= *b)
+                        && best.is_none_or(|(b, _)| offset >= b)
                     {
-                        *best = Some((offset, Point::new(x, pos.y).transform(ts), text.size));
+                        best = Some((offset, x));
                     }
                     x += glyph.x_advance.at(text.size);
                 }
+                let Some((offset, x)) = best.filter(|(b, _)| *b >= found.offset) else {
+                    continue;
+                };
+                if offset > found.offset {
+                    found.offset = offset;
+                    found.places.clear();
+                }
+                let place = Point::new(x, pos.y).transform(ts);
+                found.places.push((place, text.size));
             }
             _ => {}
         }

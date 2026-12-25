@@ -857,6 +857,16 @@ fn a_document_can_be_laid_out_for_a_screen() {
         }),
     );
     assert_eq!(clicked["offset_utf16"], offset);
+    // The heading is in the contents, and further down.
+    let heading = at(utf16_offset(text, "Größe\nSome") + 1);
+    let heights: Vec<f64> = heading
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|place| place["y"].as_f64().unwrap())
+        .collect();
+    assert_eq!(heights.len(), 2, "{heading}");
+    assert!(heights[0] < heights[1], "{heading}");
     // The header is gone, and with it the place its text had.
     assert_eq!(at(utf16_offset(text, "of it])")), json!([]));
 
