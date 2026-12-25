@@ -99,10 +99,11 @@ export function buildSnippets({ settings, changed }) {
 
 /**
  * The open project's options: `project()` gives `{ name, options }` with
- * `inputs` (by name) and `fontFolders`, or null when none is open, `change(options)`
- * sets them, and `pickFolder()` asks for a folder.
+ * `inputs` (by name) and `fontFolders`, and the `goal` for its words, or null when
+ * none is open. `change(options)` and `setGoal(words)` set them, and `pickFolder()`
+ * asks for a folder.
  */
-export function buildProject({ project, change, pickFolder }) {
+export function buildProject({ project, change, setGoal, pickFolder }) {
   const el = h("div", { class: "settings-stack" });
   // What's in the fields, which may not make inputs yet: a name can be missing.
   let inputs = [];
@@ -145,6 +146,20 @@ export function buildProject({ project, change, pickFolder }) {
     );
   }
 
+  function goalRow() {
+    const field = h("input", {
+      type: "number",
+      class: "settings-input is-number",
+      min: 0,
+      step: 100,
+      value: project().goal || "",
+      placeholder: "None",
+      "aria-label": "Word goal",
+      on: { input: () => setGoal(Math.max(0, Math.round(Number(field.value)) || 0)) },
+    });
+    return h("label", { class: "settings-row is-compact" }, h("span", {}, "Words to write"), field);
+  }
+
   function draw() {
     const { fontFolders } = options();
     const addInput = h(
@@ -179,6 +194,11 @@ export function buildProject({ project, change, pickFolder }) {
       "Add folder…",
     );
     el.replaceChildren(
+      section(
+        "Goal",
+        "How long the document should get. The line along the bottom says how far it is.",
+        goalRow(),
+      ),
       section(
         "Inputs",
         "Values the document can read with sys.inputs, like the Typst command's --input. They're all text.",

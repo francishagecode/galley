@@ -474,7 +474,7 @@ const PAGES = [
     id: "project",
     label: "This Project",
     build: buildProject,
-    about: "this project inputs sys.inputs fonts font folders",
+    about: "this project inputs sys.inputs fonts font folders goal words length",
   },
   {
     id: "git",

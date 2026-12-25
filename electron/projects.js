@@ -23,6 +23,7 @@ const STATE_KEYS = [
   "viewMode",
   "exported",
   "options",
+  "goal",
 ];
 
 export const THUMB_SCHEME = "galley-thumb";

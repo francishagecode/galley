@@ -95,6 +95,7 @@ const COMMAND_ROWS = [
   ["insert.package", "Insert Package…", "Insert", "workspace"],
   ["insert.updatePackages", "Update Packages…", "Insert", "workspace"],
 
+  ["view.words", "Words by Section…", "View", "workspace"],
   ["view.sidebar", "Toggle Sidebar", "View", "workspace", "Mod+\\"],
   ["view.outline", "Show Outline", "View", "workspace"],
   ["view.images", "Show Images", "View", "workspace"],

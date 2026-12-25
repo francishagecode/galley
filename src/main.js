@@ -90,7 +90,7 @@ import { createPresenter } from "./present.js";
 import { createSearchPanel } from "./search-panel.js";
 import { createSettingsMenu, isLightTheme, setLanguages, THEMES } from "./settings.js";
 import { snippetSource } from "./snippets.js";
-import { createStatusLine } from "./status-line.js";
+import { createStatusLine, pickSection } from "./status-line.js";
 import { isForPick, quickPick, showContextMenu, timeAgo } from "./ui.js";
 import {
   importPlace,
@@ -177,6 +177,7 @@ const project = {
   collapsed: new Set(), // collapsed folder rel-paths in the tree
   cursors: {}, // where the cursor was in files opened before, by path
   fonts: [], // font files among them, which the document can use
+  goal: 0, // how many words the document should have; 0 for none
   options: projectOptions(), // see ProjectOptions in engine/src/typst_world.rs
   entry: null, // the main file the preview compiles ("folder" only)
   missingEntry: null, // the main file, while the branch that's out hasn't got it
@@ -471,7 +472,13 @@ const settingsMenu = createSettingsMenu({
   shortcuts: () => commands,
   actions: { exportSettings, importSettings },
   project: {
-    project: () => project.id && { name: projectName(), options: project.options },
+    project: () =>
+      project.id && { name: projectName(), options: project.options, goal: project.goal },
+    setGoal(words) {
+      project.goal = words;
+      saveProjectState();
+      scheduleCounts();
+    },
     pickFolder: () => open({ multiple: false, directory: true }),
     change(options) {
       project.options = options;
@@ -1605,6 +1612,7 @@ function flushProjectState() {
         spreadFit: fits.spread,
         exported: exporting.last,
         options: project.options,
+        goal: project.goal,
       },
     })
     .catch((e) => console.warn("saving project state failed:", e));
@@ -1670,6 +1678,7 @@ function resetWorkspace() {
     cursors: {},
     fonts: [],
     options: projectOptions(),
+    goal: 0,
     entry: null,
     missingEntry: null,
   });
@@ -1780,6 +1789,7 @@ async function openFolderProject(root, preferredActive = null, { quiet = false }
   project.collapsed = new Set(record.state?.collapsed ?? []);
   project.cursors = record.state?.cursors ?? {};
   project.options = projectOptions(record.state?.options);
+  project.goal = record.state?.goal || 0;
   project.entry = has(record.entry) ? record.entry : pickInitialFile(files);
   restoreViewState(record.state);
   watch(root);
@@ -1830,6 +1840,7 @@ async function openLoneFile(path, { quiet = false } = {}) {
   project.id = path;
   project.cursors = record.state?.cursors ?? {};
   project.options = projectOptions(record.state?.options);
+  project.goal = record.state?.goal || 0;
   const buf = addBuffer(path, content);
   view.setState(buf.state);
   applyEditorSettings();
@@ -3556,7 +3567,16 @@ async function countWords() {
   const { from, to } = view.state.selection.main;
   const selection = from === to ? null : [from, to];
   const counts = await invoke("count_words", { path, selection }).catch(() => undefined);
-  if (path === activePath) statusLine.words(counts);
+  if (path === activePath) statusLine.words(counts, project.goal);
+}
+
+/** Lists how much is written in each section, to go to one. */
+async function showWords() {
+  await engineCaughtUp(3000);
+  const sections = await invoke("count_sections").catch(() => null);
+  if (!sections) return flashStatus("The document has to compile once for that.");
+  const section = await pickSection(sections, project.goal);
+  if (section) goToPlace(section.place ?? { path: project.entry, offset: 0 });
 }
 
 function applySidebarVisibility() {
@@ -4526,6 +4546,7 @@ commands.bind({
 
   "view.sidebar": () => toggleSidebar(),
   "view.outline": () => showSidebarTab("outline"),
+  "view.words": showWords,
   "view.images": () => showSidebarTab("images"),
   "view.git": () => {
     showGit();

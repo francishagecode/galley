@@ -407,6 +407,9 @@ impl Compiler {
                 .and_then(|(world, doc)| json(refer::list(world, doc))),
             "count_words" => parse(args)
                 .and_then(|a: CountArgs| json(self.count_words(a.path.as_deref(), a.selection)?)),
+            "count_sections" => self
+                .compiled()
+                .and_then(|(world, _)| json(ide::sections(world))),
             // Where a package is on disk, once it's been downloaded.
             "obtain_package" => match parse(args) {
                 Ok(PackageArgs { spec }) => {

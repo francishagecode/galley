@@ -675,6 +675,12 @@
   color: var(--fg-faint);
 }
 
+.settings-input.is-number {
+  width: 120px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------- the user's words ---------- */
 
 .settings-input.is-words {

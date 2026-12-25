@@ -6,12 +6,13 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use serde::Serialize;
-use typst::foundations::{NativeElement, Scope, Selector, StyleChain, Value};
+use typst::foundations::{NativeElement, PathOrStr, Scope, Selector, StyleChain, Value};
 use typst::introspection::Introspector;
 use typst::model::HeadingElem;
+use typst::syntax::ast::AstNode;
 use typst::syntax::package::PackageSpec;
 use typst::syntax::{
-    is_ident, FileId, LinkedNode, Side, Source, SyntaxKind, SyntaxNode, VirtualRoot,
+    ast, is_ident, FileId, LinkedNode, Side, Source, SyntaxKind, SyntaxNode, VirtualRoot,
 };
 use typst::{Library, LibraryExt, World, WorldExt};
 use typst_ide::{CompletionKind, Definition, Tooltip};
@@ -253,6 +254,10 @@ impl std::ops::AddAssign for Count {
 pub fn count_words(root: &SyntaxNode, range: std::ops::Range<usize>) -> Count {
     let mut text = String::new();
     prose(root, 0, &range, &mut text);
+    count(&text)
+}
+
+fn count(text: &str) -> Count {
     Count {
         words: text
             .split_whitespace()
@@ -288,6 +293,97 @@ fn prose(node: &SyntaxNode, at: usize, range: &std::ops::Range<usize>, out: &mut
                 prose(child, at, range, out);
                 at += child.len();
             }
+        }
+    }
+}
+
+/// What's written between a heading and the next one, whatever its level.
+#[derive(Serialize)]
+pub struct Section {
+    /// 0 for what's before the first heading.
+    level: usize,
+    /// The heading as it's written, without its "=".
+    heading: String,
+    place: Option<Place>,
+    #[serde(flatten)]
+    count: Count,
+}
+
+/// The document's sections with how much is in them, in order, going into the
+/// files it includes.
+pub fn sections(world: &EditorWorld) -> Vec<Section> {
+    let mut walk = Sections {
+        world,
+        open: vec![],
+        found: vec![Section {
+            level: 0,
+            heading: String::new(),
+            place: None,
+            count: Count::default(),
+        }],
+        text: String::new(),
+    };
+    walk.file(world.main());
+    walk.close();
+    walk.found
+}
+
+struct Sections<'a> {
+    world: &'a EditorWorld,
+    /// The files that are being read, which include each other.
+    open: Vec<FileId>,
+    found: Vec<Section>,
+    /// What's in the last section so far.
+    text: String,
+}
+
+impl Sections<'_> {
+    fn file(&mut self, id: FileId) {
+        if self.open.contains(&id) || matches!(id.root(), VirtualRoot::Package(_)) {
+            return;
+        }
+        if let Ok(source) = self.world.source(id) {
+            self.open.push(id);
+            self.node(&LinkedNode::new(source.root()), id);
+            self.open.pop();
+            self.text.push(' ');
+        }
+    }
+
+    fn close(&mut self) {
+        if let Some(section) = self.found.last_mut() {
+            section.count = count(&std::mem::take(&mut self.text));
+        }
+    }
+
+    fn node(&mut self, node: &LinkedNode, id: FileId) {
+        match node.kind() {
+            SyntaxKind::Heading => {
+                self.close();
+                let heading = node.cast::<ast::Heading>();
+                self.found.push(Section {
+                    level: heading.map_or(1, |heading| heading.depth().get()),
+                    heading: heading.map_or(String::new(), |heading| {
+                        heading.body().to_untyped().full_text().to_string()
+                    }),
+                    place: place(self.world, id, node.offset()),
+                    count: Count::default(),
+                });
+                prose(node, 0, &(0..node.len()), &mut self.text);
+                self.text.push(' ');
+            }
+            SyntaxKind::ModuleInclude => {
+                let source = node.cast::<ast::ModuleInclude>().map(|it| it.source());
+                if let Some(ast::Expr::Str(path)) = source {
+                    let path = PathOrStr::Str(path.get().as_str().into());
+                    if let Ok(path) = path.resolve(id) {
+                        self.file(path.intern());
+                    }
+                }
+            }
+            SyntaxKind::Equation | SyntaxKind::Raw => self.text.push(' '),
+            _ if node.children().len() == 0 => prose(node, 0, &(0..node.len()), &mut self.text),
+            _ => node.children().for_each(|child| self.node(&child, id)),
         }
     }
 }

@@ -920,6 +920,48 @@ fn outlines_and_counts_the_whole_document() {
 }
 
 #[test]
+fn counts_words_by_section() {
+    let p = Project::new(&[
+        ("main.typ", "Before it all.\n= One *bold* <a>\nTwo words, $x$\n#include \"parts/a.typ\"\nafter that.\n= Last\n"),
+        ("parts/a.typ", "- in a\n== Inner\n#[#include \"b.typ\"]\n#let f() = include \"../main.typ\""),
+        ("parts/b.typ", "b"),
+    ]);
+    let engine = Engine::new("galley-test");
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], true, "{r}");
+    let r = call(&engine, "count_sections", json!(null));
+    let sections = r.as_array().unwrap().iter().map(|section| {
+        let place = &section["place"];
+        let path = place["path"]
+            .as_str()
+            .map(|p| p.rsplit('/').next().unwrap());
+        json!([
+            section["level"],
+            section["heading"],
+            section["words"],
+            path,
+            place["offset"]
+        ])
+    });
+    assert_eq!(
+        sections.collect::<Vec<_>>(),
+        [
+            json!([0, "", 3, null, null]),
+            json!([1, "One *bold*", 6, "main.typ", 15]),
+            json!([2, "Inner", 4, "a.typ", 7]),
+            json!([1, "Last", 1, "main.typ", 82]),
+        ]
+    );
+    // All of it, as for the whole document.
+    let r = call(
+        &engine,
+        "count_words",
+        json!({ "path": p.path("main.typ") }),
+    );
+    assert_eq!(r["document"]["words"], 14);
+}
+
+#[test]
 fn projects_can_have_inputs_and_fonts() {
     let p = Project::new(&[("main.typ", "#sys.inputs.at(\"who\", default: \"nobody\")\n")]);
     let engine = Engine::new("galley-test");

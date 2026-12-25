@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { nextProblem, parseLine } from "../src/go-to.js";
-import { wordsLabel } from "../src/status-line.js";
+import { wordsBySection, wordsLabel } from "../src/status-line.js";
 
 describe("go to line", () => {
   it("reads a line, and a column after it", () => {
@@ -53,5 +53,31 @@ describe("the word count", () => {
     assert.equal(text, "3 of 12 words");
     assert.match(title, /Selected: 3 words, 15 characters/);
     assert.equal(wordsLabel(undefined).text, "");
+  });
+
+  it("say how far it is to the goal", () => {
+    const { text, title } = wordsLabel({ file: of(12), document: of(1500) }, 2000);
+    assert.equal(text, "12 words · 1,500 in all · 75%");
+    assert.match(title, /^The goal: 2,000 words, 500 to go$/m);
+    const done = wordsLabel({ file: of(2100), document: of(2100) }, 2000);
+    assert.equal(done.text, "2,100 words · 105%");
+    assert.match(done.title, /reached$/m);
+  });
+
+  it("are counted by section, with those under it", () => {
+    const section = (level, words) => ({ level, words });
+    const levels = [section(0, 0), section(1, 10), section(3, 20), section(2, 30), section(1, 40)];
+    const { all, sections } = wordsBySection(levels);
+    assert.equal(all, 100);
+    assert.deepEqual(
+      sections.map(({ level, words, share }) => [level, words, share]),
+      [
+        [1, 60, 0.6],
+        [3, 20, 0.2],
+        [2, 30, 0.3],
+        [1, 40, 0.4],
+      ],
+    );
+    assert.equal(wordsBySection([section(0, 5), section(1, 5)]).sections.length, 2);
   });
 });
