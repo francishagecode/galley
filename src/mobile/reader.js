@@ -7,6 +7,7 @@ import { openSheet } from "./sheet.js";
 
 const BASE = 720; // a page's width at 100 %, see main.js
 const LENS_PX_PER_PT = 1.36; // 11 pt text as large as the editor's
+const MOST_PX_PER_PT = 1.8; // on a tablet, where a page as wide as that is a poster
 const GUTTER = 10; // px kept beside the text
 
 /**
@@ -70,15 +71,17 @@ export function createReader({ workspace, haptic }) {
   function apply() {
     const room = scroller.clientWidth;
     if (!room) return;
+    const most = pageWidth() * MOST_PX_PER_PT;
     let width;
     let shift = 0;
     if (lens) width = pageWidth() * LENS_PX_PER_PT;
     else if (flow.width) width = flow.width;
     else if (typeof fit === "number") width = (BASE * fit) / 100;
-    else if (fit === "page" || !ink) width = room - 2 * GUTTER;
+    else if (fit === "page") width = room - 2 * GUTTER;
+    else if (!ink) width = Math.min(room - 2 * GUTTER, most);
     else {
       const share = ink.right - ink.left;
-      width = Math.min((room - 2 * GUTTER) / share, (room - 2 * GUTTER) * 1.9);
+      width = Math.min((room - 2 * GUTTER) / share, (room - 2 * GUTTER) * 1.9, most);
       shift = ink.left * width - (room - share * width) / 2;
     }
     const fitted = shift > 0 && width > room;
@@ -125,7 +128,7 @@ export function createReader({ workspace, haptic }) {
     if (flow.width) return;
     const images = [...preview.querySelectorAll(".page img")].slice(0, 3);
     const found = images.map(inkOf).filter(Boolean);
-    if (!found.length) return;
+    if (!found.length) return apply();
     // A little more than the ink itself, which is all a wide equation may need.
     const next = {
       left: Math.max(0, Math.min(...found.map((f) => f.left)) - 0.01),
