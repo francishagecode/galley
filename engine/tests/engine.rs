@@ -1760,3 +1760,16 @@ fn finds_text_on_the_pages() {
     };
     assert!(h > w * 2.0, "{w} by {h}");
 }
+
+#[test]
+fn says_when_a_source_cannot_be_read() {
+    let engine = Engine::new("galley-tests");
+    let check = |text: &str| call(&engine, "check_sources", json!({ "text": text }));
+    let entry = |title: &str| format!("@misc{{a,\n  title = {{{title}}},\n  year = {{2020}},\n}}");
+    assert_eq!(
+        check(&entry("The \\$64,000 Question \\& more")),
+        Value::Null
+    );
+    assert!(check(&entry("The $64,000 Question")).is_string());
+    assert!(check("@misc{a, year = {n.d.}}").is_string());
+}

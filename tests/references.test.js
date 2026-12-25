@@ -1,7 +1,14 @@
 // Paths in a project's files, when the files they name move.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { movedPath, resolvePath, updateReferences, writePath } from "../src/references.js";
+import {
+  loosePaths,
+  movedPath,
+  resolvePath,
+  stringsIn,
+  updateReferences,
+  writePath,
+} from "../src/references.js";
 
 const FILES = ["main.typ", "chapters/one.typ", "chapters/two.typ", "img/a.png", "refs.bib"];
 
@@ -63,5 +70,53 @@ describe("references to a file that moves", () => {
       update('#include "two.typ"', "chapters/one.typ", "chapters", "parts"),
       '#include "two.typ"',
     );
+  });
+});
+
+describe("the strings of a file", () => {
+  it("are known by what they're given to", () => {
+    const text = `Prose "a.png" #image("a.png", alt: "b") // "c"
+#bibliography(("one.bib", "two.bib"), style: "x.csl") \`"d"\`
+#include "e.typ"
+#import "f.typ": g
+#pic(1, "h.png")[He said "i"] #let j = "k"
+#image(width: 5cm, "l.png") #raw("m", theme: "n")`;
+    const found = stringsIn(text).map(({ written, call, name, isPath }) =>
+      [written, call, name, isPath].join(" "),
+    );
+    assert.deepEqual(found, [
+      "a.png image  true",
+      "b image alt false",
+      "one.bib bibliography  true",
+      "two.bib bibliography  true",
+      "x.csl bibliography style true",
+      "e.typ include  true",
+      "f.typ import  true",
+      "h.png pic  false",
+      "k   false",
+      "l.png image  true",
+      "m raw  false",
+      "n raw theme true",
+    ]);
+  });
+});
+
+describe("a file that moves", () => {
+  const text = `#pic("img/a.png") #image("img/a.png") Sources are in "refs.bib".
+\`\`\`typ
+#image("img/a.png")
+\`\`\``;
+
+  it("keeps what isn't a path from there", () => {
+    assert.equal(
+      update(text, "main.typ", "main.typ", "chapters/main.typ"),
+      text.replace('#image("img', '#image("../img'),
+    );
+  });
+
+  it("has those that can't be changed named", () => {
+    assert.deepEqual(loosePaths(text, "main.typ", FILES), ["img/a.png"]);
+    const pieces = '#image("img/" + n + ".png") #image("/" + n) #image("img/a.png") #f("x")';
+    assert.deepEqual(loosePaths(pieces, "main.typ", FILES), ["img/", ".png"]);
   });
 });

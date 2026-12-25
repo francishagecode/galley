@@ -107,7 +107,16 @@ import {
   symbolMarkup,
 } from "./insert.js";
 import { newLabel, pickReference, referenceTo } from "./refer.js";
-import { entriesIn, findDoi, readEntry, sameDoi, sourceKey, writeEntry } from "./sources.js";
+import {
+  documentParts,
+  entriesIn,
+  findDoi,
+  isJustDoi,
+  readEntry,
+  sameDoi,
+  sourceKey,
+  writeEntry,
+} from "./sources.js";
 import { createOutline, fileOutline, headingAt } from "./outline.js";
 import {
   changeLevel,
@@ -119,7 +128,7 @@ import {
   sectionsOf,
 } from "./sections.js";
 import { createPlaces } from "./places.js";
-import { movedPath, writePath } from "./references.js";
+import { loosePaths, movedPath, writePath } from "./references.js";
 import { pathForSection, sectionFile, whatBreaks } from "./split.js";
 import { createSpelling, spellingTheme, wordList } from "./spelling.js";
 import { isName, modeForInsert } from "./typst-language.js";
@@ -1806,7 +1815,8 @@ async function openFolder() {
  * when it was last closed) in the editor. Resolves to whether it opened.
  */
 async function openFolderProject(root, preferredActive = null, { quiet = false } = {}) {
-  if (!(await settleUnsaved())) return false;
+  const leave = await settleUnsaved();
+  if (!leave) return false;
   const last = projects.lastPages(root);
   let files;
   try {
@@ -1837,6 +1847,7 @@ async function openFolderProject(root, preferredActive = null, { quiet = false }
   }
 
   const record = await projects.open({ kind: "folder", path: root });
+  await leave();
   resetWorkspace();
   const has = (p) => p && files.some((f) => f.path === p && !f.is_dir);
   project.kind = "folder";
@@ -1882,7 +1893,8 @@ async function openFile() {
 
 /** Opens one .typ file on its own (its imports resolve from its folder). */
 async function openLoneFile(path, { quiet = false } = {}) {
-  if (!(await settleUnsaved())) return false;
+  const leave = await settleUnsaved();
+  if (!leave) return false;
   let content;
   try {
     content = await invoke("read_file_text", { path });
@@ -1892,6 +1904,7 @@ async function openLoneFile(path, { quiet = false } = {}) {
   }
   const last = projects.lastPages(path);
   const record = await projects.open({ kind: "file", path });
+  await leave();
   resetWorkspace();
   project.kind = "file";
   project.id = path;
@@ -2018,7 +2031,9 @@ function keepScratch() {
 
 /** An untitled document to try things in; nothing is saved unless asked. */
 async function openScratch() {
-  if (!(await settleUnsaved())) return;
+  const leave = await settleUnsaved();
+  if (!leave) return;
+  await leave();
   resetWorkspace();
   project.kind = "scratch";
   view.setState(newEditorState(localStorage.getItem(SCRATCH_KEY) ?? DEFAULT_DOC));
@@ -2059,14 +2074,19 @@ function hasUnsaved() {
 }
 
 /**
- * Before closing the project (or the window): saves unsaved files when
- * autosave is on, and asks otherwise. Resolves to whether to go ahead.
+ * Sees to what isn't saved before the project is left, asking if need be. Null if it
+ * isn't to be left; otherwise a function to call right before it is, which lets go of
+ * the copies there are (see keep-unsaved.js). Until then they stay: something else may
+ * still go wrong.
  */
 async function settleUnsaved() {
   const settled = await saveOrAsk();
-  // Closed though some couldn't be saved, copies of those stay.
-  if (settled && (settled === "discard" || !hasUnsaved())) await keeper.forget();
-  return Boolean(settled);
+  if (!settled) return null;
+  return async () => {
+    // Closed though some couldn't be saved, copies of those stay, with the last of it.
+    if (settled !== "discard" && hasUnsaved()) await keeper.look();
+    else await keeper.forget();
+  };
 }
 
 async function saveOrAsk() {
@@ -2104,7 +2124,7 @@ async function saveOrAsk() {
 
 /** Opens the file at `path`, holding `content`, with the cursor where it was last time. */
 function addBuffer(path, content) {
-  let state = newEditorState(content, path);
+  let state = newEditorState(withoutMark(content), path);
   const cursor = project.cursors[path];
   if (cursor) {
     state = state.update({ selection: { anchor: Math.min(cursor, state.doc.length) } }).state;
@@ -2422,16 +2442,22 @@ function diffText(a, b) {
   return { from, to: endA, insert: b.slice(from, endB) };
 }
 
-/** A file's text with the line breaks CodeMirror has, so offsets in it hold there. */
+/** A file's text as the editor and the engine have it, so offsets in it hold there. */
 async function readText(path) {
-  return withLineFeeds(await invoke("read_file_text", { path }));
+  return asEdited(await invoke("read_file_text", { path }));
 }
 
-const withLineFeeds = (text) => text.replace(/\r\n?/g, "\n");
+// Some programs on Windows begin a file with this. It's no part of the text, and
+// is put back when that's saved.
+const BYTE_ORDER_MARK = "\ufeff";
+const withoutMark = (text) => (text.startsWith(BYTE_ORDER_MARK) ? text.slice(1) : text);
+const asEdited = (text) => withoutMark(text).replace(/\r\n?/g, "\n");
 
 // A file with Windows' line ends throughout keeps them when it's saved.
 const hasCrlf = (text) => text.includes("\r\n") && !/(^|[^\r])\n/.test(text);
-const asOnDisk = (buf, text) => (buf?.crlf ? text.replaceAll("\n", "\r\n") : text);
+const asOnDisk = (buf, text) =>
+  (buf?.diskText?.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK : "") +
+  (buf?.crlf ? text.replaceAll("\n", "\r\n") : text);
 
 async function reloadBuffer(path) {
   const buf = buffers.get(path);
@@ -2446,7 +2472,7 @@ async function reloadBuffer(path) {
   if (disk === buf.diskText || buffers.get(path) !== buf) return;
   buf.diskText = disk;
   buf.crlf = hasCrlf(disk);
-  const text = withLineFeeds(disk);
+  const text = asEdited(disk);
   const docText = () => (path === activePath ? getDocText(view) : buf.state.doc.toString());
   if (docText() === text) return;
 
@@ -3460,8 +3486,13 @@ async function moveSectionTo({ key, doc, sections, index }, at) {
   const length = ChangeSet.of(moved.changes, doc.length).newLength;
   const selection = inside ? { anchor: Math.min(moved.from + head - from, length) } : null;
   const changes = new Map([[key, moved.changes]]);
-  const done = await changeFiles(changes, { userEvent: "move.section", selection });
-  return done ? moved.from : null;
+  // To the outline it was cut and pasted, with all the headings in it where it was.
+  const within = (documentOutline ?? [])
+    .filter((it) => (it.path ?? UNTITLED) === key && it.offset >= from && it.offset < to)
+    .map((it) => [it, it.offset - from]);
+  if (!(await changeFiles(changes, { userEvent: "move.section", selection }))) return null;
+  for (const [it, at] of within) it.offset = moved.from + at;
+  return moved.from;
 }
 
 const NO_SECTION = "The cursor isn't in a section.";
@@ -3491,15 +3522,16 @@ async function moveSectionOut(section) {
   const changed = () => (key === syncKey() ? view.state : buffers.get(key)?.state)?.doc !== doc;
   const ties = await invoke("find_ties", { path: key, from, to }).catch(() => null);
   if (!ties || changed()) return flashStatus(TRY_AGAIN);
-  const broken = whatBreaks(ties, fileName(key));
+  const own = doc.sliceString(from, to);
+  const file = relativePath(key);
+  const files = project.files.filter((f) => !f.is_dir).map((f) => f.rel_path);
+  const paths = loosePaths(own, file, files);
+  const broken = whatBreaks({ ...ties, paths }, fileName(key));
   if (broken) {
     const message = "Move this section to another file?";
     const buttons = { confirm: "Move Anyway", cancel: "Cancel" };
     if (!(await ask({ type: "warning", message, detail: broken, ...buttons }))) return;
   }
-  const own = doc.sliceString(from, to);
-  const file = relativePath(key);
-  const files = project.files.filter((f) => !f.is_dir).map((f) => f.rel_path);
   const [heading] = fileOutline([doc.lineAt(from).text]);
   await fileActions.createPart({
     title: "Move the section to a file of its own",
@@ -3644,7 +3676,7 @@ async function showWords() {
   const sections = await invoke("count_sections").catch(() => null);
   if (!sections) return flashStatus("The document has to compile once for that.");
   const section = await pickSection(sections, project.goal);
-  if (section) goToPlace(section.place ?? { path: project.entry, offset: 0 });
+  if (section) goToPlace(section.place ?? { path: previewTarget(), offset: 0 });
 }
 
 function applySidebarVisibility() {
@@ -4002,11 +4034,20 @@ function pasteLink(e, url) {
 // Whether the paste that's coming is Ctrl+Shift+V's.
 let pastingPlain = false;
 
-function notePlainPaste({ type, shiftKey, code }) {
-  if (type === "keydown" || code === "KeyV") pastingPlain = type === "keydown" && shiftKey;
+function notePlainPaste({ type, shiftKey, code, key }) {
+  const isV = code === "KeyV" || key?.toLowerCase() === "v";
+  if (type === "keydown" || isV) pastingPlain = type === "keydown" && isV && shiftKey;
 }
 
 function onEditorPaste(e) {
+  try {
+    return pasteIntoEditor(e);
+  } finally {
+    pastingPlain = false; // the key may be let go of somewhere else
+  }
+}
+
+function pasteIntoEditor(e) {
   const data = e.clipboardData;
   if (!data) return false;
   const text = data.getData("text/plain");
@@ -4428,50 +4469,64 @@ async function listPackages() {
 }
 
 /** The change that puts a reference to `target` where the cursor is. */
-function referenceHere(target, { state } = view) {
+function referenceHere(target) {
+  const { state } = view;
   const { from, to } = state.selection.main;
+  const selected = state.sliceDoc(from, to);
   const insert = referenceTo(target, {
     mode: modeForInsert(state, from),
     before: state.sliceDoc(state.doc.lineAt(from).from, from),
     after: state.sliceDoc(to, Math.min(to + 20, state.doc.lineAt(to).to)),
-    selected: findDoi(state.sliceDoc(from, to)) ? "" : state.sliceDoc(from, to),
+    // The DOI that a source was added by makes way for it. Other text stays.
+    selected: target.kind === "source" && isJustDoi(selected) ? "" : selected,
   });
   return { from, to, insert };
 }
 
 /**
- * Where the project keeps its sources: `path`, with what's in all such files,
- * and `line`, what the main file still needs for them to be found. Without a
- * file for them, `path` is where one goes (`isNew`).
+ * The document that a source is added to, and what it has already: `main`, its main file;
+ * `all` the project's files of sources and `used` those it reads; `hasOne`, whether it
+ * has a #bibliography; and `entries`, `{ key, doi, path }` of all the files.
  */
 async function bibliography() {
-  const { entry, files, root } = project;
+  const { files, root } = project;
   const all = files.filter((f) => /\.bib$/i.test(f.name)).map((f) => f.path);
-  const used = all.find((path) => entrySources?.has(path));
-  const path = used ?? all[0] ?? `${dirName(entry)}/refs.bib`;
   const read = async (path) => (buffers.has(path) ? openText(path).toString() : readText(path));
-  const texts = await Promise.all(all.map(read));
-  let line = null;
-  if (!used) {
-    const sources = [...new Set([entry, ...(entrySources ?? [])])];
-    const typst = sources.filter((it) => isTypst(it) && isInside(it, root));
-    const written = await Promise.all(typst.map((it) => read(it).catch(() => "")));
-    const name = writePath(path.slice(root.length).replace(/^[\\/]+/, ""), relativePath(entry));
-    // A document has only one of them.
-    if (!written.some((text) => /\bbibliography\(/.test(text))) line = `#bibliography("${name}")`;
+  const rel = (path) => relativePath(path);
+  const full = (path) => files.find((f) => f.rel_path === path)?.path;
+  const partsOf = (path) =>
+    documentParts(rel(path), (it) => (full(it) ? read(full(it)) : Promise.resolve("")));
+
+  let main = previewTarget();
+  let used = main === project.entry ? all.filter((path) => entrySources?.has(path)) : [];
+  let parts = null;
+  if (!used.length) {
+    parts = await partsOf(main);
+    // Until the main file compiles, it's only assumed that the open one is part of it.
+    if (
+      isTypst(activePath) &&
+      !parts.files.has(rel(activePath)) &&
+      !entrySources?.has(activePath)
+    ) {
+      parts = await partsOf((main = activePath));
+    }
+    used = all.filter((path) => parts.named.has(rel(path)));
   }
+  const entries = await Promise.all(
+    all.map(async (path) => entriesIn(await read(path)).map((entry) => ({ ...entry, path }))),
+  );
+  // It may name one that isn't there yet.
+  const missing = [...(parts?.named ?? [])].find((path) => !full(path) && /\.bib$/i.test(path));
   return {
-    path,
-    isNew: !all.length,
-    isUsed: Boolean(used),
-    line,
-    entries: texts.flatMap(entriesIn),
+    ...{ main, all, used, hasOne: used.length > 0 || parts.hasOne, entries: entries.flat() },
+    missing: missing && `${root.replace(/[\\/]$/, "")}/${missing}`,
   };
 }
 
 /** Looks up a publication by its DOI, adds it to the project's sources and cites it. */
 async function addSource() {
   if (project.kind !== "folder") return flashStatus("Open a folder to keep sources in it.");
+  if (!isTypst(previewTarget())) return flashStatus("Open a Typst file first.");
   const key = syncKey();
   const { from, to } = view.state.selection.main;
   const doi = field(
@@ -4479,7 +4534,8 @@ async function addSource() {
     { value: findDoi(view.state.sliceDoc(from, Math.min(to, from + 500))) ?? "" },
     "Like 10.1002/j.1538-7305.1948.tb01338.x, or a paper's page on arXiv. It's looked up at doi.org.",
   );
-  let source = null; // the key to cite it by, and its entry if that's to be added
+  // What to cite it by, the file it's in or goes in, and its entry if that's to be added.
+  let source = null;
   let sources;
   const ok = await showDialog({
     title: "Add a source",
@@ -4489,27 +4545,38 @@ async function addSource() {
       const wanted = findDoi(doi.input.value);
       if (!wanted) throw new Error("There's no DOI in that. They begin with “10.” and a number.");
       sources = await bibliography();
-      const known = sources.entries.find((it) => it.doi && sameDoi(it.doi, wanted));
-      if (known) return void (source = { label: known.key });
+      const { main, all, used, hasOne, missing, entries } = sources;
+      const same = entries.filter((it) => it.doi && sameDoi(it.doi, wanted));
+      // One in a file that the document doesn't read is no use, unless it can read that.
+      const known = same.find(({ path }) => used.includes(path)) ?? (hasOne ? null : same[0]);
+      if (known) return void (source = { label: known.key, path: known.path });
       const entry = readEntry(await invoke("look_up_doi", { doi: wanted }));
       if (!entry) throw new Error("What doi.org says about it can't be read.");
       const label = sourceKey(
         entry,
-        sources.entries.map((it) => it.key),
+        entries.map((it) => it.key),
       );
-      source = { label, entry: writeEntry(entry, label) };
+      const text = writeEntry(entry, label);
+      const wrong = await invoke("check_sources", { text });
+      // It would take all the other sources in the file with it.
+      if (wrong) throw new Error(`Typst can't read what doi.org says about it: ${wrong}`);
+      const path = used[0] ?? missing ?? all[0] ?? `${dirName(main)}/refs.bib`;
+      source = { label, path, entry: text };
     },
   });
   if (!ok || key !== syncKey()) return;
 
-  const { path, isNew, isUsed, line } = sources;
-  const { label, entry } = source;
+  const { main, all, used, hasOne, missing } = sources;
+  const { label, path, entry } = source;
+  const isNew = !all.includes(path);
   const changes = new Map();
   const add = (file, change) => changes.set(file, [...(changes.get(file) ?? []), change]);
   const append = async (file, text) => {
     const doc = file === key ? view.state.doc : (await ensureBuffer(file)).state.doc;
-    const last = doc.line(doc.lines).length;
-    add(file, { from: doc.length, insert: `${last ? "\n" : ""}${doc.length ? "\n" : ""}${text}` });
+    const cited = changes.get(file)?.some(({ to }) => to === doc.length);
+    const breaks =
+      (cited || doc.line(doc.lines).length ? "\n" : "") + (cited || doc.length ? "\n" : "");
+    add(file, { from: doc.length, insert: breaks + text });
   };
   let selection = null;
   try {
@@ -4520,7 +4587,10 @@ async function addSource() {
     }
     if (entry && isNew) await invoke("create_file", { path, content: entry });
     else if (entry) await append(path, entry);
-    if (line) await append(project.entry, `${line}\n`);
+    if (!hasOne) {
+      const from = path.slice(project.root.length).replaceAll("\\", "/").replace(/^\/+/, "");
+      await append(main, `#bibliography("${writePath(from, relativePath(main))}")\n`);
+    }
   } catch (e) {
     return alertError("Couldn't add the source.", e);
   }
@@ -4528,9 +4598,13 @@ async function addSource() {
   if (entry && isNew) await refreshProjectFiles();
   view.focus();
   const where = fileName(path);
-  if (!entry) flashStatus(`It's in ${where} already, as ${label}`);
-  else if (isUsed || line) flashStatus(`Added to ${where} as ${label}`);
-  else flashStatus(`Added to ${where}. The document's #bibliography has to list that file too.`);
+  if (hasOne && !used.includes(path) && path !== missing) {
+    // Which files it reads is worked out by code, so where to add this is up to them.
+    const message = `The source is in ${where}, as “${label}”.`;
+    const detail = "The document's #bibliography has to read that file too.";
+    return ask({ message, detail, buttons: ["OK"] });
+  }
+  flashStatus(entry ? `Added to ${where} as ${label}` : `It's in ${where} already, as ${label}`);
 }
 
 /** Refers to something in the document, or a source, giving it a label if need be. */
@@ -4544,18 +4618,26 @@ async function insertReference() {
   let target = picked;
   if (!picked.label) {
     target = { ...picked, label: newLabel(picked, targets) };
-    const { path, untitled, offset } = picked.place;
-    const put = { from: offset, to: offset, insert: ` <${target.label}>` };
-    changes.set(untitled ? UNTITLED : path, [put]);
+    const { place, before } = picked;
+    const file = place.untitled ? UNTITLED : place.path;
+    const from = place.offset - before.length;
+    const label = ` <${target.label}>`;
+    // The text may have changed since, so what comes before the place is checked.
+    if (file !== key) {
+      const insert = before + label;
+      changes.set(file, [{ from, to: place.offset, insert, expect: before }]);
+    } else {
+      if (view.state.sliceDoc(from, place.offset) !== before) return flashStatus(TRY_AGAIN);
+      changes.set(file, [{ from: place.offset, insert: label }]);
+    }
   }
   const { from, to, insert } = referenceHere(target);
   const here = [...(changes.get(key) ?? []), { from, to, insert }];
   const [label] = here;
   const moved = here.length > 1 && label.from <= from ? label.insert.length : 0;
-  const cursor = from + moved + insert.length;
   await changeFiles(changes.set(key, here), {
     userEvent: "input",
-    selection: { anchor: cursor },
+    selection: { anchor: from + moved + insert.length },
   });
   view.focus();
 }
@@ -4779,7 +4861,9 @@ onCloseRequested(async () => {
   if (closing) return;
   closing = true;
   try {
-    if (!(await settleUnsaved())) return stayOpen();
+    const leave = await settleUnsaved();
+    if (!leave) return stayOpen();
+    await leave();
     flushProjectState();
     if (!settings.restoreSession) projects.close();
     await Promise.all([saveThumbnail(), saveLastPages()]);

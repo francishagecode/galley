@@ -45,5 +45,10 @@ describe("what a section can't do without", () => {
     const all = whatBreaks({ uses: ["a", "b"], gives: ["c"], rules: true }, "main.typ");
     assert.match(all, /^It uses “a” and “b”, which main\.typ defines\./);
     assert.match(all, /\n\n“c”, defined in it, .*\n\nIts set and show rules/);
+    const none = { uses: [], gives: [], rules: false };
+    assert.match(
+      whatBreaks({ ...none, paths: ["img/"] }, "main.typ"),
+      /^From another folder, “img\/”/,
+    );
   });
 });

@@ -31,6 +31,8 @@ pub struct Target {
     numbered: bool,
     /// Where a label for it would go, if it has none.
     place: Option<Place>,
+    /// What's written right before that, to see that it's still the place.
+    before: Option<String>,
 }
 
 /// What can be referred to, in the order of the document. Of things without a
@@ -86,6 +88,7 @@ pub fn list(world: &EditorWorld, doc: &PagedDocument) -> Vec<Target> {
             },
             Some(_) => None,
         };
+        let (place, before) = place.unzip();
         found.push(Target {
             kind,
             label: label.map(|label| label.resolve().to_string()),
@@ -93,6 +96,7 @@ pub fn list(world: &EditorWorld, doc: &PagedDocument) -> Vec<Target> {
             page: at.map(|(page, _)| page.get() - 1),
             numbered,
             place,
+            before,
         });
     }
 
@@ -105,10 +109,17 @@ pub fn list(world: &EditorWorld, doc: &PagedDocument) -> Vec<Target> {
                 page: None,
                 numbered: true,
                 place: None,
+                before: None,
             });
         }
     }
     found
+}
+
+/// Says what's wrong with the bibliography `text`, if Typst can't read it.
+pub fn check_sources(text: &str) -> Option<String> {
+    let errors = hayagriva::io::from_biblatex_str(text).err()?;
+    Some(errors.first()?.to_string())
 }
 
 /// Whether an equation is on its own, rather than part of a sentence.
@@ -147,7 +158,7 @@ fn describe(content: &Content) -> (&'static str, String) {
 
 /// Where a label goes for what's written at `span`, if one can be put there: right
 /// after it, in markup, and not in something that's used from elsewhere.
-fn label_place(world: &EditorWorld, span: Span, kind: &str) -> Option<Place> {
+fn label_place(world: &EditorWorld, span: Span, kind: &str) -> Option<(Place, String)> {
     let id: FileId = span.id()?;
     if !matches!(id.root(), typst::syntax::VirtualRoot::Project) {
         return None;
@@ -194,5 +205,9 @@ fn label_place(world: &EditorWorld, span: Span, kind: &str) -> Option<Place> {
     if next.is_some_and(|next| next.kind() == SyntaxKind::Label) {
         return None;
     }
-    ide::place(world, id, end)
+    let before: Vec<char> = source.text()[..end].chars().rev().take(24).collect();
+    Some((
+        ide::place(world, id, end)?,
+        before.into_iter().rev().collect(),
+    ))
 }

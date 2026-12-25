@@ -10,6 +10,8 @@ describe("new labels", () => {
   it("are made from the text", () => {
     assert.equal(slug("Größe & Form (2)"), "grosse-form-2");
     assert.equal(slug("Élan vital"), "elan-vital");
+    // Marks that make another letter stay.
+    for (const word of ["ガイド", "हिन्दी", "чайковский", "한국어"]) assert.equal(slug(word), word);
     assert.equal(slug("A very long heading that goes on and on, further than a label"), "a-very-long-heading-that-goes-on-and-on"); // prettier-ignore
     assert.equal(slug("x".repeat(60)).length, 40);
     assert.equal(slug("…"), "");
@@ -51,7 +53,11 @@ describe("references", () => {
   });
 
   it("are links for what has no number, or with a selection", () => {
-    assert.equal(to({ ...intro, numbered: false, text: "A *b*" }), "#link(<sec:intro>)[A \\*b\\*]");
+    const shown = (text) => /\[(.*)\]$/.exec(to({ ...intro, numbered: false, text }))[1];
+    assert.equal(shown("A *b*"), "A \\*b\\*");
+    assert.equal(shown("1. Introduction"), "1\\. Introduction");
+    assert.equal(shown("- or + a/b // c"), "\\- or + a/b \\// c");
+    assert.equal(shown("== x"), "\\== x");
     assert.equal(to(intro, { selected: "above" }), "#link(<sec:intro>)[above]");
     assert.equal(to(paper, { selected: "so they say" }), "so they say @doe2020");
   });

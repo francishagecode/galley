@@ -5,28 +5,64 @@
  */
 
 import { slug } from "./refer.js";
+import { resolvePath, stringsIn } from "./references.js";
+import { typstLanguage } from "./typst-language.js";
+
+// What publishers have after the DOI in the address of a paper.
+const AFTER_DOI =
+  /(?:\/(?:full|pdf|epdf|pdfdirect|abstract|abs|html|xml|meta|fulltext|full-text|summary|references|figures|issuetoc)|\.(?:pdf|full|abstract|html))$/i;
+
+/** Without what ends a sentence, or closes a bracket that was opened before it. */
+function withoutEnd(doi) {
+  for (;;) {
+    const count = (sign) => doi.split(sign).length;
+    const closes = [")(", "><", "]["].some(
+      ([close, open]) => doi.endsWith(close) && count(close) > count(open),
+    );
+    if (!closes && !/[.,;:!?'’”}]$/.test(doi)) return doi;
+    doi = doi.slice(0, -1);
+  }
+}
+
+const doiIn = (text) => /\b10\.\d{4,9}(?:\.\d+)*\/[^\s"]+/.exec(text)?.[0] ?? null;
+
+function decoded(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
 
 /** The DOI in `text`: on its own, in an address, or an arXiv number's; null without one. */
 export function findDoi(text) {
-  let plain = text.trim();
-  try {
-    if (/^https?:/i.test(plain)) plain = decodeURIComponent(plain);
-  } catch {
-    // Not an address after all.
-  }
+  const plain = text.trim();
   const arxiv =
     /\barxiv(?:\.org\/(?:abs|pdf|html)\/|:\s*)([\w.-]+?\/?\d{4,7}(?:\.\d{4,5})?)(?:v\d+)?\b/i;
   const number = arxiv.exec(plain)?.[1];
   if (number) return `10.48550/arXiv.${number}`;
-  let doi = /\b10\.\d{4,9}(?:\.\d+)*\/[^\s"<>]+/.exec(plain)?.[0];
-  if (!doi) return null;
-  // What ends a sentence, or closes a parenthesis that was opened before it.
-  for (;;) {
-    const count = (sign) => doi.split(sign).length;
-    if (/[.,;:!?'’”\]}]$/.test(doi) || (doi.endsWith(")") && count(")") > count("("))) {
-      doi = doi.slice(0, -1);
-    } else return doi;
+  const address = /\bhttps?:\/\/([^\s/]+)\/([^\s"]*)/i.exec(plain);
+  const [path, ...query] = (address?.[2] ?? "").split(/[?#&]/);
+  // In an address it's in the path, or a part of what comes after.
+  const inAddress = [path, ...query].map((part) => doiIn(decoded(part))).find(Boolean);
+  if (!inAddress) {
+    const doi = doiIn(plain)?.replace(/<\/?[a-z]+>.*$/i, "");
+    return doi ? withoutEnd(doi) : null;
   }
+  let doi = withoutEnd(inAddress);
+  if (/(?:^|\.)doi\.org$/i.test(address[1])) return doi;
+  while (AFTER_DOI.test(doi)) doi = doi.replace(AFTER_DOI, "");
+  return doi.replace(/^(10\.1101\/[\d.]+)v\d+$/, "$1"); // a version of a preprint
+}
+
+/** Whether `text` is nothing but a DOI or an address with one. */
+export function isJustDoi(text) {
+  const plain = text.trim();
+  if (/\s/.test(plain.replace(/^(?:doi|arxiv):\s*/i, ""))) return false;
+  const doi = findDoi(plain);
+  return (
+    doi !== null && (/^(?:https?:|arxiv:)/i.test(plain) || plain.replace(/^doi:\s*/i, "") === doi)
+  );
 }
 
 /**
@@ -76,6 +112,8 @@ const plainText = (value) =>
     .replace(/&(\w+);/g, (all, name) => NAMED[name] ?? all)
     .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
     .replace(/(^|[^\\])([&%#])/g, "$1\\$2")
+    // A price, rather than math: `$` next to a space, or before a number that isn't closed.
+    .replace(/\\\$|\$(?=\S)((?:[^$\\]|\\.)*?\S)?\$(?!\d)|\$/g, (all) => (all === "$" ? "\\$" : all))
     .replace(/\s+/g, " ")
     .trim();
 
@@ -104,6 +142,10 @@ export function writeEntry({ type, fields }, key) {
     const month = name === "month" && value.slice(0, 3).toLowerCase();
     if (month) {
       if (MONTHS.includes(month)) lines.push(`  month = ${month},`);
+    } else if (name === "year") {
+      // Anything else, "n.d." for one, makes the whole file unreadable to Typst.
+      const year = /\d{4}/.exec(value)?.[0];
+      if (year) lines.push(`  year = {${year}},`);
     } else {
       const address = name === "url" || name === "doi";
       lines.push(`  ${name} = {${address ? value : plainText(value)}},`);
@@ -121,6 +163,42 @@ export function entriesIn(text) {
     .map(({ key, fields }) => ({ key, doi: fields.get("doi") ?? "" }));
 }
 
+const bareDoi = (doi) =>
+  doi
+    .replace(/^.*?(?=10\.)/, "")
+    .replace(/\\([_&%#$])/g, "$1")
+    .toLowerCase();
+
 /** The same source, however its DOI is written. */
-export const sameDoi = (a, b) =>
-  a.replace(/^.*?(?=10\.)/, "").toLowerCase() === b.replace(/^.*?(?=10\.)/, "").toLowerCase();
+export const sameDoi = (a, b) => bareDoi(a) === bareDoi(b);
+
+/**
+ * What the document at `main` is made of, as far as its text says: `files`, those it
+ * includes and imports with it, `named`, the paths its #bibliography has, and `hasOne`,
+ * whether there is such a thing. `read(path)` resolves to a file's text. Paths are
+ * relative to the project.
+ */
+export async function documentParts(main, read) {
+  const files = new Set([main]);
+  const named = new Set();
+  let hasOne = false;
+  for (const file of files) {
+    const text = await read(file).catch(() => "");
+    for (const { written, call, name } of stringsIn(text)) {
+      const path = written.startsWith("@") ? null : resolvePath(written, file);
+      if (!path) continue;
+      if ((call === "include" || call === "import") && /\.typ$/i.test(path)) files.add(path);
+      else if (call === "bibliography" && !name) named.add(path);
+    }
+    hasOne ||= callsBibliography(text);
+  }
+  return { files, named, hasOne: hasOne || named.size > 0 };
+}
+
+function callsBibliography(text) {
+  const calls = [...text.matchAll(/(?<!\bset\s+)\bbibliography\(/g)];
+  if (!calls.length) return false;
+  const tree = typstLanguage.parser.parse(text);
+  const isCode = ({ index }) => !/comment|raw|string/.test(tree.resolveInner(index, 1).name);
+  return calls.some(isCode);
+}

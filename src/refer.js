@@ -17,9 +17,11 @@ export function slug(text) {
   const words = text
     .replaceAll("ß", "ss")
     .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
+    // Only Latin letters stay the same without their marks.
+    .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
+    .normalize("NFC")
     .toLowerCase()
-    .match(/[\p{L}\p{N}]+/gu);
+    .match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu);
   let slug = "";
   for (const word of words ?? []) {
     if (slug && slug.length + word.length >= MAX_LABEL) break;
@@ -51,7 +53,8 @@ export function newLabel(target, targets) {
 }
 
 /** Whether `<label>` and `@label` can be written; `label("…")` works for any. */
-const isPlain = (label) => /^[\p{L}\p{N}_](?:[\p{L}\p{N}_:.-]*[\p{L}\p{N}_-])?$/u.test(label);
+const isPlain = (label) =>
+  /^[\p{L}\p{N}_](?:[\p{L}\p{N}\p{M}_:.-]*[\p{L}\p{N}\p{M}_-])?$/u.test(label);
 
 /**
  * What to write to refer to `target`. `mode` is as `modeAt` has it, `before` and
@@ -75,7 +78,12 @@ export function referenceTo(target, { mode, before = "", after = "", selected = 
   return short ? `@${label}` : `${hash}ref(${code})`;
 }
 
-const escapeMarkup = (text) => text.replace(/[\\#$*_`[\]@<>~]/g, "\\$&");
+const escapeMarkup = (text) =>
+  text
+    .replace(/[\\#$*_`[\]@<>~]|\/(?=\/)/g, "\\$&")
+    // At the start, these would make it a list, a heading or a term.
+    .replace(/^[-+=/](?=[\s=]|$)/, "\\$&")
+    .replace(/^(\d+)\.(?=\s|$)/, "$1\\.");
 
 /** Offers `targets` (see `list` in engine/src/refer.rs); resolves to one. */
 export function pickReference(targets) {

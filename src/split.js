@@ -36,8 +36,11 @@ export function sectionFile({ section, imports, file, to, files }) {
   );
 }
 
-/** What wouldn't be the same afterwards, for people to read; "" if nothing. */
-export function whatBreaks({ uses, gives, rules }, name) {
+/**
+ * What wouldn't be the same afterwards, for people to read; "" if nothing. `paths` are
+ * those that can't be changed to fit (see `loosePaths`).
+ */
+export function whatBreaks({ uses, gives, rules, paths = [] }, name) {
   const list = (names) =>
     new Intl.ListFormat("en").format(names.slice(0, 5).map((it) => `“${it}”`)) +
     (names.length > 5 ? " and more" : "");
@@ -50,5 +53,10 @@ export function whatBreaks({ uses, gives, rules }, name) {
   if (gives.length)
     broken.push(`${list(gives)}, defined in it, wouldn't be there for what follows.`);
   if (rules) broken.push("Its set and show rules would no longer apply to what follows.");
+  if (paths.length) {
+    broken.push(
+      `From another folder, ${list(paths)} may not be found. Its other paths are changed.`,
+    );
+  }
   return broken.join("\n\n");
 }

@@ -2,7 +2,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { lookUpDoi } from "../electron/doi.js";
-import { entriesIn, findDoi, readEntry, sameDoi, sourceKey, writeEntry } from "../src/sources.js";
+import {
+  entriesIn,
+  findDoi,
+  readEntry,
+  sameDoi,
+  sourceKey,
+  writeEntry,
+  documentParts,
+  isJustDoi,
+} from "../src/sources.js";
 
 // As doi.org gives them.
 const SHANNON =
@@ -33,6 +42,35 @@ describe("a DOI", () => {
     }
   });
 
+  it("is found in the addresses that publishers have", () => {
+    const doi = "10.1145/3330701";
+    for (const address of [
+      `https://dl.acm.org/doi/${doi}?casa_token=abc:def`,
+      `https://dl.acm.org/doi/pdf/${doi}`,
+      `https://onlinelibrary.wiley.com/doi/${doi}/full`,
+      `https://link.springer.com/article/${doi}#Sec1`,
+      `https://link.springer.com/content/pdf/${doi}.pdf`,
+      `https://journals.example.org/article/file?id=${doi}&type=printable`,
+    ]) {
+      assert.equal(findDoi(address), doi, address);
+      assert.ok(isJustDoi(address));
+    }
+    const preprint = "https://www.biorxiv.org/content/10.1101/2020.01.02.892471v2.full.pdf";
+    assert.equal(findDoi(preprint), "10.1101/2020.01.02.892471");
+    const old = "10.1002/(SICI)1097-0258(19980815/30)17:15/16<1661::AID-SIM968>3.0.CO;2-2";
+    assert.equal(findDoi(old), old);
+    assert.equal(findDoi(`<${doi}>`), doi);
+    assert.equal(findDoi(`https://doi.org/${doi}/full`), `${doi}/full`); // that's what it is
+  });
+
+  it("is told apart from text with one in it", () => {
+    for (const yes of ["10.1000/a", " doi: 10.1000/a ", "arXiv:1706.03762"])
+      assert.ok(isJustDoi(yes));
+    for (const no of ["see 10.1000/a", "10.1000/a, p. 4", "(10.1000/a)", "text"]) {
+      assert.ok(!isJustDoi(no), no);
+    }
+  });
+
   it("is known for what's on arXiv", () => {
     const doi = "10.48550/arXiv.1706.03762";
     assert.equal(findDoi("arXiv:1706.03762v5"), doi);
@@ -43,6 +81,7 @@ describe("a DOI", () => {
 
   it("is the same however it's written", () => {
     assert.ok(sameDoi("https://doi.org/10.1000/ABC", "10.1000/abc"));
+    assert.ok(sameDoi("10.1000/a\\_b", "10.1000/a_b"));
     assert.ok(!sameDoi("10.1000/ab", "10.1000/abc"));
   });
 });
@@ -83,6 +122,19 @@ describe("an entry from doi.org", () => {
     const text = writeEntry(entry, "x");
     assert.match(text, /title = \{CO2 \\& \{NASA\}: 5\\% \\& more\}/);
     assert.match(text, /note = \{a \{"\} b\}/);
+  });
+
+  it("has prices apart from math, and only years that are one", () => {
+    const written = (title, year) =>
+      writeEntry(readEntry(`@misc{a, title={${title}}, year={${year}}}`), "x");
+    assert.match(
+      written("The $64,000 Question", "n.d."),
+      /^@\w+\{x,\n {2}title = \{The \\\$64,000 Question\},\n\}/,
+    );
+    assert.match(
+      written("$5 and $10, or $x^2$", "c1998"),
+      /\{\\\$5 and \\\$10, or \$x\^2\$\}[^]*year = \{1998\}/,
+    );
   });
 
   it("isn't one when it's cut off", () => {
@@ -134,5 +186,30 @@ describe("looking it up", () => {
     await assert.rejects(lookUpDoi("10.1/x", answer(200, "<html>")), /not in a way/);
     const offline = () => Promise.reject(new TypeError("fetch failed"));
     await assert.rejects(lookUpDoi("10.1/x", offline), /connection/);
+  });
+});
+
+describe("the parts of a document", () => {
+  const parts = async (files) => {
+    const found = await documentParts("main.typ", async (path) => files[path] ?? assert.fail(path));
+    return [[...found.files].join(" "), [...found.named].join(" "), found.hasOne];
+  };
+
+  it("are what its text includes, and the sources that names", async () => {
+    const files = {
+      "main.typ": '#import "@preview/x:0.1.0": y\n#include "ch/one.typ"',
+      "ch/one.typ": '#include "../back.typ"\n#include "one.typ"',
+      "back.typ": '#bibliography(("a.bib", "ch/b.bib"), style: "x.csl")',
+    };
+    const all = "main.typ ch/one.typ back.typ";
+    assert.deepEqual(await parts(files), [all, "a.bib ch/b.bib", true]);
+  });
+
+  it("aren't what's commented out, or only the style of one", async () => {
+    const none =
+      '// #bibliography("a.bib")\n`#bibliography("b.bib")`\n#set bibliography(style: "apa")';
+    assert.deepEqual(await parts({ "main.typ": none }), ["main.typ", "", false]);
+    const computed = "#let file = sys.inputs.file\n#bibliography(file)";
+    assert.deepEqual(await parts({ "main.typ": computed }), ["main.typ", "", true]);
   });
 });

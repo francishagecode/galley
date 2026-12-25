@@ -150,6 +150,11 @@ impl Engine {
                 return aside(args, reply, |a: ListArgs| list_project_files(&a.root))
             }
             "format_text" => return aside(args, reply, format::format),
+            "check_sources" => {
+                return aside(args, reply, |a: SourcesArgs| {
+                    Ok(refer::check_sources(&a.text))
+                })
+            }
             "grow_selection" => return aside(args, reply, select::grow),
             "typst_version" => {
                 return aside(args, reply, |_: serde::de::IgnoredAny| {
@@ -232,6 +237,11 @@ impl Engine {
         );
         rx.recv().ok().flatten()
     }
+}
+
+#[derive(serde::Deserialize)]
+struct SourcesArgs {
+    text: String,
 }
 
 /// Answers a command on a thread of its own.
