@@ -259,8 +259,12 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
   });
 
   step("a version is saved with Git in one go", async () => {
+    await page.locator(".cm-line", { hasText: /\w/ }).first().tap();
+    await page.locator("body.writing").waitFor();
     await button("More").tap();
     await inSheet("Save this version").tap();
+    await page.locator("body.writing").waitFor(); // on, where one was
+    await page.evaluate(() => globalThis.galleyDev.keyboard(false));
     await eventually(() => {
       const log = execFileSync("git", ["log", "--format=%an", "--name-only"], {
         cwd: project("Trip"),
@@ -435,9 +439,11 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     const copies = () => readdirSync(project()).filter((name) => name.startsWith("Harbour"));
     await open("Boats at rest");
     assert.deepEqual(copies(), ["Harbour"]);
-    await back();
+    await page.locator(".cm-line").first().tap();
+    await page.locator("body.writing").waitFor();
     await open("Boats at rest");
     assert.deepEqual(copies(), ["Harbour"]);
+    await page.locator("body:not(.keyboard-open)").waitFor(); // which wasn't for this
     await open("Boats at sea"); // another file of that name
     assert.deepEqual(copies().sort(), ["Harbour", "Harbour 2"]);
     assert.equal(readFileSync(project("Harbour/main.typ"), "utf8"), "Boats at rest");

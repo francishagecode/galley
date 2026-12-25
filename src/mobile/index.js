@@ -149,6 +149,8 @@ export function createPhone(workspace) {
     reader.button,
     button("more", "More", () => moreSheet()),
   );
+  // The text keeps the cursor when one is tapped, to write on after a sheet.
+  top.addEventListener("mousedown", (e) => e.preventDefault());
 
   const MODES = { editor: ["pen", "Write"], both: ["split", "Both"], preview: ["eye", "Read"] };
   const modes = h("div", { class: "phone-modes", role: "tablist", "aria-label": "View" });
@@ -919,6 +921,8 @@ export function createPhone(workspace) {
   setInterval(() => document.visibilityState === "visible" && workspace.saveProjectState(), 30000);
 
   async function answer(request) {
+    // To be looked at first: the keyboard was for something else.
+    if (["project", "open"].includes(request.kind)) view.contentDOM.blur();
     try {
       if (request.kind === "note") notes.write();
       else if (request.kind === "page") await screen.blank();

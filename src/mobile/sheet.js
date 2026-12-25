@@ -8,6 +8,7 @@ const isCalm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** The editor or field with the keyboard, to give it back after a sheet. */
 let focusedBefore = null;
+const WRITABLE = "input, textarea, [contenteditable=true]";
 
 /**
  * Shows a sheet with `body` (nodes). Resolves (`.closed`) to what `close` was
@@ -16,7 +17,9 @@ let focusedBefore = null;
 export function openSheet({ title, body = [], className = "", label = title, actions } = {}) {
   const before = document.activeElement;
   const hadKeyboard = document.body.classList.contains("keyboard-open");
-  if (!document.querySelector("dialog.sheet[open]")) focusedBefore = hadKeyboard ? before : null;
+  if (!document.querySelector("dialog.sheet[open]")) {
+    focusedBefore = hadKeyboard && before?.matches(WRITABLE) ? before : null;
+  }
 
   const grip = h("div", { class: "sheet-grip", "aria-hidden": "true" });
   const head = h(
