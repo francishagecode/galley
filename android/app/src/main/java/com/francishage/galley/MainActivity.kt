@@ -81,8 +81,9 @@ class MainActivity : Activity() {
 
         galley.page = page
         web.loadUrl("https://$HOST/")
-        // Not again when the system brings the window back.
-        if (state == null) launch(intent)
+        // Not again when the system brings the window back, unless that was before the
+        // page knew: a change of the system's can replace a window that's only starting.
+        if (state == null || state.getBoolean(UNANSWERED)) launch(intent)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -239,6 +240,7 @@ class MainActivity : Activity() {
 
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
+        state.putBoolean(UNANSWERED, waiting != null || copies > 0)
         if (::bridge.isInitialized) bridge.save(state)
     }
 
@@ -254,6 +256,7 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         launch(intent)
     }
 
@@ -343,6 +346,7 @@ class MainActivity : Activity() {
         const val ACTION_PAGE = "com.francishage.galley.PAGE"
         const val ACTION_PROJECT = "com.francishage.galley.PROJECT"
         const val EXTRA_PROJECT = "project"
+        private const val UNANSWERED = "unanswered"
 
         /** What `build.target` in android/vite.config.js says. */
         private const val OLDEST_WEBVIEW = 111
