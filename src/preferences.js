@@ -50,7 +50,7 @@ export const DEFAULT_SETTINGS = {
   formatWidth: 80, // characters
   formatWrap: "keep", // breaks in paragraphs: "keep" them, "fill" lines, or one per "sentence"
   spelling: false, // check it
-  spellingLanguage: "", // a code like "en-GB"; "" for the system's
+  spellingLanguage: "", // a code like "en-GB"; "" for the document's
   spellingWords: "", // the user's own, which are right too
   // Preview
   previewUpdate: "typing", // when it follows edits: while "typing", after a "pause", or on "save"

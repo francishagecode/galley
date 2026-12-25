@@ -98,7 +98,8 @@ import { htmlToTypst, linkOn } from "./paste.js";
 import { createPopOut } from "./pop-out.js";
 import { createPresenter } from "./present.js";
 import { createSearchPanel } from "./search-panel.js";
-import { createSettingsMenu, setLanguages, THEMES } from "./settings.js";
+import { languageName, setLanguages } from "./languages.js";
+import { createSettingsMenu, THEMES } from "./settings.js";
 import { snippetSource } from "./snippets.js";
 import { createTables } from "./tables.js";
 import { createStatusLine, pickSection } from "./status-line.js";
@@ -203,6 +204,8 @@ const project = {
   cursors: {}, // where the cursor was in files opened before, by path
   fonts: [], // font files among them, which the document can use
   goal: 0, // how many words the document should have; 0 for none
+  spelling: projectSpelling(), // what its text is checked by besides the settings
+  language: undefined, // what the document says it's in, null if it doesn't; undefined: not known yet
   options: projectOptions(), // see ProjectOptions in engine/src/typst_world.rs
   entry: null, // the main file the preview compiles ("folder" only)
   missingEntry: null, // the main file, while the branch that's out hasn't got it
@@ -515,7 +518,17 @@ const settingsMenu = createSettingsMenu({
   actions: { exportSettings, importSettings, clearVersions },
   project: {
     project: () =>
-      project.id && { name: projectName(), options: project.options, goal: project.goal },
+      project.id && {
+        name: projectName(),
+        options: project.options,
+        goal: project.goal,
+        spelling: project.spelling,
+      },
+    setSpelling(patch) {
+      project.spelling = { ...project.spelling, ...patch };
+      saveProjectState();
+      applySpelling();
+    },
     setGoal(words) {
       project.goal = words;
       saveProjectState();
@@ -542,21 +555,33 @@ const settingsMenu = createSettingsMenu({
    Spelling
    --------------------------------------------------------------------- */
 
-let dictionary = null; // the language spelling is checked in, or null while it isn't
+let dictionary; // the language spelling is checked in, "" for the system's; null while it isn't
+let hasDictionary = true;
 
-/** Checks spelling as the settings say, once there's a dictionary for it. */
+/** The language to check spelling in, "" for the system's, or null for not at all. */
+function spellingLanguage() {
+  if (!settings.spelling) return null;
+  const chosen = project.spelling.language || settings.spellingLanguage;
+  if (chosen) return chosen;
+  // What it says comes with the first compile. Until then no dictionary is needed.
+  return project.language === undefined ? null : (project.language ?? "");
+}
+
+/** Checks spelling as the settings and the project say, once there's a dictionary for it. */
 async function applySpelling() {
-  spelling.setWords(view, wordList(settings.spellingWords));
-  const wanted = settings.spelling ? settings.spellingLanguage : null;
+  spelling.setWords(view, wordList(`${settings.spellingWords} ${project.spelling.words}`));
+  const wanted = spellingLanguage();
   if (wanted === dictionary) return;
   dictionary = wanted;
   try {
     const on = wanted !== null;
-    const { available } = await invoke("use_dictionary", { on, language: wanted ?? "" });
+    const { available, language } = await invoke("use_dictionary", { on, language: wanted ?? "" });
     if (wanted !== dictionary) return; // changed again since
     setLanguages(available);
     settingsMenu.refresh();
-    spelling.turn(view, on);
+    // On a Mac the system knows what there is.
+    hasDictionary = !on || language !== null || !available.length;
+    spelling.turn(view, on && hasDictionary);
   } catch (e) {
     if (wanted !== dictionary) return;
     spelling.turn(view, false);
@@ -564,10 +589,27 @@ async function applySpelling() {
   }
 }
 
+/** The document says it's in this language, or doesn't say (null). */
+function noteLanguage(language) {
+  if (language === project.language) return;
+  project.language = language;
+  saveProjectState();
+  applySpelling();
+}
+
+const withWord = (words, word) => [...wordList(words), word].join(" ");
+
 /** Takes `word` as right from now on. */
 function learnWord(word) {
-  settings.spellingWords = [...wordList(settings.spellingWords), word].join(" ");
+  settings.spellingWords = withWord(settings.spellingWords, word);
   settingsChanged();
+}
+
+/** Takes it as right in the project that's open. */
+function learnWordHere(word) {
+  project.spelling = { ...project.spelling, words: withWord(project.spelling.words, word) };
+  saveProjectState();
+  applySpelling();
 }
 
 function showSpellingMenu(event, editor, { word, from, to }) {
@@ -581,6 +623,9 @@ function showSpellingMenu(event, editor, { word, from, to }) {
     ...(better.length ? [] : [{ label: "Nothing like it is known", disabled: true }]),
     "-",
     { label: `“${word}” Is Right`, action: () => learnWord(word) },
+    ...(project.id
+      ? [{ label: "It’s Right in This Project", action: () => learnWordHere(word) }]
+      : []),
   ]);
 }
 
@@ -600,6 +645,9 @@ async function checkSpelling() {
     return;
   }
   if (activePath && !isTypst(activePath)) return flashStatus("Only Typst files are checked.");
+  if (!hasDictionary) {
+    return flashStatus(`There's no dictionary for ${languageName(dictionary)}.`);
+  }
   let pos = view.state.selection.main.from;
   let first = null; // where it started, and stops after going round
   let round = false;
@@ -623,13 +671,26 @@ async function checkSpelling() {
       items: [
         ...spellings(wrong.word).map((it) => ({ label: it, value: { text: it } })),
         { label: "Skip it", detail: "go on to the next one", value: {} },
-        { label: `“${text}” is right`, detail: "add it to your words", value: { learn: true } },
+        {
+          label: `“${text}” is right`,
+          detail: "add it to your words",
+          value: { learn: learnWord },
+        },
+        ...(project.id
+          ? [
+              {
+                label: "It's right in this project",
+                detail: "add it to the project's words",
+                value: { learn: learnWordHere },
+              },
+            ]
+          : []),
       ],
     });
     view.focus();
     if (!choice) return;
     pos = wrong.to;
-    if (choice.learn) learnWord(wrong.word);
+    choice.learn?.(wrong.word);
     if (choice.text) {
       const changes = { from: wrong.from, to: wrong.to, insert: choice.text };
       view.dispatch({ changes, userEvent: "input.spelling" });
@@ -717,6 +778,12 @@ function dirName(p) {
 
 function isInside(path, dir) {
   return path.startsWith(dir.replace(/[\\/]$/, "") + "/") || path.startsWith(dir + "\\");
+}
+
+/** What a project's words are checked by, from what was kept: a language and words of its own. */
+function projectSpelling({ language, words } = {}) {
+  const text = (value) => (typeof value === "string" ? value : "");
+  return { language: text(language), words: text(words) };
 }
 
 /** What a project asks of Typst, from what was `stored` for it. */
@@ -1303,6 +1370,7 @@ async function compile() {
 
   if (result.success) {
     previewedPath = target;
+    noteLanguage(result.language);
     arrange.invalidate();
     drawPagesSoon(result.pages);
     noteUsedImages(result.sources);
@@ -1323,6 +1391,7 @@ async function compile() {
     updatePreviewTarget();
     if (entryCompiled || project.kind === "file") noteThumbnail(result.pages);
   } else {
+    noteLanguage(project.language ?? null); // it can't be told
     showCompileError(result.diagnostics);
   }
 }
@@ -1819,6 +1888,8 @@ function flushProjectState() {
         exported: exporting.last,
         options: project.options,
         goal: project.goal,
+        spelling: project.spelling,
+        language: project.language,
       },
     })
     .catch((e) => console.warn("saving project state failed:", e));
@@ -1884,6 +1955,8 @@ function resetWorkspace() {
     fonts: [],
     options: projectOptions(),
     goal: 0,
+    spelling: projectSpelling(),
+    language: undefined,
     entry: null,
     missingEntry: null,
   });
@@ -1902,6 +1975,7 @@ function showWorkspace() {
   cursorMoved();
   updatePreviewTarget();
   renderOutline();
+  applySpelling();
   triggerCompile();
   git.projectChanged();
 }
@@ -1997,6 +2071,8 @@ async function openFolderProject(root, preferredActive = null, { quiet = false }
   project.cursors = record.state?.cursors ?? {};
   project.options = projectOptions(record.state?.options);
   project.goal = record.state?.goal || 0;
+  project.spelling = projectSpelling(record.state?.spelling);
+  project.language = record.state?.language;
   project.entry = has(record.entry) ? record.entry : pickInitialFile(files);
   restoreViewState(record.state);
   watch(root);
@@ -2050,6 +2126,8 @@ async function openLoneFile(path, { quiet = false } = {}) {
   project.cursors = record.state?.cursors ?? {};
   project.options = projectOptions(record.state?.options);
   project.goal = record.state?.goal || 0;
+  project.spelling = projectSpelling(record.state?.spelling);
+  project.language = record.state?.language;
   const buf = addBuffer(path, content);
   view.setState(buf.state);
   applyEditorSettings();

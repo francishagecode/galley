@@ -60,7 +60,7 @@ describe("dictionaries", () => {
     assert.equal(matchLanguage(["en-GB"], available), "en-GB");
     assert.equal(matchLanguage(["pt"], available), "pt-BR");
     assert.equal(matchLanguage(["xx", "de"], available), "de");
-    assert.equal(matchLanguage(["xx"], available), "en-US");
+    assert.equal(matchLanguage(["xx"], available), null);
     assert.equal(matchLanguage(["xx"], []), null);
   });
 
@@ -84,6 +84,20 @@ describe("dictionaries", () => {
     assert.equal(session.asked.at(-1), "");
     // It's there already, so there's nothing to wait for.
     assert.equal((await dictionaries.use({ on: true, language: "de" })).language, "de");
+  });
+
+  it("are the user's own kind of a language, and none for one there isn't any for", async () => {
+    const session = fakeSession();
+    const dictionaries = new Dictionaries(session, () => ["fr-FR", "en-GB"]);
+    dictionaries.use({ on: true, language: "en" });
+    assert.equal(session.asked.at(-1), "en-GB");
+    dictionaries.use({ on: true, language: "de" });
+    assert.equal(session.asked.at(-1), "de");
+    assert.equal((await dictionaries.use({ on: true, language: "ja" })).language, null);
+    assert.equal(session.asked.at(-1), "");
+    // Where the system's language has none, it's English.
+    dictionaries.use({ on: true });
+    assert.equal(session.asked.at(-1), "en-GB");
   });
 
   it("say when they can't be had", async () => {

@@ -5,6 +5,7 @@
 // are now, and `leave` is called when the page goes away.
 
 import { h, iconButton } from "./dom.js";
+import { fillLanguages } from "./languages.js";
 import { isSnippetName } from "./snippets.js";
 
 const section = (title, note, ...children) =>
@@ -103,7 +104,7 @@ export function buildSnippets({ settings, changed }) {
  * none is open. `change(options)` and `setGoal(words)` set them, and `pickFolder()`
  * asks for a folder.
  */
-export function buildProject({ project, change, setGoal, pickFolder }) {
+export function buildProject({ project, change, setGoal, setSpelling, pickFolder }) {
   const el = h("div", { class: "settings-stack" });
   // What's in the fields, which may not make inputs yet: a name can be missing.
   let inputs = [];
@@ -160,6 +161,32 @@ export function buildProject({ project, change, setGoal, pickFolder }) {
     return h("label", { class: "settings-row is-compact" }, h("span", {}, "Words to write"), field);
   }
 
+  function spellingRows() {
+    const { language, words } = project().spelling;
+    const select = h("select", {
+      "aria-label": "Language",
+      on: { change: () => setSpelling({ language: select.value }) },
+    });
+    fillLanguages(select, "As in the Editor settings", language);
+    const field = h("textarea", {
+      class: "settings-input is-words",
+      rows: 2,
+      spellcheck: false,
+      "aria-label": "Words of this project",
+      on: { change: () => setSpelling({ words: field.value.trim() }) },
+    });
+    field.value = words;
+    return [
+      h("label", { class: "settings-row is-compact" }, h("span", {}, "Language"), select),
+      h(
+        "label",
+        { class: "settings-row is-compact" },
+        h("span", {}, "Words that are right"),
+        field,
+      ),
+    ];
+  }
+
   function draw() {
     const { fontFolders } = options();
     const addInput = h(
@@ -198,6 +225,11 @@ export function buildProject({ project, change, setGoal, pickFolder }) {
         "Goal",
         "How long the document should get. The line along the bottom says how far it is.",
         goalRow(),
+      ),
+      section(
+        "Spelling",
+        "Where it's another language than in the settings for the editor, or has names and terms of its own.",
+        ...spellingRows(),
       ),
       section(
         "Inputs",

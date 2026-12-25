@@ -2,7 +2,7 @@
 //! in the editor, and the last compiled document. Only the compile thread
 //! touches it, so none of it needs a lock.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -130,6 +130,9 @@ pub struct CompileResult {
     /// Project files this compile read as Typst source: the entry and what it
     /// imports or includes.
     sources: Vec<String>,
+    /// What most of the first pages is written in, such as "de" or "en-GB", if the
+    /// document says so.
+    language: Option<String>,
     timing: CompileTiming,
 }
 
@@ -629,6 +632,16 @@ impl Compiler {
                 let hashes = result.pages.iter().map(|p| p.hash.clone());
                 let store = hashes.zip(doc.pages().iter().cloned()).collect();
                 self.shared.pages.lock().replace(store);
+                // Typst takes a text to be in English where nothing says otherwise.
+                let says_english = |id: &FileId| {
+                    let source = world.source(*id);
+                    world
+                        .path_for_id(*id)
+                        .is_some_and(|path| path.extension() == Some("typ".as_ref()))
+                        && source.is_ok_and(|source| sets_english(source.text()))
+                };
+                result.language = language_of(doc.pages().iter().map(|page| &page.frame))
+                    .filter(|language| language != "en" || read.iter().any(says_english));
                 self.sources = read;
                 pages_ms = t_pages.elapsed().as_millis() as u64;
                 self.outdated = self.document.replace(Arc::new(doc));
@@ -914,6 +927,44 @@ fn cursor_positions(doc: &PagedDocument, source: &Source, cursor: usize) -> Vec<
             })
         })
         .collect()
+}
+
+/// The language most of the text is in, by about the first thousand characters in the
+/// first pages: a title page alone may not say.
+fn language_of<'a>(frames: impl Iterator<Item = &'a Frame>) -> Option<String> {
+    let mut lengths = BTreeMap::new();
+    for frame in frames.take(20) {
+        count_languages(frame, &mut lengths);
+        if lengths.values().sum::<usize>() > 1000 {
+            break;
+        }
+    }
+    let (language, _) = lengths.into_iter().max_by_key(|(_, length)| *length)?;
+    Some(language)
+}
+
+/// Whether there's a `lang: "en"` in the text.
+fn sets_english(text: &str) -> bool {
+    text.match_indices("\"en\"").any(|(at, _)| {
+        let before = text[..at].trim_end().strip_suffix(':');
+        before.is_some_and(|before| before.trim_end().ends_with("lang"))
+    })
+}
+
+fn count_languages(frame: &Frame, lengths: &mut BTreeMap<String, usize>) {
+    for (_, item) in frame.items() {
+        match item {
+            FrameItem::Group(group) => count_languages(&group.frame, lengths),
+            FrameItem::Text(text) => {
+                let language = match &text.region {
+                    Some(region) => format!("{}-{}", text.lang.as_str(), region.as_str()),
+                    None => text.lang.as_str().into(),
+                };
+                *lengths.entry(language).or_default() += text.glyphs.len();
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Finds the last glyph of `span` at or before offset `within` in it.

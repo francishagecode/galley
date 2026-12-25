@@ -269,6 +269,25 @@ fn untitled_documents_compile_and_jump() {
 }
 
 #[test]
+fn a_compile_says_which_language_the_document_is_in() {
+    for (text, language) in [
+        ("Hello", json!(null)),
+        ("#set text(lang: \"en\")\nHello", json!("en")),
+        ("#set text(lang: \"de\")\nGuten Tag", json!("de")),
+        (
+            "Title\n#pagebreak()\n#set text(lang: \"en\", region: \"GB\")\nWhat colour is it, then?",
+            json!("en-GB"),
+        ),
+        ("#rect()", json!(null)),
+    ] {
+        let p = Project::new(&[("main.typ", text)]);
+        let engine = Engine::new("galley-test");
+        let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+        assert_eq!(r["language"], language, "{text}");
+    }
+}
+
+#[test]
 fn page_images_are_png_and_exports_write_files() {
     let p = Project::new(&[(
         "main.typ",

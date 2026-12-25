@@ -56,8 +56,9 @@ bundles.
   from a list. _Update Packages_ moves all of a project's imports to the newest
   versions.
 - **Spelling** is checked once you turn it on (`F7`), in the text and not in code
-  or math. The dictionary is downloaded then, and what you write stays on your
-  computer.
+  or math, and in the language the document says it's in (`#set text(lang: "de")`) unless
+  you choose one. A project can have a language and words of its own. The dictionary is
+  downloaded then, and what you write stays on your computer.
 - **Words** are counted along the bottom, without code and math. Click there for how
   many each section has. A project can have a goal (_Settings > This Project_).
 - **Focus mode** (`Ctrl+Alt+F`) leaves only the text on screen. It can dim all but

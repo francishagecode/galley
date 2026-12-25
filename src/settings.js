@@ -6,6 +6,7 @@ import { OWN_COLORS } from "./accent.js";
 import { isMac } from "./chrome.js";
 import { h } from "./dom.js";
 import { formatKeys, isShortcut } from "./keys.js";
+import { fillLanguages } from "./languages.js";
 import { ask } from "./platform.js";
 import { fontFamilyOf, fontNameOf, LIMITS } from "./preferences.js";
 import { buildProject, buildSnippets } from "./settings-pages.js";
@@ -402,14 +403,16 @@ const PAGES = [
           {
             key: "spellingLanguage",
             title: "Language",
-            description: "The one that the text is in.",
+            description:
+              "The document's is what it says itself, with #set text(lang: …), or else the system's.",
             control: "language",
             needs: "spelling",
           },
           {
             key: "spellingWords",
             title: "Your words",
-            description: "Names and terms that are right too, with spaces or commas between them.",
+            description:
+              "Names and terms that are right too, with spaces or commas between them. A project can have its own.",
             control: "text",
             needs: "spelling",
           },
@@ -622,9 +625,6 @@ function iconButton(className, icon, label) {
 // What a row can hold. Each takes the row and a function to call with a new
 // value; `reflect` shows a value, `setDisabled` turns it off, and `focus` is
 // what gets the keyboard. `below` puts it under the row's text.
-// Those there are dictionaries for.
-let languages = [];
-export const setLanguages = (codes) => (languages = codes);
 
 const CONTROLS = {
   switch(row, commit) {
@@ -714,30 +714,9 @@ const CONTROLS = {
     };
   },
 
-  // The languages come in later, with setLanguages.
   language(row, commit) {
     const { el, ...control } = CONTROLS.select({ ...row, options: {} }, commit);
-    const names = new Intl.DisplayNames(undefined, { type: "language" });
-    const nameOf = (code) => {
-      try {
-        return names.of(code);
-      } catch {
-        return code; // not a language's, from a file of settings that was edited
-      }
-    };
-    let shown = "";
-    return {
-      ...control,
-      el,
-      reflect(value) {
-        shown = value;
-        const codes = languages.includes(value) || !value ? languages : [value, ...languages];
-        const options = codes.map((code) => new Option(nameOf(code), code));
-        options.sort((a, b) => a.text.localeCompare(b.text));
-        el.replaceChildren(new Option("The system's", ""), ...options);
-        el.value = shown;
-      },
-    };
+    return { ...control, el, reflect: (value) => fillLanguages(el, "The document's", value) };
   },
 
   text(row, commit) {
