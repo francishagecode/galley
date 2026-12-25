@@ -466,3 +466,23 @@ button.status-part:focus-visible {
 .dark-pages .preview .page {
   background: #141414;
 }
+
+/* ---------- focus mode: only the text ---------- */
+
+.is-focused :is(.sidebar, .status-line, .format-bar) {
+  display: none;
+}
+
+/* The top bar stays for the window's own buttons, and to drag it by. What's in it
+   comes back under the pointer, or for a passing message. */
+.is-focused .topbar {
+  border-color: transparent;
+}
+.is-focused .topbar > * {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.is-focused .topbar:is(:hover, :focus-within) > *,
+.is-focused .topbar > .status.is-passing {
+  opacity: 1;
+}

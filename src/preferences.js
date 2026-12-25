@@ -25,6 +25,8 @@ export const DEFAULT_SETTINGS = {
   folding: true,
   scrollPastEnd: true,
   typewriter: false, // keep the cursor's line in the middle
+  focusWidth: 80, // textWidth in focus mode, where it can't be 0
+  focusDim: false, // focus mode dims the other paragraphs
   // Typing
   suggestWhileTyping: true,
   hoverInfo: true, // say what the thing under the pointer is
@@ -76,6 +78,7 @@ export const LIMITS = {
   lineHeight: [10, 26],
   tabSize: [1, 8],
   textWidth: [0, 200],
+  focusWidth: [40, 200],
   formatWidth: [40, 160],
   autosaveDelay: [500, 10_000],
   uiScale: [70, 160],

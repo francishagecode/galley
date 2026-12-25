@@ -223,6 +223,22 @@ const PAGES = [
         ],
       },
       {
+        title: "Focus mode",
+        rows: [
+          number("focusWidth", {
+            title: "Widest line",
+            description: "In characters. Focus mode has only the text on screen.",
+            step: 5,
+          }),
+          {
+            key: "focusDim",
+            title: "Dim the other paragraphs",
+            description: "All but the one that's being written.",
+            control: "switch",
+          },
+        ],
+      },
+      {
         title: "Typing",
         rows: [
           {

@@ -42,6 +42,8 @@ bundles.
 - **Spelling** is checked once you turn it on (`F7`), in the text and not in code
   or math. The dictionary is downloaded then, and what you write stays on your
   computer.
+- **Focus mode** (`Ctrl+Alt+F`) leaves only the text on screen. It can dim all but
+  the paragraph you're in.
 - **After a crash**, text that wasn't saved is offered when you open the project
   again.
 - **Find** in one file (`Ctrl+F`) or all of them (`Ctrl+Shift+F`), and replace.

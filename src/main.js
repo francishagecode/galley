@@ -156,6 +156,7 @@ const UNTITLED = "<untitled>";
 
 let activePath = null; // path of file currently in the editor view
 let dirty = false; // dirty state of the active file
+let focusMode = false; // whether there's only the text on screen
 let recentFiles = []; // the files that were in the editor view, the last first
 let compileTimer = null;
 let compiling = false;
@@ -356,9 +357,18 @@ const language = createLanguage({
   hovers: () => settings.hoverInfo,
 });
 
+/** The settings as the editor has them now: focus mode leaves some things out. */
+const editorSettings = () =>
+  focusMode
+    ? {
+        ...settings,
+        ...{ lineNumbers: false, folding: false, activeLine: false, dimOthers: settings.focusDim },
+      }
+    : settings;
+
 function editorOptions() {
   return {
-    settings,
+    settings: editorSettings(),
     complete: [language.complete, snippetSource(() => settings.snippets)],
     extensions: [language.hover, ctrlClick],
     onCursor() {
@@ -396,7 +406,7 @@ const view = createEditor(document.getElementById("editor"), "", handleEdit, edi
 // A buffer's state keeps the settings it was created with; bring it up to date
 // when it's shown.
 function applyEditorSettings() {
-  applyPreferences(view, settings);
+  applyPreferences(view, editorSettings());
   if (!settings.vimKeys || vimLoaded()) return;
   loadVim({
     write: { short: "w", run: () => commands.run("file.save") },
@@ -422,8 +432,8 @@ function applySettings() {
   root.style.setProperty("--ed-ligatures", joined ? "normal" : "none");
   root.style.setProperty("--ed-size", `${settings.fontSize}px`);
   root.style.setProperty("--ed-line", (settings.lineHeight / 10).toFixed(2));
-  const limited = settings.wordWrap && settings.textWidth > 0;
-  root.style.setProperty("--ed-width", limited ? `${settings.textWidth}ch` : "none");
+  const width = settings.wordWrap && (focusMode ? settings.focusWidth : settings.textWidth);
+  root.style.setProperty("--ed-width", width ? `${width}ch` : "none");
   root.style.setProperty("--sidebar-w", `${settings.sidebarWidth}px`);
   setWindowZoom(settings.uiScale / 100);
 
@@ -658,7 +668,9 @@ function updateStatus(extra) {
   if (crumbFileEl) crumbFileEl.textContent = project.kind ? fileName(activePath) : "";
   crumbsEl?.classList.toggle("is-dirty", dirty);
   // A passing message stays for its moment, and then this shows.
-  if (extra != null || !flashStatus.timer) statusEl.textContent = extra ?? lastCompileStatus;
+  if (extra == null && flashStatus.timer) return;
+  statusEl.textContent = extra ?? lastCompileStatus;
+  statusEl.classList.toggle("is-passing", extra != null);
 }
 
 function setError(message) {
@@ -1883,6 +1895,7 @@ async function openScratch() {
  */
 async function goHome() {
   if (!project.kind || home.visible) return;
+  setFocusMode(false);
   flushProjectState();
   saveLastPages();
   await saveThumbnail();
@@ -2579,7 +2592,7 @@ let viewMode = "both";
 
 function applyViewMode(mode) {
   viewMode = mode;
-  const here = popOut.isOut ? "editor" : mode; // what's in this window
+  const here = popOut.isOut || focusMode ? "editor" : mode; // what's in this window
   splitEl.classList.remove("view-both", "view-editor", "view-preview");
   splitEl.classList.add(`view-${here}`);
   for (const btn of viewModeSeg.querySelectorAll("button")) {
@@ -2588,6 +2601,7 @@ function applyViewMode(mode) {
 }
 
 function setViewMode(mode) {
+  setFocusMode(false);
   if (popOut.isOut) {
     if (mode === "editor") return; // it is
     popOut.close();
@@ -2596,7 +2610,21 @@ function setViewMode(mode) {
   saveProjectState();
 }
 
-const previewShown = () => popOut.isOut || viewMode !== "editor";
+const previewShown = () => popOut.isOut || (viewMode !== "editor" && !focusMode);
+
+/** Leaves only the text on screen (what's hidden is in panels.css), or shows all again. */
+function setFocusMode(on) {
+  if (on === focusMode) return;
+  focusMode = on;
+  document.body.classList.toggle("is-focused", on);
+  applyViewMode(viewMode);
+  applySettings();
+  applyEditorSettings();
+  view.dispatch({ effects: scrollToCursor(view.state) });
+  view.focus();
+  const keys = shortcutLabel(commands, "view.focus");
+  if (on && keys) flashStatus(`${keys} shows everything again.`);
+}
 
 /* =====================================================================
    The preview in a window of its own
@@ -3399,7 +3427,8 @@ sidebarResizerEl.addEventListener("dblclick", () => {
   saveSettings(settings);
 });
 
-function toggleSidebar(on = !settings.sidebarVisible) {
+function toggleSidebar(on = focusMode || !settings.sidebarVisible) {
+  setFocusMode(false);
   settings.sidebarVisible = on;
   applySidebarVisibility();
   saveSettings(settings);
@@ -4271,6 +4300,7 @@ commands.bind({
   "view.editor": () => setViewMode("editor"),
   "view.both": () => setViewMode("both"),
   "view.preview": () => setViewMode("preview"),
+  "view.focus": () => setFocusMode(!focusMode),
   "view.window": togglePreviewWindow,
   "view.zoomIn": () => setZoom(zoomPercent + 10),
   "view.zoomOut": () => setZoom(zoomPercent - 10),

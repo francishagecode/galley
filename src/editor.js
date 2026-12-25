@@ -1,6 +1,8 @@
 import { EditorState, EditorSelection, Compartment, Facet, Prec } from "@codemirror/state";
 import {
+  Decoration,
   EditorView,
+  ViewPlugin,
   keymap,
   lineNumbers,
   highlightActiveLine,
@@ -62,6 +64,7 @@ const PREFERENCES = {
   suggestWhileTyping: true,
   scrollPastEnd: true,
   typewriter: false,
+  dimOthers: false, // all but the paragraph at the cursor
 };
 
 function keyOf(settings) {
@@ -89,6 +92,38 @@ const typewriter = EditorState.transactionExtender.of((tr) => {
   return { effects: EditorView.scrollIntoView(head, { y: "center" }) };
 });
 
+// Marks the lines of the paragraph the cursor is in, for the others to be dimmed.
+const inFocus = Decoration.line({ class: "cm-in-focus" });
+const paragraphFocus = [
+  EditorView.editorAttributes.of({ class: "cm-dims-others" }),
+  ViewPlugin.fromClass(
+    class {
+      constructor(view) {
+        this.decorations = this.mark(view);
+      }
+      update({ docChanged, selectionSet, viewportChanged, view }) {
+        if (docChanged || selectionSet || viewportChanged) this.decorations = this.mark(view);
+      }
+      mark({ state, viewport }) {
+        const { doc, selection } = state;
+        const { number } = doc.lineAt(selection.main.head);
+        const least = doc.lineAt(viewport.from).number;
+        const most = doc.lineAt(viewport.to).number;
+        const written = (n) => n >= least && n <= most && doc.line(n).text.trim() !== "";
+        let [first, last] = [number, number];
+        if (written(number)) {
+          while (written(first - 1)) first--;
+          while (written(last + 1)) last++;
+        }
+        const lines = [];
+        for (let n = first; n <= last; n++) lines.push(inFocus.range(doc.line(n).from));
+        return Decoration.set(lines);
+      }
+    },
+    { decorations: (plugin) => plugin.decorations },
+  ),
+];
+
 function preferenceExtensions(settings, plain) {
   const s = { ...PREFERENCES, ...settings };
   return [
@@ -106,6 +141,7 @@ function preferenceExtensions(settings, plain) {
     s.continueLists && !plain ? keymap.of([{ key: "Enter", run: running(continueList) }]) : [],
     s.scrollPastEnd ? scrollPastEnd() : [],
     s.typewriter ? typewriter : [],
+    s.dimOthers ? paragraphFocus : [],
     autocompletion({
       activateOnTyping: s.suggestWhileTyping,
       // Asked before the preview compiles (see scheduleCompile in main.js),
@@ -154,6 +190,7 @@ const themedEditor = EditorView.theme(
       caretColor: "var(--accent-text, var(--fg))",
       padding: "14px 16px 14px 4px",
     },
+    "&.cm-dims-others .cm-line:not(.cm-in-focus)": { opacity: "0.35" },
     ".cm-gutters": {
       backgroundColor: "var(--bg)",
       color: "var(--fg-faint)",
