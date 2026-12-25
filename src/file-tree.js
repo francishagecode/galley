@@ -87,7 +87,7 @@ function rowElement(row) {
  */
 export function createFileTree(el, { open, toggle, menu, rename, remove }) {
   let rows = [];
-  let drawn = "";
+  const drawn = new Map(); // path -> { key, element }, what a row was drawn from and as
   el.setAttribute("role", "tree");
 
   const rowOf = (target) => {
@@ -134,18 +134,33 @@ export function createFileTree(el, { open, toggle, menu, rename, remove }) {
   return {
     /** Shows `next`: rows of `treeRows`, with `active`, `dirty`, `main` and `git` added. */
     show(next) {
-      const now = JSON.stringify(next);
-      if (now === drawn) return;
-      drawn = now;
+      const keys = new Map(next.map((row) => [row.path, JSON.stringify(row)]));
       const focused = el.contains(document.activeElement) ? document.activeElement : null;
       const path = focused?.dataset.path;
       rows = next;
-      el.replaceChildren(...rows.map(rowElement));
+      // Opening a file changes two rows, and there may be thousands.
+      for (const [path, { key, element }] of drawn) {
+        if (keys.get(path) === key) continue;
+        element.remove();
+        drawn.delete(path);
+      }
+      let place = el.firstElementChild;
+      for (const row of rows) {
+        let element = drawn.get(row.path)?.element;
+        if (!element) {
+          element = rowElement(row);
+          drawn.set(row.path, { key: keys.get(row.path), element });
+        }
+        if (element === place) place = place.nextElementSibling;
+        else el.insertBefore(element, place);
+      }
+      if (focused?.isConnected) return;
+      const again = path ? rows.findIndex((row) => row.path === path) : -1;
+      if (again >= 0) return focusRow(again);
       const active = rows.findIndex((row) => row.active);
       const first = el.children[Math.max(0, active)];
+      for (const child of el.children) if (child.tabIndex === 0) child.tabIndex = -1;
       if (first) first.tabIndex = 0;
-      const again = path ? rows.findIndex((row) => row.path === path) : -1;
-      if (again >= 0) focusRow(again);
     },
     /** Gives the keyboard to the open file's row. */
     focus: () => focusRow(rows.findIndex((row) => row.active)),

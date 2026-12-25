@@ -1,5 +1,6 @@
 import {
   StreamLanguage,
+  StringStream,
   HighlightStyle,
   foldService,
   matchBrackets,
@@ -713,6 +714,30 @@ export function modeAt(state, pos) {
   if (name.startsWith("raw")) return "raw";
   if (name === "mathSymbol" || name.endsWith(".math")) return "math";
   return CODE_TOKENS.has(name) ? "code" : "markup";
+}
+
+/**
+ * The same for what would be written at `pos`, also where there's nothing yet:
+ * after `#let x = ` it's "code". It reads the document up to there, so it's for
+ * doing something once, not for every key.
+ */
+export function modeForInsert(state, pos) {
+  const reading = typstStream.startState();
+  const last = state.doc.lineAt(pos);
+  let kind = null;
+  const read = (text) => {
+    if (!text) return typstStream.blankLine(reading);
+    const stream = new StringStream(text, state.tabSize, 2);
+    while (!stream.eol()) {
+      stream.start = stream.pos;
+      kind = typstStream.token(stream, reading);
+    }
+  };
+  for (const line of state.doc.iterLines(1, last.number)) read(line);
+  read(`${state.sliceDoc(last.from, pos)}x`); // something that could be in any of them
+  if (kind === "comment" || kind === "string") return kind;
+  if (kind?.startsWith("raw")) return "raw";
+  return { m: "markup", c: "code", $: "math" }[top(reading).t];
 }
 
 /** Whether what's at `pos` is defined somewhere: a name, a reference or an imported file. */

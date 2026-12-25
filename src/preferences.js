@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS = {
   hoverInfo: true, // say what the thing under the pointer is
   closeBrackets: true,
   continueLists: true,
+  pasteFormatted: true, // tables, headings, links and the like, as Typst
   snippets: [], // the user's own: { name, text }
   formatOnSave: false, // not when saving on its own
   formatWidth: 80, // characters

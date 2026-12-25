@@ -71,6 +71,7 @@ import {
   saveSettings,
   settingsFile,
 } from "./preferences.js";
+import { htmlToTypst } from "./paste.js";
 import { createPresenter } from "./present.js";
 import { createSearchPanel } from "./search-panel.js";
 import { createSettingsMenu, isLightTheme, setLanguages, THEMES } from "./settings.js";
@@ -89,7 +90,7 @@ import { createOutline, fileOutline, headingAt } from "./outline.js";
 import { createPlaces } from "./places.js";
 import { movedPath } from "./references.js";
 import { createSpelling, spellingTheme, wordList } from "./spelling.js";
-import { isName, modeAt } from "./typst-language.js";
+import { isName, modeForInsert } from "./typst-language.js";
 import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
 import { createArrange, defaultWidth } from "./arrange.js";
 
@@ -3242,9 +3243,25 @@ function onEditorDrop(e, editor) {
   return true;
 }
 
+/** Pastes `html` as Typst, where that's what is being written; false if it has nothing to it. */
+function pasteFormatted(e, html) {
+  if (!html || !settings.pasteFormatted || !isTypst(activePath ?? ".typ")) return false;
+  const { main, ranges } = view.state.selection;
+  if (ranges.length > 1 || modeForInsert(view.state, main.from) !== "markup") return false;
+  const text = htmlToTypst(html);
+  if (!text) return false;
+  e.preventDefault();
+  view.dispatch(view.state.replaceSelection(text), {
+    userEvent: "input.paste",
+    scrollIntoView: true,
+  });
+  return true;
+}
+
 function onEditorPaste(e) {
   const data = e.clipboardData;
-  if (!data || data.getData("text/plain")) return false;
+  if (!data) return false;
+  if (data.getData("text/plain")) return pasteFormatted(e, data.getData("text/html"));
   const file = [...data.files].find((f) => IMAGE_TYPE.test(f.type));
   if (!file) return false;
   e.preventDefault();
@@ -3648,7 +3665,7 @@ async function insertSymbol() {
   const symbol = await pickSymbol(symbols);
   if (!symbol) return;
   const { from } = view.state.selection.main;
-  const mode = isTypst(activePath ?? ".typ") ? modeAt(view.state, from) : "string";
+  const mode = isTypst(activePath ?? ".typ") ? modeForInsert(view.state, from) : "string";
   const text = symbolMarkup(symbol, mode);
   // Next to a letter, a name in math would be part of a longer one.
   const joined = mode === "math" && /[\p{L}\p{N}]$/u.test(view.state.sliceDoc(from - 1, from));
