@@ -30,7 +30,6 @@ typstyle-core = "0.15"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 parking_lot = "0.12"
 rayon = "1"
-comemo = "0.4"
 png = "0.18"
 # The same versions Typst uses, for thumbnails of the images a project holds.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }

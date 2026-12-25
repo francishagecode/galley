@@ -180,6 +180,8 @@ pub struct Compiler {
     document: Option<Arc<PagedDocument>>,
     /// The project files `document` was made from.
     sources: Vec<FileId>,
+    /// How many compiles in a row have failed.
+    failures: usize,
     /// Typst Universe's packages, once the frontend sent the list of them.
     package_index: Vec<Package>,
     /// Those and the ones on this machine; listed when first needed.
@@ -207,6 +209,7 @@ impl Compiler {
             world_root: None,
             document: None,
             sources: vec![],
+            failures: 0,
             package_index: vec![],
             packages: None,
         }
@@ -508,7 +511,6 @@ impl Compiler {
         let t_compile = Instant::now();
         let warned = typst::compile::<PagedDocument>(&*world);
         let compile_ms = t_compile.elapsed().as_millis() as u64;
-        comemo::evict(30);
 
         let read = world.dependencies();
         let sources = read
@@ -558,6 +560,7 @@ impl Compiler {
                 diagnostics = all;
             }
         }
+        self.forget_unused(result.success.then_some(result.pages.len()));
         result.diagnostics = diagnostics;
         result.timing = CompileTiming {
             apply_ms,
@@ -566,6 +569,28 @@ impl Compiler {
             total_ms: t_total.elapsed().as_millis() as u64,
         };
         Ok(result)
+    }
+
+    /// Has Typst forget results that the last few compiles didn't use. It keeps
+    /// all of them otherwise, and in a long document each keystroke makes a
+    /// hundred megabytes of new ones. `pages` is how many the last compile made,
+    /// or `None` if it failed.
+    fn forget_unused(&mut self, pages: Option<usize>) {
+        // A failed compile stops before it gets to most of them. They'd be gone by
+        // the time the error is, and the document would be laid out from scratch.
+        self.failures = if pages.is_some() {
+            0
+        } else {
+            self.failures + 1
+        };
+        if self.failures % 10 != 0 {
+            return;
+        }
+        // Shorter documents can keep more, for going back and forth between two.
+        let pages = pages.unwrap_or_else(|| self.document.as_ref().map_or(1, |d| d.pages().len()));
+        let compiles = (300 / pages.max(1)).clamp(1, 30);
+        // Through `typst`, so it's the same version of comemo, and the same cache.
+        typst::comemo::evict(compiles);
     }
 
     /// The world and document of the last successful compile.

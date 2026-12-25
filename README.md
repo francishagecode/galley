@@ -19,6 +19,61 @@ accessibility elements, which the CLI keeps behind `--features`, are always
 on. Exports cover PDF (including PDF/A and PDF/UA), PNG, SVG, HTML and
 bundles.
 
+## Writing
+
+- **Suggestions** come from Typst itself: functions and their arguments, labels,
+  citations, files, fonts, packages and your own definitions. Rest the pointer
+  on a name to see what it is; `F12` or `Ctrl`+click goes to where it's defined.
+- **Your own snippets** complete by name, with places to fill in
+  (_Settings > Snippets_).
+- **Format** a document with `Alt+Shift+F`, or whenever you save it. This is
+  [typstyle](https://typstyle-rs.github.io/typstyle/), built in.
+- **Paste** tables from a spreadsheet, or formatted text from a web page or a
+  word processor, and it becomes Typst. `Ctrl+Shift+V` pastes only the text.
+- **Symbols** (`Ctrl+Alt+S`) and **packages** from Typst Universe are inserted
+  from a list. _Update Packages_ moves all of a project's imports to the newest
+  versions.
+- **Spelling** is checked once you turn it on (`F7`), in the text and not in code
+  or math. The dictionary is downloaded then, and what you write stays on your
+  computer.
+- **Find** in one file (`Ctrl+F`) or all of them (`Ctrl+Shift+F`), and replace.
+- **Renaming or moving a file** changes the `#include`s, `#import`s and images that
+  lead to it.
+- **New projects** start from a few built-in templates, or any on Typst Universe.
+
+The **preview** follows the cursor, and a click in it goes to the source. It can
+show single pages or spreads, zoom with `Ctrl`+wheel, go dark with the theme, and
+present full screen (`F5`). **Export** (`Ctrl+E`) takes page ranges like
+`1-3, 7`, and `Ctrl+Shift+E` does the last export again.
+
+## Keyboard
+
+`Ctrl+Shift+P` lists every command and its shortcut (`⌘` in place of `Ctrl` on a
+Mac). All of them can be changed under _Settings > Keyboard_. Some to know:
+
+| Shortcut                   | What it does                                                  |
+| -------------------------- | ------------------------------------------------------------- |
+| `Ctrl+P`                   | Go to a file                                                  |
+| `Ctrl+J`                   | Go to a heading                                               |
+| `Ctrl+Alt+G`, `Ctrl+Alt+P` | Go to a line, or a page                                       |
+| `F8`, `Shift+F8`           | Next and previous problem                                     |
+| `Alt+←`, `Alt+→`           | Back to where you were, and forward (`⌃-` and `⌃⇧-` on a Mac) |
+| `Ctrl+D`                   | Select the next occurrence as well                            |
+| `Alt+↑`, `Alt+↓`           | Move the line                                                 |
+| `Ctrl+Alt+1` to `3`        | Make the line a heading                                       |
+| `Ctrl+,`                   | Settings                                                      |
+
+## Settings
+
+Besides fonts, themes and what the editor does while you type, there are:
+
+- **When the preview updates**: as you type, after a pause, or on saving, which is
+  calmer in a very long document.
+- **This Project**: what `sys.inputs` holds, and folders to look for fonts in.
+  These are kept per project, on this computer.
+- **Taking them with you**: _Export…_ under _Settings > General_ writes everything
+  you've changed to a file, and _Import…_ reads it on another computer.
+
 ## Git
 
 The sidebar's **Git** tab keeps a project's versions, without a terminal:
@@ -74,8 +129,12 @@ npm install
 npm run native     # build the Rust engine as a Node module (once, and after Rust changes)
 npm run dev        # run with a hot-reloading UI
 npm run dist       # build installers for this platform into release/
-npm test           # test the Git integration (needs Git; Git LFS for some)
+npm run lint
+npm test           # test the UI's logic, and Git (needs Git; Git LFS for some)
+cargo test -p galley-engine
 ```
+
+`npm run native:debug` builds the engine much faster, for working on it.
 
 ## Layout
 
@@ -86,11 +145,16 @@ npm test           # test the Git integration (needs Git; Git LFS for some)
 | `engine/`   | Rust: Typst compiling, page rasterization, click-to-source, export |
 | `native/`   | Rust: the engine as a Node native module (`native/galley.node`)    |
 | `build/`    | App icons for packaging                                            |
-| `tests/`    | Tests of the Git integration, against real repositories            |
+| `tests/`    | Tests of the UI's logic, and of Git against real repositories      |
 | `brand/`    | Logo, colours and typefaces                                        |
 
 The preview shows each page as a PNG rendered by the engine at the exact
 device-pixel size it's displayed at, served over the `galley-page:` protocol.
 
 `scripts/bench.sh` measures frame timing while scrolling and typing (with
-`npx vite` running and the native module built).
+`npx vite` running and the native module built). For the engine alone, this types
+into a file and times each keystroke's compile:
+
+```bash
+cargo run --release -p galley-engine --example typing -- <folder> main.typ <file>
+```
