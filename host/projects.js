@@ -67,6 +67,20 @@ export class ProjectStore {
     return this.data.projects.find((p) => p.id === id);
   }
 
+  #add(id, kind) {
+    const p = {
+      id,
+      kind,
+      pinned: false,
+      entry: null,
+      state: {},
+      thumbAt: 0,
+      lastOpened: Date.now(),
+    };
+    this.data.projects.push(p);
+    return p;
+  }
+
   thumbName(id) {
     return `${createHash("sha1").update(id).digest("hex").slice(0, 20)}.png`;
   }
@@ -107,11 +121,7 @@ export class ProjectStore {
 
   /** Records that `{ kind, path }` was opened; returns its record (with saved state). */
   open({ kind, path: id }) {
-    let p = this.#find(id);
-    if (!p) {
-      p = { id, kind, pinned: false, entry: null, state: {}, thumbAt: 0 };
-      this.data.projects.push(p);
-    }
+    const p = this.#find(id) ?? this.#add(id, kind);
     p.kind = kind;
     p.name = path.basename(id);
     p.lastOpened = Date.now();
@@ -136,7 +146,8 @@ export class ProjectStore {
 
   /** Changes `pinned`, `entry`, or (merging) `state`. */
   update(id, patch = {}) {
-    const p = this.#find(id);
+    // On the phone, a project that was put there may be pinned before it's opened.
+    const p = this.#find(id) ?? (patch.pinned ? this.#add(id, "folder") : null);
     if (!p) return;
     if ("pinned" in patch) p.pinned = Boolean(patch.pinned);
     if ("entry" in patch) p.entry = typeof patch.entry === "string" ? patch.entry : null;

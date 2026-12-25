@@ -120,7 +120,9 @@ function buildGit(abi, to) {
 }
 
 function buildGitLfs(abi, to) {
+  // Only for now: one that a cache brought back in parts would be taken for whole.
   const go = path.join(root, "target/android-git/go");
+  rmSync(go, { recursive: true, force: true });
   run(
     "go",
     ["install", "-trimpath", "-ldflags=-s -w", `github.com/git-lfs/git-lfs/v3@${GIT_LFS}`],
@@ -132,6 +134,7 @@ function buildGitLfs(abi, to) {
     },
   );
   copyFileSync(path.join(go, "bin", `android_${ABIS[abi].go}`, "git-lfs"), to);
+  rmSync(go, { recursive: true, force: true });
 }
 
 /**

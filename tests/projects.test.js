@@ -40,6 +40,21 @@ test("pinned projects stay, and the 40 opened last", async () => {
   many.flush();
 });
 
+test("a project that was never opened can be pinned", async () => {
+  const pins = store();
+  const id = path.join(dir, "Copied");
+  pins.update(id, { state: { viewMode: "both" } }); // but nothing else makes a record
+  assert.equal(
+    pins.data.projects.some((p) => p.id === id),
+    false,
+  );
+  pins.update(id, { pinned: true });
+  const { name, pinned, lastOpened } = (await pins.list()).find((p) => p.id === id);
+  assert.deepEqual({ name, pinned }, { name: "Copied", pinned: true });
+  assert.ok(lastOpened);
+  pins.flush();
+});
+
 test("a damaged list is no reason not to start", async () => {
   writeFileSync(file, JSON.stringify({ version: 1, projects: [{ id: "/a/b", state: {} }] }));
   assert.equal((await store().list())[0].name, "b");
