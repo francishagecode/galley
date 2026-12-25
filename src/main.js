@@ -74,16 +74,25 @@ import { createSettingsMenu, isLightTheme, THEMES } from "./settings.js";
 import { snippetSource } from "./snippets.js";
 import { createStatusLine } from "./status-line.js";
 import { quickPick, showContextMenu } from "./ui.js";
+import {
+  importPlace,
+  packagesIn,
+  packageUpdates,
+  pickPackage,
+  pickSymbol,
+  symbolMarkup,
+} from "./insert.js";
 import { createOutline, fileOutline, headingAt } from "./outline.js";
 import { createPlaces } from "./places.js";
 import { movedPath } from "./references.js";
-import { isName } from "./typst-language.js";
+import { isName, modeAt } from "./typst-language.js";
 import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
 import { createArrange, defaultWidth } from "./arrange.js";
 
 const DEFAULT_DOC = `= Hello, Typst!
 
-This is a scratch document: try things out here. Save it to keep it.
+This is a scratch document: try things out here. It's still here next time,
+and you can save it as a file.
 
 == Try these
 - Press *Ctrl+B* to bold, *Ctrl+I* to italic
@@ -251,7 +260,10 @@ function handleEdit(update) {
   else compileEdit();
   scheduleOutline();
   searchPanel.refresh();
-  if (!reload) scheduleAutosave();
+  if (project.kind === "scratch") {
+    clearTimeout(scratchTimer);
+    scratchTimer = setTimeout(keepScratch, 1000);
+  } else if (!reload) scheduleAutosave();
 }
 
 const language = createLanguage({
@@ -901,12 +913,7 @@ function saveThumbnail() {
 async function saveLastPages() {
   const whole = previewedPath !== undefined && previewedPath === (project.entry ?? activePath);
   if (!project.id || !whole || !previewEl.children.length || !previewScrollEl.clientHeight) return;
-  const view = previewScrollEl.getBoundingClientRect();
   const slots = [...previewEl.children];
-  const onScreen = slots.filter((slot) => {
-    const r = slot.getBoundingClientRect();
-    return r.bottom > view.top && r.top < view.bottom;
-  });
   const shown = {
     request: { root: compileRoot(), entry: previewedPath, options: compileOptions() },
     pages: slots.map(({ dataset }) => ({
@@ -915,7 +922,7 @@ async function saveLastPages() {
       height_pt: Number(dataset.vbHeight),
     })),
     place: previewPlace(),
-    images: onScreen.map((slot) => wantedImage(slot).split("/").pop()),
+    images: slots.filter((slot) => nearPages.has(slot)).map((slot) => wantedImage(slot).split("/").pop()), // prettier-ignore
   };
   await projects.saveLastPages(project.id, shown).catch((e) => console.warn("last pages:", e));
 }
@@ -1288,6 +1295,7 @@ function restoreViewState(state = {}) {
 /** Forgets the open project's files and preview, leaving an empty editor. */
 function resetWorkspace() {
   cancelAutosave();
+  clearTimeout(scratchTimer);
   // What the projects screen shows for the project being left: where it was
   // left off, and its latest first page.
   flushProjectState();
@@ -1498,11 +1506,28 @@ async function openLoneFile(path, { quiet = false } = {}) {
 }
 
 /** An untitled document to try things in; nothing is saved unless asked. */
+// The scratch document's text is kept here, so it's there again next time.
+const SCRATCH_KEY = "galley.scratch.v1";
+let scratchTimer = null;
+
+/** Keeps the scratch document as it is now; false if there's no room for it. */
+function keepScratch() {
+  clearTimeout(scratchTimer);
+  try {
+    const text = getDocText(view);
+    if (text.trim() && text !== DEFAULT_DOC) localStorage.setItem(SCRATCH_KEY, text);
+    else localStorage.removeItem(SCRATCH_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function openScratch() {
   if (!(await settleUnsaved())) return;
   resetWorkspace();
   project.kind = "scratch";
-  view.setState(newEditorState(DEFAULT_DOC));
+  view.setState(newEditorState(localStorage.getItem(SCRATCH_KEY) ?? DEFAULT_DOC));
   applyEditorSettings();
   trackSync(UNTITLED, view.state.doc.length);
   watch(null);
@@ -1545,9 +1570,10 @@ function hasUnsaved() {
 async function settleUnsaved() {
   if (!project.kind || !hasUnsaved()) return true;
   if (project.kind === "scratch") {
+    if (keepScratch()) return true;
     const choice = await ask({
       message: "Save the scratch document?",
-      detail: "It hasn't been saved anywhere, so its text is lost otherwise.",
+      detail: "It's too long to be kept without, so its text is lost otherwise.",
       buttons: ["Save As…", "Don't Save", "Cancel"],
     });
     if (choice === 0) return saveFileAs();
@@ -1722,6 +1748,7 @@ async function writeCurrent(path) {
       saveProjectState();
     } else {
       // A scratch or lone file saved under a new name is now that file.
+      if (project.kind === "scratch") localStorage.removeItem(SCRATCH_KEY);
       const record = await projects.open({ kind: "file", path });
       project.kind = "file";
       project.id = record.id;
@@ -3460,6 +3487,89 @@ async function pickTheme() {
   saveSettings(settings);
 }
 
+let symbols = null; // the engine's list, once it was needed
+
+async function insertSymbol() {
+  symbols ??= await invoke("list_symbols");
+  const symbol = await pickSymbol(symbols);
+  if (!symbol) return;
+  const { from } = view.state.selection.main;
+  const mode = isTypst(activePath ?? ".typ") ? modeAt(view.state, from) : "string";
+  const text = symbolMarkup(symbol, mode);
+  // Next to a letter, a name in math would be part of a longer one.
+  const joined = mode === "math" && /[\p{L}\p{N}]$/u.test(view.state.sliceDoc(from - 1, from));
+  insertSnippet(view, joined ? ` ${text}` : text);
+}
+
+/** The packages in Typst Universe, or null (having said why) if they can't be had. */
+async function listPackages() {
+  flashStatus("Getting the list of packages…");
+  try {
+    const packages = await invoke("list_packages");
+    updateStatus();
+    return packages;
+  } catch (e) {
+    alertError("Couldn't get the list of packages.", e);
+    return null;
+  }
+}
+
+async function insertPackage() {
+  const packages = await listPackages();
+  const chosen = packages && (await pickPackage(packages));
+  if (!chosen) return;
+  const text = getDocText(view);
+  const there = packagesIn(text).find(({ name }) => name === chosen.name);
+  if (there) {
+    flashStatus(`${chosen.name} is imported already.`);
+    places.leave();
+    return gotoOffset(view, there.from);
+  }
+  const at = importPlace(text);
+  const start = at > 0 && text[at - 1] !== "\n" ? "\n" : "";
+  const line = `${start}#import "@preview/${chosen.name}:${chosen.version}": *`;
+  const end = at + line.length;
+  // The * is selected, to be replaced by names.
+  await changeFiles(new Map([[syncKey(), [{ from: at, to: at, insert: `${line}\n` }]]]), {
+    userEvent: "input",
+    selection: { anchor: end - 1, head: end },
+  });
+  view.focus();
+}
+
+/** The text of the project's Typst files as they are in the editor, by path. */
+async function projectTexts() {
+  if (project.kind !== "folder") return new Map([[syncKey(), getDocText(view)]]);
+  const paths = project.files.filter((f) => !f.is_dir && isTypst(f.name)).map((f) => f.path);
+  const texts = await Promise.all(
+    paths.map((path) =>
+      path === activePath
+        ? getDocText(view)
+        : (buffers.get(path)?.state.doc.toString() ?? readText(path)),
+    ),
+  );
+  return new Map(paths.map((path, i) => [path, texts[i]]));
+}
+
+async function updatePackages() {
+  const packages = await listPackages();
+  if (!packages) return;
+  const newest = new Map(packages.map(({ name, version }) => [name, version]));
+  const { changes, packages: outdated } = packageUpdates(await projectTexts(), newest);
+  if (!outdated.length) return flashStatus("The packages in use are the newest there are.");
+  const sure = await ask({
+    message: `Update ${outdated.length === 1 ? outdated[0].name : `${outdated.length} packages`}?`,
+    detail: [
+      ...outdated.map(({ name, from, to }) => `${name} ${from} → ${to}`),
+      "",
+      "The document may need changes for a newer version. You can undo it in each file.",
+    ].join("\n"),
+    confirm: "Update",
+    cancel: "Cancel",
+  });
+  if (sure) await changeFiles(changes);
+}
+
 const inFolder = () => project.kind === "folder";
 
 /** The folder the open file is in, relative to the project ("" at its top). */
@@ -3530,6 +3640,10 @@ commands.bind({
       "\n#table(\n  columns: 2,\n  [*Header 1*], [*Header 2*],\n  [$|], [],\n)\n",
     ),
   "format.rule": () => insertSnippet(view, "\n#line(length: 100%)\n"),
+
+  "insert.symbol": insertSymbol,
+  "insert.package": insertPackage,
+  "insert.updatePackages": updatePackages,
 
   "view.sidebar": () => toggleSidebar(),
   "view.outline": () => showSidebarTab("outline"),

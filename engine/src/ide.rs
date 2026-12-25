@@ -6,14 +6,14 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use serde::Serialize;
-use typst::foundations::{NativeElement, Selector, StyleChain};
+use typst::foundations::{NativeElement, Scope, Selector, StyleChain, Value};
 use typst::introspection::Introspector;
 use typst::model::HeadingElem;
 use typst::syntax::package::PackageSpec;
 use typst::syntax::{
     is_ident, FileId, LinkedNode, Side, Source, SyntaxKind, SyntaxNode, VirtualRoot,
 };
-use typst::{World, WorldExt};
+use typst::{Library, LibraryExt, World, WorldExt};
 use typst_ide::{CompletionKind, Definition, Tooltip};
 use typst_layout::PagedDocument;
 
@@ -290,6 +290,53 @@ fn prose(node: &SyntaxNode, at: usize, range: &std::ops::Range<usize>, out: &mut
             }
         }
     }
+}
+
+/// A character with a name in Typst's `sym` or `emoji`.
+#[derive(Serialize)]
+pub struct NamedSymbol {
+    /// Without the module: "arrow.r.long".
+    name: String,
+    symbol: String,
+    emoji: bool,
+}
+
+/// All of them that aren't deprecated, with every variant.
+pub fn symbols() -> Vec<NamedSymbol> {
+    fn collect(scope: &Scope, prefix: &str, emoji: bool, out: &mut Vec<NamedSymbol>) {
+        for (name, binding) in scope.iter() {
+            if binding.deprecation().is_some() {
+                continue;
+            }
+            match binding.read() {
+                Value::Module(module) => {
+                    collect(module.scope(), &format!("{prefix}{name}."), emoji, out)
+                }
+                Value::Symbol(symbol) => {
+                    for (modifiers, value, deprecation) in symbol.variants() {
+                        if deprecation.is_some() {
+                            continue;
+                        }
+                        let dot = if modifiers.is_empty() { "" } else { "." };
+                        out.push(NamedSymbol {
+                            name: format!("{prefix}{name}{dot}{}", modifiers.as_str()),
+                            symbol: value.into(),
+                            emoji,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let library = Library::default();
+    let mut out = vec![];
+    for (module, emoji) in [("sym", false), ("emoji", true)] {
+        if let Some(Value::Module(module)) = library.global.scope().get(module).map(|b| b.read()) {
+            collect(module.scope(), "", emoji, &mut out);
+        }
+    }
+    out
 }
 
 /// Packages to suggest: those in `index`, Typst Universe's list of all of them,

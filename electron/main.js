@@ -131,7 +131,8 @@ const nodeCommands = {
   },
   list_packages: async () => {
     const list = await packages.list();
-    await loadPackageIndex();
+    // The engine may be busy, downloading a package for one.
+    loadPackageIndex().catch(() => {});
     return list;
   },
 };

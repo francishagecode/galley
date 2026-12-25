@@ -337,6 +337,7 @@ impl Compiler {
                 .and_then(|(world, doc)| json(ide::outline(world, doc))),
             "count_words" => parse(args)
                 .and_then(|a: CountArgs| json(self.count_words(a.path.as_deref(), a.selection)?)),
+            "list_symbols" => json(ide::symbols()),
             "set_package_index" => parse(args).and_then(|a: IndexArgs| {
                 let text = std::fs::read_to_string(&a.file).map_err(|e| e.to_string())?;
                 self.package_index = ide::parse_index(&text)?;

@@ -96,14 +96,16 @@ let closeOpenPick = null;
  * A palette: a search box over `items` (`{ label, detail, keys, value }`, `keys`
  * being a shortcut to show), filtered as you type. Resolves to the chosen
  * item's value, or undefined if dismissed. `match` names the text to match
- * against (defaults to label + detail). `selected` is the value to start on, and
+ * against (defaults to label + detail), or `score(query, item)` says how well it
+ * does, like `fuzzyScore`. `selected` is the value to start on, and
  * `onSelect` gets each value as it's selected, to show what choosing it does.
  */
 export function quickPick({
   placeholder,
   items,
   empty = "No matches",
-  match,
+  match = (item) => `${item.label} ${item.detail ?? ""}`,
+  score = (query, item) => fuzzyScore(query, match(item)),
   selected: start,
   onSelect,
 }) {
@@ -128,7 +130,6 @@ export function quickPick({
     const previousFocus = document.activeElement;
     input.focus();
 
-    const text = match ?? ((item) => `${item.label} ${item.detail ?? ""}`);
     let shown = [];
     let selected = Math.max(
       0,
@@ -138,7 +139,7 @@ export function quickPick({
     function render() {
       const query = input.value.trim();
       shown = items
-        .map((item, i) => ({ item, score: fuzzyScore(query, text(item)), i }))
+        .map((item, i) => ({ item, score: score(query, item), i }))
         .filter((x) => x.score >= 0)
         .sort((a, b) => (query ? b.score - a.score : 0) || a.i - b.i)
         .slice(0, 200)

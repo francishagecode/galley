@@ -1050,3 +1050,18 @@ fn takes_text_without_compiling_it() {
     let r = compile(&engine, 1, &p.root(), &main, update);
     assert_eq!(r["success"], true, "{r}");
 }
+
+#[test]
+fn lists_symbols_by_name() {
+    let engine = Engine::new("galley-test");
+    let symbols = call(&engine, "list_symbols", json!({}));
+    let named = |name: &str| {
+        let all = symbols.as_array().unwrap();
+        let found = all.iter().find(|s| s["name"] == name);
+        found.map(|s| (s["symbol"].as_str().unwrap().to_owned(), s["emoji"] == true))
+    };
+    assert_eq!(named("alpha"), Some(("α".into(), false)));
+    assert_eq!(named("arrow.r"), Some(("→".into(), false)));
+    assert!(named("arrow.r.long").is_some());
+    assert_eq!(named("rocket"), Some(("🚀".into(), true)));
+}
