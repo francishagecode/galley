@@ -192,7 +192,10 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     await note.waitFor();
     assert.equal(await note.inputValue(), "Ask about the lighthouse");
     await button("Save the note").click();
-    await page.getByText("Saved to Notes").waitFor();
+    await until("the note to be in Notes", () =>
+      shell(`run-as ${APP} cat files/Projects/Notes/main.typ`).includes("Ask about the lighthouse"),
+    );
+    await page.locator("dialog.sheet[open]").waitFor({ state: "detached" });
   });
 
   step("the quick setting writes a note", async () => {
@@ -247,9 +250,9 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
       await page.locator(".cm-line", { hasText: "Nearer" }).waitFor();
       await button("More").first().click();
       await inSheet("Save and sync").click();
-      await page.locator(".toast", { hasText: /^Sent / }).waitFor(); // before the server goes
-      await page.locator("body.writing").waitFor(); // on, where one was
       await until("the server to have it", () => server.read("main.typ").includes("Nearer"));
+      await page.locator("#git-chip.is-busy").waitFor({ state: "detached" }); // before the server goes
+      await page.locator("body.writing").waitFor(); // on, where one was
     } finally {
       server.close();
     }
