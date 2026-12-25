@@ -98,21 +98,16 @@ jobs:
           (yes || true) | "$tools/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null
           echo no | "$tools/avdmanager" create avd -n galley -k "$IMAGE" -d pixel_7
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          "$ANDROID_HOME/emulator/emulator" -avd galley -no-window -no-audio -no-boot-anim \
-            -no-snapshot -no-metrics -cores 4 -memory 4096 \
-            -gpu swiftshader_indirect -feature -Vulkan `# Android 16 has frozen with it` \
-            > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
-            'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
-          # It has a lot to do still. Until that's done it's slow, and may drop its connection.
-          for _ in $(seq 20); do
-            load=$("$ANDROID_HOME/platform-tools/adb" shell cat /proc/loadavg || echo 99)
-            echo "Load: $load"
-            [ "${load%%.*}" -lt 5 ] && break
-            sleep 6
-          done
-      - run: npm run test:device
-        timeout-minutes: 15
+          PATH="$ANDROID_HOME/platform-tools:$PATH" .github/emulator.sh
+      - name: npm run test:device
+        timeout-minutes: 20
+        run: |
+          npm run test:device && exit
+          # The emulator itself crashes now and then, in its drawing. Only then, once more.
+          if pgrep qemu-system; then exit 1; fi
+          echo "::warning::The emulator crashed. Starting it again."
+          .github/emulator.sh
+          npm run test:device
         env:
           GALLEY_RELEASE_APK: android/app/build/outputs/apk/release/app-release.apk
       - name: Keep what happened
@@ -120,7 +115,7 @@ jobs:
         run: |
           mkdir -p target/device-shots
           cp "$RUNNER_TEMP/emulator.log" target/device-shots/
-          # Now and then it stops answering, for a reason that isn't known yet.
+          # Among this is why, when the emulator crashed.
           (free -m; top -b -n 1 | head -20; sudo dmesg | tail -40) > target/device-shots/host.txt
           timeout 20 adb logcat -d > target/device-shots/logcat.txt
       - uses: actions/upload-artifact@v4

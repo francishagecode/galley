@@ -384,7 +384,7 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     await sleep(2000);
     shell("input text Harbours");
     // Nobody can look into this one, but what's written is saved: by all its parts together.
-    adb("root");
+    await until("adb to have its rights", () => adb("root").includes("root"));
     await until("what's written", () =>
       shell(`cat /data/data/${APP}/files/Projects/*/main.typ`).includes("Harbours"),
     );
