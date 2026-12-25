@@ -545,11 +545,11 @@ export function createHome({
   }
 
   /** Tracks a new project with Git; it's there without, so failing only warns. */
-  async function startTracking(root, media) {
+  async function startTracking(root, media, message = `Start ${root.split(/[\\/]/).pop()}`) {
     try {
       // In a folder that's in a repository already, it's part of that one.
       if (await git("isTracked", root)) return;
-      await git("init", root, { media, message: `Start ${root.split(/[\\/]/).pop()}` });
+      await git("init", root, { media, message });
     } catch (e) {
       await ask({
         type: "warning",

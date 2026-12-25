@@ -1,7 +1,7 @@
 // What the phone adds to the projects screen: writing a note without opening
 // anything, one button for everything new, and looking after the projects, which
 // on the desktop is the file manager's job.
-import { ask, projects } from "../platform.js";
+import { ask, invoke, projects } from "../platform.js";
 import { h } from "../dom.js";
 import { timeAgo } from "../ui.js";
 import { onHold } from "./hold.js";
@@ -11,6 +11,8 @@ import { actionSheet, openSheet, promptSheet, toast } from "./sheet.js";
 
 const UNNAMED_KEY = "galley.unnamed.v1";
 const BLANK = "= \n";
+const FIRST_VERSION = "Start"; // before it has a name
+const NEW_LOG = /^.*\): Start\n$/; // Git's log when there's no other
 
 export function createProjects({ workspace, notes, stats }) {
   const { home, project } = workspace;
@@ -89,7 +91,8 @@ export function createProjects({ workspace, notes, stats }) {
       view.dispatch({ selection: { anchor: 2 } });
       view.focus();
       phone.keyboard(true);
-      if (settings.gitNewProjects) tracking = home.startTracking(root, settings.gitMedia);
+      if (settings.gitNewProjects)
+        tracking = home.startTracking(root, settings.gitMedia, FIRST_VERSION);
     } catch (e) {
       say(e);
     }
@@ -103,21 +106,25 @@ export function createProjects({ workspace, notes, stats }) {
       const file = `${root}/main.typ`;
       const open = project.root === root;
       const text =
-        (open && workspace.textOf(file)) ?? (await phone.readFile(file).catch(() => null));
+        (open ? workspace.textOf(file) : null) ?? (await phone.readFile(file).catch(() => null));
       if (typeof text !== "string") {
         named(root);
         continue;
       }
       const name = nameFrom(text);
       const empty = text.trim() === BLANK.trim() || !text.trim();
-      const alone = open
-        ? !project.files.some((other) => !other.is_dir && other.path !== file)
-        : false;
+      const files = empty ? await invoke("list_project_files", { root }).catch(() => []) : [];
+      const alone = !files.some((other) => !other.is_dir && other.path !== file);
       if (!name && !(empty && alone)) continue;
       if (!home.visible || !(await letGo(root))) continue;
       named(root);
       if (name) await phone.renameProject(root, await phone.freeName(phone.projectsDir, name));
-      else await phone.deleteProject(root);
+      else {
+        // For good, unless there once was something, which its versions have.
+        const versions = await phone.readFile(`${root}/.git/logs/HEAD`).catch(() => "");
+        const item = await phone.deleteProject(root);
+        if (!versions || NEW_LOG.test(versions)) await phone.trash.remove(item);
+      }
       home.refresh();
     }
   }
@@ -369,8 +376,6 @@ export function createProjects({ workspace, notes, stats }) {
     draw();
     return sheet;
   }
-
-  nameNew().catch((e) => console.warn("naming failed:", e));
 
   window.addEventListener("galley:projects", () => home.visible && home.refresh());
 

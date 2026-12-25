@@ -42,6 +42,7 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
   });
 
   const project = (...parts) => path.join(dir, "data/Projects", ...parts);
+  const trash = () => path.join(dir, "data/Trash");
   const source = (file) => readFileSync(project(file), "utf8");
   const button = (name) => page.getByRole("button", { name, exact: true });
   const inSheet = (text) => page.locator("dialog.sheet[open]").getByText(text, { exact: true });
@@ -295,16 +296,25 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await button("Projects").tap();
     await page.locator(".project-card", { hasText: "Birds of the coast" }).waitFor();
     assert.match(source("Birds of the coast/main.typ"), /^= Birds of the \*coast\*\nGulls/);
-    // One that nothing was written in isn't kept. This one's from the app's icon, on
-    // a phone that has its animations off.
+    // Two from the app's icon, on a phone that has its animations off. One that nothing
+    // was written in isn't kept, though the app was closed and opened since.
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.evaluate(() =>
-      globalThis.galleyDev.emit({ type: "launch", request: { kind: "page" } }),
-    );
+    const newPage = () =>
+      page.evaluate(() => globalThis.galleyDev.emit({ type: "launch", request: { kind: "page" } }));
+    await newPage();
     await page.locator("body.writing").waitFor();
+    await enter();
+    await type("Terns, now and then.");
+    await eventually(() => assert.match(source("Untitled/main.typ"), /Terns/));
+    await newPage();
+    await eventually(() => assert.ok(existsSync(project("Untitled 2/.git"))));
+    await page.evaluate(() => globalThis.galleyDev.emit({ type: "pause" }));
+    await page.reload();
     await page.emulateMedia({ reducedMotion: null });
+    await page.locator("body:not(.booting) .cm-content").waitFor();
     await button("Projects").tap();
-    await eventually(() => assert.deepEqual(readdirSync(project()).sort(), ["Birds of the coast", "Notes", "Trip"])); // prettier-ignore
+    await eventually(() => assert.deepEqual(readdirSync(project()).sort(), ["Birds of the coast", "Notes", "Terns, now and then", "Trip"])); // prettier-ignore
+    await eventually(() => assert.deepEqual(readdirSync(trash()), [])); // nor in the trash
   });
 
   step("the app comes back where it was, with the text in view", async () => {

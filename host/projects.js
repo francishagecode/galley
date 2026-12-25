@@ -17,7 +17,8 @@ const STATE_KEYS = [
   "pageLayout",
   "editorWidth",
   "viewMode",
-  "places",
+  "places", // on the phone, by the files' paths in the project
+  "fit",
 ];
 
 export class ProjectStore {
@@ -80,6 +81,7 @@ export class ProjectStore {
     const where = p.kind === "file" ? path.dirname(p.id) : p.id;
     return {
       ...p,
+      name: p.name ?? path.basename(p.id),
       exists,
       location: where.startsWith(home + path.sep) ? "~" + where.slice(home.length) : where,
       thumb: p.thumbAt ? this.thumbUrl(this.thumbName(p.id), p.thumbAt) : null,
@@ -174,7 +176,6 @@ export class ProjectStore {
     p.thumbAt = 0;
     p.entry = moved(p.entry);
     p.state.activePath = moved(p.state.activePath);
-    delete p.state.places;
     if (this.data.session === id) this.data.session = to;
     this.#changed();
   }
