@@ -105,7 +105,7 @@ export function createStats({ workspace, onChange }) {
       const selected = main.empty ? 0 : countWords(view.state.sliceDoc(main.from, main.to));
       const minutes = Math.max(1, Math.round(words / 230));
       const goal = settings.dailyGoal;
-      const pages = document.getElementById("preview").childElementCount;
+      const pages = workspace.pageCount;
       const fact = (value, label) => h("div", { class: "fact" }, h("b", {}, value), h("span", {}, label)); // prettier-ignore
       const n = (value) => value.toLocaleString();
       openSheet({

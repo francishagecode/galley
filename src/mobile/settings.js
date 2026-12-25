@@ -9,6 +9,8 @@ export const PHONE_SETTINGS = {
   haptics: true,
   liveMath: true, // a strip with the equation being written
   smartLists: true, // Enter makes the next item
+  readingFits: false, // read with the text laid out for the screen, not as it's printed
+  readingSize: 18, // px, then
   followSystem: true, // the light theme below when the phone is in light mode
   lightTheme: "paper",
 };

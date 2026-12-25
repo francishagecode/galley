@@ -192,6 +192,31 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await page.locator(".cm-content").waitFor();
   });
 
+  step("the document is laid out for the screen, to read it", async () => {
+    const paper = async () => Number(await page.locator(".page").first().getAttribute("data-vb-width")); // prettier-ignore
+    await page.getByRole("tab", { name: "Read" }).tap();
+    const usual = await paper();
+    await button("How it's shown").tap();
+    await page.getByRole("radio", { name: "Fits the screen" }).tap();
+    await page.locator(".preview-scroll.flows:not(.is-turning)").waitFor();
+    const narrow = await paper();
+    assert.ok(narrow < usual * 0.6, `${narrow} of ${usual}`);
+    await button("Larger text").tap();
+    await eventually(async () => assert.ok((await paper()) < narrow));
+    await page.locator(".preview-scroll.flows:not(.is-turning)").waitFor();
+    await back();
+
+    // From a word on it to that word in the text, and back to the real pages.
+    const { x, y } = await page.locator(".page").first().boundingBox();
+    await page.touchscreen.tap(x + 60, y + 45);
+    await button("Edit here").tap();
+    await page.locator("body.writing").waitFor();
+    await page.evaluate(() => globalThis.galleyDev.keyboard(false));
+    await page.getByRole("tab", { name: "Both" }).tap();
+    await eventually(async () => assert.equal(await paper(), usual));
+    await page.getByRole("tab", { name: "Write" }).tap();
+  });
+
   step("a version is saved with Git in one go", async () => {
     await button("More").tap();
     await inSheet("Save this version").tap();
@@ -251,12 +276,12 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
 
   step("a blank page is called what it's about", async () => {
     const bars = () => page.evaluate(() => globalThis.galleyDev.colors);
-    const usual = await bars();
+    await eventually(async () => assert.equal((await bars()).top, "#ffffff"));
     await button("New project").tap();
     // The system's bars go with what's next to them.
     await eventually(async () => {
       const { top, bottom } = await bars();
-      assert.notEqual(top, usual.top);
+      assert.notEqual(top, "#ffffff");
       assert.notEqual(top, bottom);
     });
     await inSheet("Blank page").tap();

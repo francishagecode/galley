@@ -1,7 +1,9 @@
 // The page on a phone: as wide as its text, not its margins; pinched, double-tapped
 // and flicked through; and one tap from there back to the words behind it.
 import { h } from "../dom.js";
+import { createFlow, SIZES } from "./flow.js";
 import { icon } from "./icons.js";
+import { openSheet } from "./sheet.js";
 
 const BASE = 720; // a page's width at 100 %, see main.js
 const LENS_PX_PER_PT = 1.36; // 11 pt text as large as the editor's
@@ -40,6 +42,7 @@ function inkOf(img) {
 }
 
 export function createReader({ workspace, haptic }) {
+  const { settings } = workspace;
   const scroller = document.querySelector(".preview-scroll");
   const preview = document.getElementById("preview");
   const pane = document.querySelector(".preview-pane");
@@ -47,6 +50,19 @@ export function createReader({ workspace, haptic }) {
   let fit = "text";
   let ink = null;
   let lens = false;
+
+  // The document laid out for the screen, when it's only being read.
+  const flow = createFlow({
+    workspace,
+    scroller,
+    preview,
+    canShow: () => document.body.dataset.mode === "preview",
+    onChange() {
+      preview.style.transform = preview.style.transformOrigin = "";
+      button.hidden = !flow.offered;
+      apply();
+    },
+  });
 
   const pageWidth = () => Number(preview.firstElementChild?.dataset.vbWidth) || 595;
 
@@ -57,6 +73,7 @@ export function createReader({ workspace, haptic }) {
     let width;
     let shift = 0;
     if (lens) width = pageWidth() * LENS_PX_PER_PT;
+    else if (flow.width) width = flow.width;
     else if (typeof fit === "number") width = (BASE * fit) / 100;
     else if (fit === "page" || !ink) width = room - 2 * GUTTER;
     else {
@@ -105,6 +122,7 @@ export function createReader({ workspace, haptic }) {
 
   /** Looks at the first pages with an image for where their text is. */
   function measure() {
+    if (flow.width) return;
     const images = [...preview.querySelectorAll(".page img")].slice(0, 3);
     const found = images.map(inkOf).filter(Boolean);
     if (!found.length) return;
@@ -124,7 +142,89 @@ export function createReader({ workspace, haptic }) {
     clearTimeout(measuring);
     measuring = setTimeout(measure, 120);
   }).observe(preview, { childList: true, subtree: true });
-  new ResizeObserver(() => apply()).observe(scroller);
+  let resizing = null;
+  new ResizeObserver(() => {
+    apply();
+    clearTimeout(resizing);
+    resizing = setTimeout(flow.resized, 250);
+  }).observe(scroller);
+
+  /* ----- Laid out for the screen ----- */
+
+  /** Sets the size of the text, and says whether it's another one. */
+  function setSize(px) {
+    const size = Math.round(Math.max(SIZES[0], Math.min(SIZES[1], px)));
+    if (size === settings.readingSize) return false;
+    settings.readingSize = size;
+    workspace.saveSettings();
+    flow.turn();
+    return true;
+  }
+
+  function setFits(on) {
+    if (on === flow.wanted) return;
+    settings.readingFits = on;
+    workspace.saveSettings();
+    flow.setAside(false);
+    flow.turn();
+  }
+
+  /** How the document is shown while it's read. */
+  function displaySheet() {
+    const choices = h("div", { class: "phone-modes", role: "radiogroup", "aria-label": "Layout" });
+    const size = h("output", {});
+    const smaller = h("button", { type: "button", "aria-label": "Smaller text", on: { click: () => step(-1) } }, "A"); // prettier-ignore
+    const larger = h("button", { type: "button", "aria-label": "Larger text", on: { click: () => step(1) } }, "A"); // prettier-ignore
+    const sizes = h("div", { class: "text-size" }, smaller, size, larger);
+    const reflect = () => {
+      for (const choice of choices.children) {
+        const on = (choice.dataset.fits === "true") === flow.wanted;
+        choice.classList.toggle("is-active", on);
+        choice.setAttribute("aria-checked", String(on));
+      }
+      size.textContent = `${settings.readingSize}`;
+      smaller.disabled = !flow.wanted || settings.readingSize <= SIZES[0];
+      larger.disabled = !flow.wanted || settings.readingSize >= SIZES[1];
+      sizes.classList.toggle("is-off", !flow.wanted);
+    };
+    const step = (by) => {
+      haptic();
+      setSize(settings.readingSize + by);
+      reflect();
+    };
+    const choose = (fits) => {
+      haptic();
+      setFits(fits);
+      reflect();
+    };
+    for (const [fits, name, label] of [
+      [false, "files", "As printed"],
+      [true, "type", "Fits the screen"],
+    ]) {
+      choices.append(
+        h(
+          "button",
+          { type: "button", role: "radio", "data-fits": String(fits), on: { click: () => choose(fits) } }, // prettier-ignore
+          icon(name),
+          h("span", {}, label),
+        ),
+      );
+    }
+    reflect();
+    openSheet({ label: "How it's shown", className: "is-display", body: [choices, sizes] });
+  }
+
+  const button = h(
+    "button",
+    {
+      type: "button",
+      class: "icon-btn top-display",
+      "aria-label": "How it's shown",
+      hidden: true,
+      on: { click: displaySheet },
+    },
+    h("span", { "aria-hidden": "true" }, "Aa"),
+  );
 
   /* ----- Fingers ----- */
 
@@ -157,6 +257,7 @@ export function createReader({ workspace, haptic }) {
     if (!pinch || e.touches.length > 1) return;
     const { zoom, scale, place } = pinch;
     pinch = null;
+    if (flow.width && setSize(settings.readingSize * scale)) return; // scaled until then
     preview.style.transform = preview.style.transformOrigin = "";
     if (Math.abs(scale - 1) < 0.02) return;
     const room = scroller.clientWidth;
@@ -194,7 +295,7 @@ export function createReader({ workspace, haptic }) {
   preview.addEventListener(
     "click",
     (e) => {
-      if (lens || !isDoubleTap(e)) return;
+      if (lens || flow.width || !isDoubleTap(e)) return;
       e.stopImmediatePropagation();
       hideChip();
       haptic();
@@ -268,7 +369,9 @@ export function createReader({ workspace, haptic }) {
       }
     }
     pill.hidden = false;
-    pill.textContent = `${page} / ${pages}`;
+    pill.textContent = flow.width
+      ? `${Math.round((scroller.scrollTop / range) * 100)} %`
+      : `${page} / ${pages}`;
     if (dragging && page !== last) haptic("move");
     last = page;
     const track = scroller.clientHeight - pill.offsetHeight - 24;
@@ -312,6 +415,8 @@ export function createReader({ workspace, haptic }) {
   });
 
   return {
+    button,
+    flow,
     apply,
     tapped,
     hideChip,
@@ -321,6 +426,7 @@ export function createReader({ workspace, haptic }) {
     set fit(value) {
       fit = value === "page" || typeof value === "number" ? value : "text";
       ink = null;
+      flow.reset();
       apply();
     },
     /**

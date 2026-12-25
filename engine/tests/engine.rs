@@ -801,7 +801,7 @@ fn compile_fitted(engine: &Engine, project: &Project, session: u64, text: &str) 
 fn a_document_can_be_laid_out_for_a_screen() {
     let text = "#set page(paper: \"a4\", margin: 4cm, columns: 2, header: [Übergröße 𝔸 of it])\n\
                 #set par(justify: true)\n\
-                #block(width: 30cm)[A wide block.]\n\n\
+                #outline()\n#block(width: 30cm)[A wide block.]\n\n\
                 = Größe\nSome words to read, and more of them than fit on one line of it.\n";
     let project = Project::new(&[("main.typ", text)]);
     let engine = Engine::new("galley-test");

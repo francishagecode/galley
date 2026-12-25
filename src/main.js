@@ -179,6 +179,7 @@ let previewCurrent = false;
 const buffers = new Map();
 
 let pageHashByIndex = [];
+let pageCount = 0; // on the document's own paper
 
 // What the engine has of each open file: `hash` names the text it last got
 // (null: send it in full), `pending` the edits made since. Every open file is
@@ -620,6 +621,7 @@ async function compile() {
     root: compileRoot(),
     entry: target,
     files: collectFileUpdates(),
+    fit: hooks.fit?.() ?? null, // on the phone, a screen to lay it out for
   });
   let result;
   try {
@@ -654,14 +656,16 @@ async function compile() {
     previewedPath = target;
     arrange.invalidate();
     requestAnimationFrame(() => {
+      hooks.pagesComing?.(result);
       renderPages(result.pages);
       arrange.compiled();
-      hooks.pagesChanged?.(result.pages);
+      hooks.pagesChanged?.();
     });
     noteUsedImages(result.sources);
     clearError();
     setDiagnostics(result.diagnostics);
     const n = result.pages.length;
+    if (!result.fitted) pageCount = n;
     const warnings = result.diagnostics.length;
     const t = result.timing;
     if (import.meta.env.DEV && t) {
@@ -675,7 +679,7 @@ async function compile() {
     // A passing message stays for its moment, and then this shows.
     if (!flashStatus.timer) statusEl.textContent = lastCompileStatus;
     updatePreviewTarget();
-    if (entryCompiled || project.kind === "file") noteThumbnail(result.pages);
+    if (!result.fitted && (entryCompiled || project.kind === "file")) noteThumbnail(result.pages);
   } else {
     showCompileError(result.diagnostics);
   }
@@ -842,6 +846,7 @@ function clearPreview() {
   arrange.clear();
   for (const slot of [...previewEl.children]) removePageSlot(slot);
   pageHashByIndex = [];
+  pageCount = 0;
 }
 
 function renderPages(pages) {
@@ -939,7 +944,11 @@ async function syncPreviewToCursor() {
     if (positions.length) break;
   }
   if (!positions.length) return;
-  revealInPreview(nearestToView(positions), { onlyIfHidden: true });
+  // After the pages the positions are on, which are shown in a frame of their own.
+  requestAnimationFrame(() => {
+    if (generation !== cursorSyncGeneration) return;
+    revealInPreview(nearestToView(positions), { onlyIfHidden: true });
+  });
 }
 
 // The occurrence (text in a header repeats on every page) nearest what's on
@@ -2276,6 +2285,8 @@ window.addEventListener("keydown", (e) => {
    Reverse search (click preview → jump source)
    --------------------------------------------------------------------- */
 
+const AROUND = [0, -9, 9, -18, 18].flatMap((dy) => [0, -12, 12].map((dx) => [dx, dy])); // px
+
 previewEl.addEventListener("click", async (e) => {
   const pageEl = e.target.closest(".page");
   if (!pageEl) return;
@@ -2294,18 +2305,21 @@ previewEl.addEventListener("click", async (e) => {
   const rect = pageEl.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return;
 
-  const xPt = ((e.clientX - rect.left) / rect.width) * vbWidth;
-  const yPt = ((e.clientY - rect.top) / rect.height) * vbHeight;
-
   const pageIndex = Array.prototype.indexOf.call(previewEl.children, pageEl);
   if (pageIndex < 0) return;
 
   let result;
-  try {
-    result = await invoke("jump_from_click", { pageIndex, x: xPt, y: yPt });
-  } catch (err) {
-    console.warn("jump_from_click failed:", err);
-    return;
+  // A finger may land between two lines: then around it too.
+  for (const [dx, dy] of isPhone ? AROUND : [[0, 0]]) {
+    const x = ((e.clientX + dx - rect.left) / rect.width) * vbWidth;
+    const y = ((e.clientY + dy - rect.top) / rect.height) * vbHeight;
+    try {
+      result = await invoke("jump_from_click", { pageIndex, x, y });
+    } catch (err) {
+      console.warn("jump_from_click failed:", err);
+      return;
+    }
+    if (result?.found) break;
   }
   if (result?.url) hooks.openUrl?.(result.url);
   if (!result?.found || result.url) return;
@@ -3078,6 +3092,7 @@ const findState = { path: null, index: 0 };
 async function showImageUses(asset) {
   let uses = [];
   try {
+    await hooks.asPrinted?.();
     uses = await invoke("asset_uses", { file: asset.path });
   } catch {}
   if (!uses.length) {
@@ -3230,6 +3245,9 @@ export const workspace = {
   },
   get viewMode() {
     return viewMode;
+  },
+  get pageCount() {
+    return pageCount;
   },
   get zoom() {
     return zoomPercent;

@@ -30,6 +30,8 @@ thumb. It shares its code with the desktop app, so both get better together.
 - **Equations as you type them**, set by Typst, in a strip above the keyboard.
 - **Write, both or read**: pages are as wide as their text, not their margins. Tap a
   word on the page to edit it.
+- **Reading that fits**: tap **Aa**, and Typst sets the document again for the screen:
+  one column, in the size you pinch it to. What you share stays as it was.
 - **Blank pages** that need no name: they take their title's.
 - **Pasted Markdown becomes Typst**, LaTeX math and all, whether from a chat, a notes
   app or a README. Markdown files open the same way.

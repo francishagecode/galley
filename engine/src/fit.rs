@@ -8,12 +8,13 @@ use std::ops::Range;
 
 use parking_lot::Mutex;
 use serde::Deserialize;
-use typst::foundations::{Content, Smart};
+use typst::foundations::{Args, Array, Content, Func, Smart, Str, Type, Value};
 use typst::layout::{
     Abs, Frame, FrameItem, FrameKind, Length, Margin, PageElem, Point, Rel, Sides, Size, Transform,
 };
+use typst::model::{Numbering, OutlineEntry};
 use typst::syntax::ast;
-use typst::syntax::{FileId, LinkedNode, Source, SyntaxKind};
+use typst::syntax::{FileId, LinkedNode, Source, Span, Spanned, SyntaxKind};
 use typst::utils::LazyHash;
 use typst::Library;
 use typst_layout::{Page, PagedDocument};
@@ -70,6 +71,11 @@ impl Fitted {
         // Not even the number of a page that has one.
         styles.set(PageElem::header, Smart::Custom(None));
         styles.set(PageElem::footer, Smart::Custom(None));
+        // It's all one page, so a table of contents has no use for them either.
+        if let Some(none) = no_number() {
+            styles.set(PageElem::numbering, Some(none));
+            styles.set(OutlineEntry::fill, None);
+        }
         Self {
             paper,
             library: LazyHash::new(library),
@@ -94,6 +100,19 @@ impl Fitted {
     }
 }
 
+/// A numbering that shows nothing: `().at.with(default: "")`, given the number.
+fn no_number() -> Option<Numbering> {
+    let at = Type::of::<Array>().scope().get("at")?.read().clone();
+    let mut args = Args::new(Span::detached(), [Array::new()]);
+    args.items.push(typst::foundations::Arg {
+        span: Span::detached(),
+        name: Some("default".into()),
+        value: Spanned::detached(Value::Str(Str::new())),
+    });
+    let at: Func = at.cast().ok()?;
+    Some(Numbering::Func(at.with(&mut args)))
+}
+
 // ---------------------------------------------------------------------------
 // Sources
 
@@ -107,6 +126,7 @@ const PAPER: &[&str] = &[
     "bleed",
     "binding",
     "columns",
+    "numbering",
     "header",
     "header-ascent",
     "footer",

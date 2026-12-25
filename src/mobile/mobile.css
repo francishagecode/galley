@@ -257,6 +257,69 @@ body.phone {
   display: none;
 }
 
+/* While reading, there's nothing to undo, but how it's shown to choose. */
+.phone[data-mode="preview"] .top-undo,
+.phone:not([data-mode="preview"]) .top-display {
+  display: none;
+}
+
+.top-display {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.sheet.is-display::backdrop {
+  background: none;
+}
+
+.is-display .sheet-body {
+  display: grid;
+  gap: 14px;
+}
+
+.is-display .phone-modes button {
+  flex: 1;
+  justify-content: center;
+  height: 52px;
+}
+
+.text-size {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  border-radius: 16px;
+  background: var(--field);
+}
+
+.text-size.is-off {
+  color: var(--fg-faint);
+}
+
+.text-size button {
+  height: 56px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.text-size button:last-child {
+  font-size: 25px;
+}
+
+.text-size button:disabled {
+  opacity: 0.4;
+}
+
+.text-size output {
+  min-width: 3ch;
+  text-align: center;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
 .bar-keys,
 .bar-chips {
   display: flex;
@@ -621,6 +684,35 @@ body.phone {
 
 .phone .preview .page {
   transform-origin: 0 0;
+}
+
+/* Laid out for the screen: one page, without an edge, that's read from top to end. */
+.phone .preview-scroll.flows {
+  padding: 0 0 48px;
+  background: white;
+}
+
+.phone.dark-pages .preview-scroll.flows {
+  background: #0f0f0f;
+}
+
+.phone .flows .preview {
+  gap: 0;
+}
+
+.phone .flows .preview .page {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* The other pages are on their way. */
+.phone .preview {
+  transition: opacity 0.14s ease;
+}
+
+.phone .is-turning .preview {
+  opacity: 0;
+  transition: none;
 }
 
 /* As wide as the text: the margins are off the screen on both sides. */

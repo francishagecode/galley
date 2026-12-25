@@ -141,6 +141,7 @@ export function createPhone(workspace) {
     gitChip,
     undoButton,
     redoButton,
+    reader.button,
     button("more", "More", () => moreSheet()),
   );
 
@@ -208,6 +209,7 @@ export function createPhone(workspace) {
     bar.eyeKey.classList.toggle("is-active", mode === "both");
     body.dataset.mode = mode;
     reader.hideChip();
+    reader.flow.setAside(false);
     layoutChanged();
   };
 
@@ -218,6 +220,10 @@ export function createPhone(workspace) {
 
   hooks.previewShows = previewShows;
   hooks.reveal = (place) => reader.reveal(place);
+  hooks.fit = () => reader.flow.request();
+  hooks.pagesComing = (result) => reader.flow.coming(result);
+  hooks.pagesChanged = () => reader.flow.came();
+  hooks.asPrinted = () => reader.flow.setAside(true);
   // A word that isn't whole yet isn't on the page, nor is what's written after a
   // mistake. The strip shows the last thing before it that is.
   hooks.near = (head) => {
