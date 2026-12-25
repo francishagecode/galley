@@ -103,6 +103,7 @@ body.home-visible #app {
   height: 80px;
   margin: 0;
   background: var(--fg);
+  -webkit-mask: url("../brand/logo.svg") center / contain no-repeat;
   mask: url("../brand/logo.svg") center / contain no-repeat;
 }
 

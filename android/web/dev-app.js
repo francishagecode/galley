@@ -12,7 +12,7 @@ function nativeSync(command, args) {
   return request.responseText;
 }
 
-export function createDevApp() {
+function createDevApp() {
   const setup = __GALLEY_DEV_SETUP__;
   const cache = setup.dirs.cache;
   const log = []; // what the app was asked for, for tests
@@ -123,3 +123,5 @@ export function createDevApp() {
     },
   };
 }
+
+window.GalleyNative ??= createDevApp();

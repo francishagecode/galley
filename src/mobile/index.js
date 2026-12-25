@@ -33,7 +33,16 @@ export function createPhone(workspace) {
   const { body } = document;
   const appEl = document.getElementById("app");
   const mainEl = document.querySelector(".main");
-  body.classList.add("phone");
+
+  // Fields that grow with their text do so by themselves (`field-sizing`) from
+  // WebView 123 on.
+  if (!CSS.supports("field-sizing", "content")) {
+    body.addEventListener("input", ({ target }) => {
+      if (!(target instanceof HTMLTextAreaElement)) return;
+      target.style.height = "auto";
+      target.style.height = `${target.scrollHeight + target.offsetHeight - target.clientHeight}px`;
+    });
+  }
 
   const haptic = (kind = "key") => settings.haptics && phone.haptic(kind);
 

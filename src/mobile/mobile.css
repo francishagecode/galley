@@ -9,6 +9,11 @@
   display: none !important;
 }
 
+/* Until there's something to see: the window's own color, in the theme's. */
+.phone.booting {
+  background: none;
+}
+
 body.phone {
   --tap: 48px;
   --r-sheet: 22px;

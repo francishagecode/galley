@@ -8,15 +8,19 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { build, createServer, preview } from "vite";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-/** Starts both servers; resolves to `{ url, dirs, close }`. */
+/**
+ * Starts both servers; resolves to `{ url, dirs, close }`. With `built` the page is
+ * built first, as it is for the app.
+ */
 export async function startAndroidDev({
   dir = path.join(root, "target/android-dev"),
   port = 1430,
   env = {},
+  built = false,
 } = {}) {
   const dirs = {
     data: path.join(dir, "data"),
@@ -47,16 +51,28 @@ export async function startAndroidDev({
     rust.once("exit", (code) => reject(new Error(`the native side ended (${code})`)));
   });
 
-  const server = await createServer({
+  const outDir = path.join(dir, "web");
+  const serving = {
+    port,
+    strictPort: true,
+    proxy: { "/native": `http://127.0.0.1:${nativePort}` },
+  };
+  const config = {
     configFile: path.join(root, "android/vite.config.js"),
+    mode: "development",
     define: { __GALLEY_DEV_SETUP__: JSON.stringify(setup) },
-    server: {
-      port,
-      strictPort: true,
-      proxy: { "/native": `http://127.0.0.1:${nativePort}` },
-    },
-  });
-  await server.listen();
+    server: serving,
+    preview: serving,
+  };
+  let server;
+  if (built) {
+    const options = { ...config, logLevel: "warn", build: { outDir } };
+    await build(options);
+    server = await preview(options);
+  } else {
+    server = await createServer(config);
+    await server.listen();
+  }
   return {
     dirs,
     url: server.resolvedUrls.local[0],

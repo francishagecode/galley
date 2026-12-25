@@ -7,7 +7,7 @@ import { defineConfig } from "vite";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const web = (file) => path.join(here, "web", file);
 
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ mode }) => ({
   root: path.join(here, ".."),
   clearScreen: false,
   resolve: {
@@ -31,8 +31,14 @@ export default defineConfig(({ command }) => ({
           html
             .replace(
               '<script type="module" src="/src/main.js">',
-              '<script type="module" src="/android/web/main.js">',
+              (mode === "production"
+                ? ""
+                : '<script type="module" src="/android/web/dev-app.js"></script>') +
+                '<script type="module" src="/android/web/main.js">',
             )
+            // Not the desktop's layout while the scripts load. No icon to look for either.
+            .replace("<body>", '<body class="phone booting">')
+            .replace("</head>", '<link rel="icon" href="data:," /></head>')
             .replace(
               "width=device-width, initial-scale=1.0",
               "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no",
@@ -47,5 +53,6 @@ export default defineConfig(({ command }) => ({
     target: "chrome111",
     chunkSizeWarningLimit: 2000,
   },
-  define: command === "build" ? { __GALLEY_DEV_SETUP__: "null" } : {},
+  // Vite would leave nothing of it in a build, and Git needs its settings.
+  define: { "process.env": "globalThis.process.env" },
 }));

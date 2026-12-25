@@ -888,6 +888,7 @@ body.sidebar-hidden .sidebar {
   flex-shrink: 0;
   background: currentColor;
   opacity: 0.65;
+  -webkit-mask: var(--icon) center / contain no-repeat;
   mask: var(--icon) center / contain no-repeat;
 }
 

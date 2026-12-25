@@ -5,11 +5,10 @@
 // them. Commands that start with "app." are the Kotlin app's (Bridge.kt), the
 // others are Rust's (android/native/src/lib.rs).
 //
-// In a desktop browser (`npm run dev:android`) there's no app: Rust is reached
-// over HTTP, and dev-app.js stands in for the Kotlin side.
+// In a desktop browser (`npm run dev:android`) there's no app, so there
+// dev-app.js puts one in the page: Rust over HTTP, and a stand-in for Kotlin.
 
-let app = window.GalleyNative;
-if (import.meta.env.DEV && !app) app = (await import("./dev-app.js")).createDevApp();
+const app = window.GalleyNative;
 
 const waiting = new Map(); // call id → { resolve, reject, onEvent }
 const listeners = new Map(); // event type → its listeners

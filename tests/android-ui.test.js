@@ -25,14 +25,14 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
 
   before(async () => {
     dir = mkdtempSync(path.join(os.tmpdir(), "galley-android-"));
-    dev = await startAndroidDev({ dir, port: 1530, env: gitSettings(dir) });
+    dev = await startAndroidDev({ dir, port: 1530, env: gitSettings(dir), built: true });
     browser = await chromium.launch({ executablePath: chrome });
     const context = await browser.newContext(devices["Pixel 7"]);
     page = await context.newPage();
     page.setDefaultTimeout(8000);
     page.on("pageerror", (e) => problems.push(e.stack));
     await page.goto(dev.url);
-    await page.locator("body.phone:not(.booting)").waitFor();
+    await page.locator("body:not(.booting)").waitFor();
   });
 
   after(async () => {
