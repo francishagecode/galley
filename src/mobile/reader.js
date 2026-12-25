@@ -72,8 +72,8 @@ export function createReader({ workspace, haptic }) {
     if (fitted) scroller.scrollLeft = 0; // the shift does that
   }
 
-  /** The point of a page in the middle of the pane, or at `x`, `y` in it. */
-  function placeAt(x = scroller.clientWidth / 2, y = scroller.clientHeight / 2) {
+  /** The point of a page at `x`, `y` in the pane. */
+  function placeAt(x, y) {
     const box = scroller.getBoundingClientRect();
     const slots = [...preview.children];
     const slot = slots.find((s) => s.getBoundingClientRect().bottom >= box.top + y) ?? slots.at(-1);
@@ -96,8 +96,9 @@ export function createReader({ workspace, haptic }) {
     scroller.scrollLeft += page.left + place.atX * page.width - box.left - place.x;
   }
 
+  /** Keeps what's at the top there: in a short text, that may be all there is. */
   function keepingPlace(fn) {
-    const place = placeAt();
+    const place = placeAt(scroller.clientWidth / 2, 0);
     fn();
     backTo(place);
   }

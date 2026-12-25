@@ -8,12 +8,14 @@ import { EditorState, Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { h } from "../dom.js";
 import { projects } from "../platform.js";
+import { LIGHT_THEMES } from "../settings.js";
 import { menus } from "../ui.js";
 import { createBar, run } from "./bar.js";
 import { contextAt, contextField } from "./context.js";
 import * as edits from "./edits.js";
 import { phoneSearch } from "./find.js";
 import { applyFocus, focusExtension, isFocused, setFocus } from "./focus.js";
+import { hints } from "./hints.js";
 import { icon } from "./icons.js";
 import { createInsert } from "./insert.js";
 import { createNotes } from "./notes.js";
@@ -309,6 +311,7 @@ export function createPhone(workspace) {
     phoneSearch(),
     focusExtension(),
     pasteExtension(),
+    hints(),
     Prec.high(
       keymap.of([
         { key: "Enter", run: () => settings.smartLists && run(view, edits.continueList) },
@@ -797,7 +800,7 @@ export function createPhone(workspace) {
       matchMedia("(prefers-color-scheme: light)").matches
     ) {
       // prettier-ignore
-      if (settings.theme in { paper: 1, solar: 1 }) settings.lightTheme = settings.theme;
+      if (LIGHT_THEMES.has(settings.theme)) settings.lightTheme = settings.theme;
       else settings.followSystem = false;
       workspace.applySettings();
       workspace.saveSettings();

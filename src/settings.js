@@ -15,6 +15,7 @@ export const THEMES = {
   paper: "Paper",
   solar: "Solar",
 };
+export const LIGHT_THEMES = new Set(["paper", "solar"]);
 
 const FONTS = isPhone
   ? {
@@ -218,6 +219,13 @@ const ALL_PAGES = [
             control: "select",
             options: { paper: "Paper", solar: "Solar" },
             needs: "followSystem",
+          },
+          {
+            key: "darkPages",
+            title: "Dark pages",
+            description:
+              "In dark themes, white pages are shown black and pictures in negative. Exports stay as they are.",
+            control: "switch",
           },
         ],
       },

@@ -1649,6 +1649,16 @@ body.sidebar-hidden .topbar {
   user-select: none;
 }
 
+/* The hues stay what they are; the black is a little softer than the ink was. */
+.dark-pages .preview .page {
+  background: #0f0f0f;
+}
+
+.dark-pages .preview .page img,
+.dark-pages .project-thumb img {
+  filter: invert(0.94) hue-rotate(180deg);
+}
+
 /* Spreads: facing pages side by side, a little apart. Usually the first page
    is a right-hand page on its own, as in a printed book, so even pages fall
    on the left; paired, page 1 is on the left, facing page 2. When the spreads

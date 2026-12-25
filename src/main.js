@@ -42,7 +42,7 @@ import { dialogOpen } from "./dom.js";
 import { createGit } from "./git.js";
 import { askClone, askIdentity } from "./git-dialogs.js";
 import { createHome } from "./home.js";
-import { createSettingsMenu, THEMES } from "./settings.js";
+import { createSettingsMenu, LIGHT_THEMES, THEMES } from "./settings.js";
 import { quickPick, showContextMenu } from "./ui.js";
 import { createResources, IMAGE_FILE, ASSET_MIME, typstPath, typstString } from "./resources.js";
 import { createArrange, defaultWidth } from "./arrange.js";
@@ -84,6 +84,7 @@ const DEFAULT_SETTINGS = {
   lineHeight: 16, // tenths -> 1.6
   tabSize: 2,
   theme: "midnight",
+  darkPages: false, // the preview's pages too, in a dark theme
   lineNumbers: true,
   sidebarVisible: true,
   autosave: true,
@@ -323,7 +324,9 @@ function applySettings() {
   if (!Object.hasOwn(THEMES, settings.theme)) settings.theme = DEFAULT_SETTINGS.theme;
   for (const t of Object.keys(THEMES)) document.body.classList.remove(`theme-${t}`);
   const light = settings.followSystem && lightMode.matches && settings.lightTheme;
-  document.body.classList.add(`theme-${light || settings.theme}`);
+  const theme = light || settings.theme;
+  document.body.classList.add(`theme-${theme}`);
+  document.body.classList.toggle("dark-pages", settings.darkPages && !LIGHT_THEMES.has(theme));
 }
 
 applySettings();

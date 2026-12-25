@@ -7,7 +7,7 @@ import { defineConfig } from "vite";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const web = (file) => path.join(here, "web", file);
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ command, mode }) => ({
   root: path.join(here, ".."),
   clearScreen: false,
   resolve: {
@@ -54,5 +54,5 @@ export default defineConfig(({ mode }) => ({
     chunkSizeWarningLimit: 2000,
   },
   // Vite would leave nothing of it in a build, and Git needs its settings.
-  define: { "process.env": "globalThis.process.env" },
+  define: command === "build" ? { "process.env": "globalThis.process.env" } : {},
 }));

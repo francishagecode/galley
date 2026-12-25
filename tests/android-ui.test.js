@@ -239,7 +239,9 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await button("New project").tap();
     await inSheet("Blank page").tap();
     await page.locator("body.writing").waitFor();
+    assert.equal(await page.locator(".cm-hint").getAttribute("data-hint"), "Title");
     await type("Birds of the *coast*");
+    assert.equal(await page.locator(".cm-hint").count(), 0);
     await enter();
     await type("Gulls, mostly.");
     await page.locator(".phone-title", { hasText: "Birds of the coast" }).waitFor();
@@ -253,6 +255,21 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await page.locator("body.writing").waitFor();
     await button("Projects").tap();
     await eventually(() => assert.deepEqual(readdirSync(project()).sort(), ["Birds of the coast", "Notes", "Trip"])); // prettier-ignore
+  });
+
+  step("the app comes back where it was, with the text in view", async () => {
+    await page.locator(".project-card", { hasText: "Birds of the coast" }).tap();
+    await page.getByRole("tab", { name: "Read" }).tap();
+    await page.waitForTimeout(700);
+    await page.evaluate(() => globalThis.galleyDev.emit({ type: "pause" }));
+    await page.waitForTimeout(300);
+    await page.reload();
+    await page.locator("body:not(.booting) .page img").waitFor();
+    await page.waitForTimeout(500); // the zoom adapts to the text once it's there
+    const scrolled = await page.locator(".preview-scroll").evaluate((el) => el.scrollTop);
+    assert.ok(scrolled < 8, `${scrolled}`);
+    await page.getByRole("tab", { name: "Write" }).tap();
+    await button("Projects").tap();
   });
 
   step("a project goes to the trash and comes back", async () => {
