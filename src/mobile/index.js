@@ -331,7 +331,7 @@ export function createPhone(workspace) {
   phone.listen("keyboard", ({ open }) => {
     keyboardOpen = open;
     // A keyboard put away means done: nothing keeps blinking.
-    if (!open && view.hasFocus) view.contentDOM.blur();
+    if (!open && view.hasFocus && !phone.isComing()) view.contentDOM.blur();
     reflectWriting();
   });
 

@@ -264,6 +264,18 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await button("More").tap();
     await inSheet("Save this version").tap();
     await page.locator("body.writing").waitFor(); // on, where one was
+    // Also when Android was still putting the keyboard away for the menu.
+    await button("More").tap();
+    await inSheet("Settings").waitFor();
+    await page.evaluate(async () => {
+      const { emit } = globalThis.galleyDev;
+      emit({ type: "back" });
+      while (globalThis.document.querySelector("dialog.sheet[open]")) await null;
+      for (let i = 0; i < 9; i++) await null; // until it's asked for again
+      emit({ type: "keyboard", open: false });
+    });
+    await page.waitForTimeout(400);
+    assert.ok(await page.evaluate(() => globalThis.document.activeElement.matches(".cm-content")));
     await page.evaluate(() => globalThis.galleyDev.keyboard(false));
     await eventually(() => {
       const log = execFileSync("git", ["log", "--format=%an", "--name-only"], {

@@ -372,7 +372,7 @@ window.galley = {
     zip: (dir, to) => call("app.zip", { path: dir, to }),
     clipboard: () => call("app.clipboard"),
     openUrl: (url) => call("app.openUrl", { url }),
-    keyboard: createKeyboard({ call, listen }),
+    ...createKeyboard({ call, listen }), // `keyboard(show)` and `isComing()`
     /** Those of the system's bars, `{ top, bottom }` as "#rrggbb". */
     colors: (colors) => call("app.colors", colors),
     haptic: (kind = "tick") => call("app.haptic", { kind }),
