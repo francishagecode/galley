@@ -286,9 +286,12 @@ export function continueList(state) {
   const [marks, indent, marker] = match;
   if (!line.text.slice(marks.length).trim()) {
     if (indent) return indentLines(state, -1);
+    // What comes after a list is a paragraph of its own.
+    const insert = line.number > 1 && state.doc.line(line.number - 1).text.trim() ? "\n" : "";
     return {
-      changes: { from: line.from, to: line.to },
-      selection: { anchor: line.from },
+      changes: { from: line.from, to: line.to, insert },
+      selection: { anchor: line.from + insert.length },
+      scrollIntoView: true,
       userEvent: "delete",
     };
   }

@@ -133,7 +133,9 @@ describe("headings and lists", () => {
     assert.equal(edit("  + a|", "continueList"), "  + a\n  + |");
     assert.equal(edit("2. a|", "continueList"), "2. a\n3. |");
     assert.equal(edit("- a|b", "continueList"), "- a\n- |b");
-    assert.equal(edit("- a\n- |", "continueList"), "- a\n|");
+    assert.equal(edit("- a\n- |", "continueList"), "- a\n\n|");
+    assert.equal(edit("a\n\n- |", "continueList"), "a\n\n|");
+    assert.equal(edit("- |", "continueList"), "|");
     assert.equal(edit("- a\n    - |", "continueList"), "- a\n- |");
     assert.equal(edit("text|", "continueList"), null);
     assert.equal(edit("|- a", "continueList"), null);
