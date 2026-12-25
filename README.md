@@ -26,6 +26,9 @@ bundles.
   on a name to see what it is; `F12` or `Ctrl`+click goes to where it's defined,
   and `Shift+F12` lists where it's used. While you write a call, its parameters
   show above it (`Ctrl+Shift+Space` brings them back).
+- **Problems** come with a fix where there's an obvious one: the name that was
+  probably meant, an import that's missing, a unit, or `# Title` and `**bold**` from
+  Markdown. Click it by the message, or press `Ctrl+.`.
 - **Rename** a label, a function or a variable everywhere with `F2`, in all of the
   project's files. It's refused if the new name would change what something else
   means.
@@ -80,6 +83,7 @@ Mac). All of them can be changed under _Settings > Keyboard_. Some to know:
 | `Ctrl+P`                     | Go to a file                                                                           |
 | `Ctrl+J`                     | Go to a heading                                                                        |
 | `Ctrl+Alt+G`, `Ctrl+Alt+P`   | Go to a line, or a page                                                                |
+| `Ctrl+.`                     | Fix the problem at the cursor                                                          |
 | `F8`, `Shift+F8`             | Next and previous problem                                                              |
 | `Alt+←`, `Alt+→`             | Back to where you were, and forward (`⌃-` and `⌃⇧-` on a Mac)                          |
 | `Ctrl+Tab`                   | Back to the file before, or hold `Ctrl` to choose                                      |

@@ -302,6 +302,8 @@ const snippets = (rows) =>
     snippetCompletion(template, { label, detail, type: "function" }),
   );
 const FUNCTION_OPTIONS = snippets(FUNCTIONS);
+/** The names of Typst's functions, or most of them. */
+export const FUNCTION_NAMES = FUNCTIONS.map(([label]) => label);
 const MATH_SNIPPET_OPTIONS = snippets(MATH_SNIPPETS);
 const MATH_SNIPPET_NAMES = new Set(MATH_SNIPPETS.map(([label]) => label));
 const MATH_OPTIONS = [

@@ -52,6 +52,7 @@ const COMMAND_ROWS = [
   ["edit.back", "Go Back", "Go", "workspace", "Alt+ArrowLeft"],
   ["edit.forward", "Go Forward", "Go", "workspace", "Alt+ArrowRight"],
   ["edit.rename", "Rename Everywhere…", "Edit", "text", "F2"],
+  ["edit.fix", "Fix Problem", "Edit", "workspace", "Mod+."],
   ["edit.format", "Format Document", "Edit", "workspace", "Alt+Shift+F"],
   ["edit.spelling", "Check Spelling…", "Edit", "workspace", "F7"],
   ["edit.comment", "Toggle Comment", "Edit", "text", "Mod+/"],

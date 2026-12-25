@@ -26,8 +26,8 @@ import {
   misspelled,
   spellings,
 } from "./platform.js";
-import { Annotation, ChangeSet, EditorSelection } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { Annotation, ChangeSet, EditorSelection, Text } from "@codemirror/state";
+import { EditorView, repositionTooltips } from "@codemirror/view";
 import {
   addCursorAbove,
   addCursorBelow,
@@ -63,13 +63,14 @@ import { isMac, shortcutLabel, showShortcuts } from "./chrome.js";
 import { createCommands } from "./commands.js";
 import { isForVim, loadVim, vimLoaded } from "./vim.js";
 import { textChanges } from "./diff.js";
-import { dialogOpen, field, showDialog } from "./dom.js";
+import { dialogOpen, field, h, showDialog } from "./dom.js";
 import { createGit } from "./git.js";
 import { askClone, askIdentity } from "./git-dialogs.js";
 import { createFileActions, isText, isTypst, markupFor } from "./file-actions.js";
 import { createExport } from "./export.js";
 import { createFileTree, treeRows } from "./file-tree.js";
 import { createPreviewFind } from "./find-preview.js";
+import { createFixer } from "./fixes.js";
 import {
   askLine,
   askNewName,
@@ -701,6 +702,7 @@ function projectName() {
 // The title bar names the project and file; the status shows what's
 // happening (saving, exporting) or the last compile.
 let lastCompileStatus = "";
+let compileFailed = false;
 
 function updateStatus(extra) {
   statusEl.classList.remove("error", "working");
@@ -711,6 +713,7 @@ function updateStatus(extra) {
   if (extra == null && flashStatus.timer) return;
   statusEl.textContent = extra ?? lastCompileStatus;
   statusEl.classList.toggle("is-passing", extra != null);
+  statusEl.classList.toggle("error", extra == null && compileFailed);
 }
 
 function setError(message) {
@@ -776,10 +779,74 @@ function refreshEditorDiagnostics() {
   const list = (diagnosticsByKey.get(key) ?? []).map((d) => {
     const from = Math.min(d.from, length);
     const to = Math.max(from, Math.min(d.to ?? d.from, length));
-    const hints = d.hints.map((h) => `\nHint: ${h}`).join("");
-    return { from, to, severity: d.severity, message: d.message + hints };
+    const message = d.message + d.hints.map((hint) => `\nHint: ${hint}`).join("");
+    const renderMessage = () => {
+      const buttons = fixer.buttons(d, key, () => repositionTooltips(view));
+      return h("div", {}, message, buttons);
+    };
+    return { from, to, severity: d.severity, message, renderMessage };
   });
   showDiagnostics(view, list);
+}
+
+const fixer = createFixer({
+  complete: (key, offsetUtf16) => {
+    const path = key === UNTITLED ? null : key;
+    return invoke("complete", { path, offsetUtf16, explicit: true });
+  },
+  caughtUp: engineCaughtUp,
+  textOf: async (key) => openDoc(key) ?? Text.of((await readText(key)).split("\n")),
+  isCurrent: (d) => Boolean(diagnosticsByKey.get(diagKey(d))?.includes(d)),
+  project: () => project.kind === "folder" && { files: projectPaths(), nameOf, texts: typstTexts },
+  async apply(key, doc, { changes }) {
+    // Where the changes go was worked out for this text.
+    const now = openDoc(key);
+    if (now && !now.eq(doc)) return flashStatus(TRY_AGAIN);
+    await changeFiles(new Map([[key, changes]]), { userEvent: "input.fix" });
+    view.focus();
+  },
+});
+
+/** The text of a file that's open, as it is now. */
+const openDoc = (key) => (key === syncKey() ? view.state : buffers.get(key)?.state)?.doc;
+
+/** The project's files, relative to it. */
+const projectPaths = () => project.files.filter((f) => !f.is_dir).map((f) => f.rel_path);
+
+/** What a file of the project is called in it, or null for one that's not in there. */
+const nameOf = (key) => project.files.find((f) => f.path === key)?.rel_path ?? null;
+
+/** What's in the project's Typst files, by their paths in it. */
+async function typstTexts() {
+  const files = project.files.filter((f) => !f.is_dir && isTypst(f.path)).slice(0, 500);
+  const read = async ({ path, rel_path }) => {
+    const text = openDoc(path)?.toString() ?? (await readText(path).catch(() => ""));
+    return [rel_path, text];
+  };
+  return new Map(await Promise.all(files.map(read)));
+}
+
+/** Does something about the problem at the cursor, or goes to the next one. */
+async function fixProblem() {
+  const key = syncKey();
+  const { head } = view.state.selection.main;
+  const line = view.state.doc.lineAt(head);
+  const apart = (d) => Math.max(d.from - head, head - (d.to ?? d.from), 0);
+  const here = (diagnosticsByKey.get(key) ?? [])
+    .filter((d) => d.from <= line.to && (d.to ?? d.from) >= line.from)
+    .sort((a, b) => apart(a) - apart(b));
+  if (!here.length) return stepProblem(1);
+  for (const problem of here) {
+    const fixes = await fixer.fixesOf(problem, key);
+    if (!fixes.length) continue;
+    const items = fixes.map((fix) => ({ label: fix.title, value: fix }));
+    const fix =
+      fixes.length > 1 ? await quickPick({ placeholder: problem.message, items }) : fixes[0];
+    if (!fix) return;
+    await fix.run();
+    return flashStatus(fix.title);
+  }
+  flashStatus("There's no quick fix for this one.");
 }
 
 function renderErrorBox(list) {
@@ -803,6 +870,7 @@ function renderErrorBox(list) {
         item.appendChild(h);
       }
       if (diagKey(d) && d.from != null) {
+        item.append(fixer.buttons(d, diagKey(d)));
         item.classList.add("is-link");
         item.title = "Go to the error";
         item.addEventListener("click", () => goToDiagnostic(d));
@@ -940,6 +1008,7 @@ function showCompileError(diagnostics) {
     renderErrorBox(diagnostics);
     const n = diagnostics.filter((d) => d.severity === "error").length;
     lastCompileStatus = n > 1 ? `${n} errors` : "Compile error";
+    compileFailed = true;
     statusEl.textContent = lastCompileStatus;
     statusEl.classList.add("error");
   }, 400);
@@ -949,6 +1018,7 @@ function clearError() {
   clearTimeout(compileErrorTimer);
   errorBoxEl.hidden = true;
   errorBoxEl.replaceChildren();
+  compileFailed = false;
   statusEl.classList.remove("error");
 }
 
@@ -3524,7 +3594,7 @@ async function moveSectionOut(section) {
   if (!ties || changed()) return flashStatus(TRY_AGAIN);
   const own = doc.sliceString(from, to);
   const file = relativePath(key);
-  const files = project.files.filter((f) => !f.is_dir).map((f) => f.rel_path);
+  const files = projectPaths();
   const paths = loosePaths(own, file, files);
   const broken = whatBreaks({ ...ties, paths }, fileName(key));
   if (broken) {
@@ -4744,6 +4814,7 @@ commands.bind({
   "edit.goToLine": goToLine,
   "edit.problems": chooseProblem,
   "edit.nextProblem": () => stepProblem(1),
+  "edit.fix": fixProblem,
   "edit.spelling": checkSpelling,
   "edit.format": formatDocument,
   "edit.previousProblem": () => stepProblem(-1),
