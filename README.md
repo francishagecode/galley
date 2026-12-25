@@ -34,6 +34,8 @@ bundles.
 - **Rename** a label, a function or a variable everywhere with `F2`, in all of the
   project's files. It's refused if the new name would change what something else
   means.
+- **`// TODO`** (and `FIXME`) stands out in a comment, and _Go to TODO…_ lists all of
+  them in the project, `#todo[…]` included.
 - **Move a section** by dragging its heading in the outline. Right-click the heading
   to raise or lower it a level with everything under it, or to move it to a file of
   its own, with the imports it needs.

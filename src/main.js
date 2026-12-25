@@ -81,6 +81,7 @@ import {
   nextProblem,
   pickHeading,
   pickProblem,
+  pickTodo,
   pickUse,
 } from "./go-to.js";
 import { createHome } from "./home.js";
@@ -101,6 +102,7 @@ import { createPresenter } from "./present.js";
 import { createSearchPanel } from "./search-panel.js";
 import { createScrollAlong } from "./scroll-along.js";
 import { createSettingsMenu, SWITCHES, THEMES } from "./settings.js";
+import { todosIn } from "./todos.js";
 import { insertOwnSnippet, snippetSource } from "./snippets.js";
 import { createTables } from "./tables.js";
 import { createStatusLine, pickSection } from "./status-line.js";
@@ -1097,6 +1099,19 @@ async function findUses() {
   if (!found.uses.length) return flashStatus(`Nothing in the project defines “${found.name}”.`);
   const use = await pickUse(found, relativePath);
   if (use) goToPlace({ path: use.path, offset: fromEngine(use.path ?? UNTITLED, use.from) });
+}
+
+/** Lists what the project's files say is still to be done, this one's first. */
+async function chooseTodo() {
+  const here = todosIn(getDocText(view)).map((it) => ({ ...it, path: activePath }));
+  const texts = project.kind === "folder" ? await typstTexts() : new Map();
+  const elsewhere = project.files
+    .filter(({ path, rel_path }) => path !== activePath && texts.has(rel_path))
+    .flatMap(({ path, rel_path }) => todosIn(texts.get(rel_path)).map((it) => ({ ...it, path })));
+  const todos = isTypst(activePath ?? ".typ") ? [...here, ...elsewhere] : elsewhere;
+  if (!todos.length) return flashStatus("There's no TODO in a comment here.");
+  const todo = await pickTodo(todos, relativePath);
+  if (todo) goToPlace({ path: todo.path, offset: todo.from });
 }
 
 /** Gives the name or label at the cursor another name, in every file that uses it. */
@@ -5299,6 +5314,7 @@ commands.bind({
   "edit.demote": () => sectionOf().then((section) => changeSectionLevel(section, 1)),
   "edit.goToLine": goToLine,
   "edit.problems": chooseProblem,
+  "edit.todos": chooseTodo,
   "edit.nextProblem": () => stepProblem(1),
   "edit.fix": fixProblem,
   "edit.spelling": checkSpelling,

@@ -105,6 +105,19 @@ export function pickUse({ name, uses }, fileName) {
   });
 }
 
+/** Offers `todos` (`{ path, line, text }`); resolves to the chosen one. */
+export function pickTodo(todos, fileName) {
+  return quickPick({
+    placeholder: `${todos.length} ${todos.length === 1 ? "thing" : "things"} to do`,
+    items: todos.map((it) => ({
+      label: it.text,
+      detail: `${it.path ? `${fileName(it.path)}:` : "line "}${it.line}`,
+      value: it,
+    })),
+    empty: "Nothing matches",
+  });
+}
+
 /** Asks for another name for `found`; `rename(name)` makes the change, or throws why not. */
 export function askNewName({ name, kind, uses }, rename) {
   const files = new Set(uses.map(({ path }) => path)).size;

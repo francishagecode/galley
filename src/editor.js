@@ -68,6 +68,7 @@ import { relativeLineNumbers } from "./line-numbers.js";
 import { problemsBesideLines } from "./line-problems.js";
 import { hideSignature } from "./signature.js";
 import { swatches } from "./swatches.js";
+import { todoMarks, todoTheme } from "./todos.js";
 import { isCommanding, vimKeys, vimLoaded } from "./vim.js";
 
 // What the settings change. It's in a compartment, so it can be swapped at
@@ -565,6 +566,8 @@ const typstExtensions = (opts) => [
   opts.extensions ?? [],
   typstWysiwygPlugin,
   syntaxHighlighting(typstHighlightStyle),
+  todoMarks,
+  todoTheme,
 ];
 
 function buildExtensions(onChange, opts) {
