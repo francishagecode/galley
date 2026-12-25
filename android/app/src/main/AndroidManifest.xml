@@ -80,6 +80,18 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <receiver
+            android:name=".WriteWidget"
+            android:exported="false"
+            android:label="@string/quick_note">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget" />
+        </receiver>
+
         <service
             android:name=".NoteTile"
             android:exported="true"

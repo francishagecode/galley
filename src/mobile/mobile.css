@@ -504,6 +504,13 @@ body.phone {
   border-radius: 0;
 }
 
+/* On its side, with the keyboard up, every line counts. */
+@media (max-height: 260px) {
+  .phone.writing .error-chip {
+    display: none;
+  }
+}
+
 .phone.writing .error-chip small {
   display: none;
 }
@@ -579,6 +586,12 @@ body.phone {
   flex: 0 0 108px;
   order: 3;
   border-top: 1px solid var(--line);
+}
+
+/* There's nothing in it yet, so it takes no room. */
+.phone.lens:not(.lens-found) .split.view-editor .preview-pane {
+  margin-top: -108px;
+  visibility: hidden;
 }
 
 /* Peeking, with the eye held down. */

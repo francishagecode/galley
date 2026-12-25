@@ -33,14 +33,14 @@ thumb. It shares its code with the desktop app, so both get better together.
 - **Blank pages** that need no name: they take their title's.
 - **Pasted Markdown becomes Typst**, LaTeX math and all, whether from a chat, a notes
   app or a README. Markdown files open the same way.
-- **Quick notes** from the home screen, the quick settings, a long press on the icon
-  or another app's share menu. They land in a Typst document of their own.
+- **Quick notes** from a widget, the quick settings, a long press on the icon or
+  another app's share menu. They land in a Typst document of their own.
 - **Tables as a grid**, photos straight from the camera (sized for a page), links,
   references and labels without typing their syntax.
 - **Everything offline and on the device**, saved as you write. Projects show up in
   the system's Files app; PDFs go anywhere from the share menu.
-- **Easy on the battery**: pages are only drawn when you look at them, and less often
-  in battery saver.
+- **Easy on the battery**, and on the eyes: pages are only drawn when you look at
+  them, less often in battery saver, and white on black if you like.
 
 It runs on Android 11 and newer. See [`android/`](android/README.md) for how it's
 built, and how to work on it without a phone.

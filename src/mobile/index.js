@@ -215,6 +215,15 @@ export function createPhone(workspace) {
 
   hooks.previewShows = previewShows;
   hooks.reveal = (place) => reader.reveal(place);
+  // A word that isn't whole yet isn't on the page, nor is what's written after a
+  // mistake. The strip shows the last thing before it that is.
+  hooks.near = (head) => {
+    if (!body.classList.contains("lens")) return [];
+    const from = Math.max(0, head - 300);
+    const words = view.state.sliceDoc(from, head).matchAll(/[\p{L}\p{N}]+/gu);
+    const ends = Array.from(words, (word) => from + word.index + word[0].length);
+    return ends.reverse().filter((end) => end < head).slice(0, 12); // prettier-ignore
+  };
 
   /** The preview came or went, or has another size. */
   function layoutChanged() {
@@ -269,7 +278,8 @@ export function createPhone(workspace) {
   let lensTimer = null;
   function updateLens() {
     const writing = body.classList.contains("writing");
-    const math = writing && settings.liveMath && contextAt(view.state).mode === "math";
+    const room = document.getElementById("split").clientHeight > 250;
+    const math = writing && room && settings.liveMath && contextAt(view.state).mode === "math";
     const on = body.classList.contains("lens");
     clearTimeout(lensTimer);
     if (math === on) return;
@@ -282,6 +292,9 @@ export function createPhone(workspace) {
       math ? 120 : 900,
     );
   }
+
+  // Turned on its side there may be no room for it.
+  window.addEventListener("resize", updateLens);
 
   /* =================================================================
      The keyboard

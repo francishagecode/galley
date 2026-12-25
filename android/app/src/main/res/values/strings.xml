@@ -3,6 +3,8 @@
     <string name="projects">Projects</string>
     <string name="quick_note">Quick note</string>
     <string name="blank_page">Blank page</string>
+    <string name="widget_note">What’s on your mind?</string>
+    <string name="widget_description">A note or a blank page, right from here</string>
     <string name="webview_title">An update comes first</string>
     <string name="webview_message">Galley needs a newer “Android System WebView” than this device has (%1$d). Updating it is free, and takes a minute.</string>
     <string name="webview_update">Update</string>

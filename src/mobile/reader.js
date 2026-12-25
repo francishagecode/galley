@@ -329,6 +329,7 @@ export function createReader({ workspace, haptic }) {
      */
     reveal({ top, bottom, x }) {
       if (!lens) return false;
+      document.body.classList.add("lens-found");
       const { clientHeight: height, clientWidth: width } = scroller;
       const off = (top + bottom) / 2 - height / 2;
       if (Math.abs(off) > 6) scroller.scrollBy({ top: off, behavior: "instant" });
@@ -341,6 +342,7 @@ export function createReader({ workspace, haptic }) {
     setLens(on) {
       if (lens === on) return;
       lens = on;
+      document.body.classList.remove("lens-found");
       apply();
     },
   };

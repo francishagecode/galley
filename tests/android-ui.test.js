@@ -104,6 +104,20 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
 
   step("the bar's keys follow what's being written", async () => {
     await button("x²").waitFor();
+    // As it will look, over the keys, though a name that isn't whole is a mistake.
+    const strip = page.locator(".phone.lens-found .preview-scroll");
+    await strip.waitFor();
+    await type(" + al");
+    await page.waitForTimeout(500);
+    const inView = await page.locator(".page img").evaluate((img) => {
+      const { top, bottom } = globalThis.document
+        .querySelector(".preview-scroll")
+        .getBoundingClientRect();
+      const page = img.getBoundingClientRect();
+      return [(top - page.top) / page.height, (bottom - page.top) / page.height];
+    });
+    assert.ok(inView[0] < 0.2 && inView[1] > 0.12, `${inView}`);
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Backspace");
     await button("Next").tap(); // out of the equation
     await button("Bold").waitFor();
     await type(" and ");

@@ -927,16 +927,18 @@ async function syncPreviewToCursor() {
   cursorSyncPending = false;
   const path = activePath;
   const generation = cursorSyncGeneration;
+  const { head } = view.state.selection.main;
   let positions;
-  try {
-    positions = await invoke("jump_from_cursor", {
-      path,
-      offsetUtf16: view.state.selection.main.head,
-    });
-  } catch {
-    return;
+  for (const offsetUtf16 of [head, ...(hooks.near?.(head) ?? [])]) {
+    try {
+      positions = await invoke("jump_from_cursor", { path, offsetUtf16 });
+    } catch {
+      return;
+    }
+    if (path !== activePath || generation !== cursorSyncGeneration) return;
+    if (positions.length) break;
   }
-  if (path !== activePath || generation !== cursorSyncGeneration || !positions.length) return;
+  if (!positions.length) return;
   revealInPreview(nearestToView(positions), { onlyIfHidden: true });
 }
 

@@ -314,14 +314,9 @@ class MainActivity : Activity() {
         private const val LARGEST_TEXT = 130
         private const val LONGEST_SPLASH = 4000
 
-        fun noteIntent(context: Context): Intent = Intent(context, MainActivity::class.java)
-            .setAction(ACTION_NOTE)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
-        fun projectIntent(context: Context, path: String): Intent =
+        fun intentFor(context: Context, action: String): Intent =
             Intent(context, MainActivity::class.java)
-                .setAction(ACTION_PROJECT)
-                .putExtra(EXTRA_PROJECT, path)
+                .setAction(action)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }

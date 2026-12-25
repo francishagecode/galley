@@ -348,7 +348,10 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
             ShortcutInfo.Builder(activity, it.getString("id"))
                 .setShortLabel(it.getString("name").ifBlank { "Galley" })
                 .setIcon(icon)
-                .setIntent(MainActivity.projectIntent(activity, it.getString("id")))
+                .setIntent(
+                    MainActivity.intentFor(activity, MainActivity.ACTION_PROJECT)
+                        .putExtra(MainActivity.EXTRA_PROJECT, it.getString("id")),
+                )
                 .build()
         }
     }
