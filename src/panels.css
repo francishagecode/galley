@@ -1,0 +1,489 @@
+/* =====================================================================
+   The sidebar's Find tab, what's new in the outline, and the line along
+   the bottom of the window.
+   --------------------------------------------------------------------- */
+
+/* ---------- find in all files ---------- */
+
+.search-panel {
+  padding: 2px 0 0;
+}
+
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 10px 6px;
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  margin-right: 2px;
+  padding: 0 9px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--r-md);
+  outline: none;
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.search-input:focus {
+  border-color: var(--accent);
+}
+
+.search-input::placeholder {
+  color: var(--fg-faint);
+}
+
+.search-input.is-invalid {
+  border-color: var(--error);
+}
+
+.search-toggle {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg-faint);
+  font: 500 11.5px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+.search-toggle:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.search-toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-2);
+  color: var(--accent-text);
+}
+
+.search-toggle:focus-visible,
+.search-match:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.search-summary {
+  margin: 0 0 6px;
+  padding: 0 18px;
+  font-size: 11.5px;
+  color: var(--fg-faint);
+}
+
+.search-summary:empty {
+  display: none;
+}
+
+.search-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 14px;
+}
+
+.search-file {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  background: var(--bg-sidebar);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.search-name {
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.search-folder {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--fg-faint);
+}
+
+.search-count {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--chip);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 17px;
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.search-match {
+  display: block;
+  width: 100%;
+  height: 24px;
+  padding: 0 8px 0 16px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg-dim);
+  font: 12px/24px var(--ed-font);
+  text-align: left;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.search-match:hover,
+.search-match.is-picked {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.search-match mark {
+  border-radius: 2px;
+  background: var(--accent-2);
+  color: var(--accent-text);
+}
+
+/* ---------- outline ---------- */
+
+.outline-scope {
+  display: flex;
+  gap: 2px;
+  margin: 0 10px 6px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.outline-scope[hidden] {
+  display: none;
+}
+
+.outline-scope button {
+  flex: 1;
+  height: 20px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg-faint);
+  font: 500 11.5px/1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.outline-scope button:hover {
+  color: var(--fg);
+}
+
+.outline-scope button.is-active {
+  background: var(--pressed);
+  color: var(--fg);
+}
+
+.outline-number {
+  margin-right: 0.6em;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar-outline {
+  position: relative;
+}
+
+.outline-item.is-dragged {
+  opacity: 0.5;
+}
+
+/* where a section that's being dragged would go */
+.outline-drop {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.outline-item[aria-current] {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.outline-item:is(.level-4, .level-5, .level-6) {
+  padding-left: 52px;
+  font-size: 12.5px;
+  color: var(--fg-faint);
+}
+
+.outline-item:is(.level-4, .level-5, .level-6):is(:hover, [aria-current]),
+.outline-item.level-3[aria-current] {
+  color: var(--fg);
+}
+
+/* ---------- status line ---------- */
+
+.status-line {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  height: 25px;
+  padding: 0 8px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 11.5px;
+  color: var(--fg-faint);
+  user-select: none;
+}
+
+.status-line[hidden] {
+  display: none;
+}
+
+.status-space {
+  flex: 1;
+}
+
+.status-part {
+  height: 19px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 19px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.status-part[hidden] {
+  display: none;
+}
+
+button.status-part {
+  cursor: pointer;
+}
+
+button.status-part:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+button.status-part:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.status-problems.has-errors {
+  color: var(--error);
+}
+
+/* Only what goes with the side that shows. */
+.main:has(.split.view-editor) .status-page,
+.main:has(.split.view-preview) .status-cursor {
+  display: none;
+}
+
+/* ---------- export ---------- */
+
+.popover-input {
+  min-width: 0;
+  width: 166px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--r-md);
+  outline: none;
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.popover-input:focus {
+  border-color: var(--accent);
+}
+
+.popover-input::placeholder {
+  color: var(--fg-faint);
+}
+
+.popover-export .check {
+  min-height: 26px;
+  color: var(--fg-dim);
+}
+
+.popover-export .check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.popover-export .export-note {
+  margin-bottom: 10px;
+}
+
+.export-last {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.export-last[hidden] {
+  display: none;
+}
+
+.export-last > span {
+  flex: 1;
+  min-width: 0;
+  margin-left: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- presenting ---------- */
+
+.presenter-dialog {
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #000;
+}
+
+.presenter {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  outline: none;
+  background: #000;
+  user-select: none;
+}
+
+.presenter img {
+  display: block;
+  background: #fff;
+}
+
+.presenter.is-black img {
+  visibility: hidden;
+}
+
+.presenter-count {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  padding: 3px 9px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 60%);
+  color: #ddd;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  transition: opacity 0.25s ease;
+}
+
+.presenter.is-idle {
+  cursor: none;
+}
+
+.presenter.is-idle .presenter-count {
+  opacity: 0;
+}
+
+/* ---------- layout ---------- */
+
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 6px;
+  cursor: col-resize;
+}
+
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 2px;
+  transition: background-color 0.15s ease;
+}
+
+.sidebar-resizer:hover::after,
+.sidebar-resizer.dragging::after {
+  background: var(--accent);
+  transition-delay: 0.1s;
+}
+
+/* Text that's narrower than the pane is in the middle of it. */
+.cm-editor .cm-scroller {
+  justify-content: safe center;
+}
+
+/* ---------- dark pages ---------- */
+
+/* White turns black, while colors stay about what they were. */
+.dark-pages :is(.preview .page, .presenter, .page-tile, .project-thumb) img {
+  filter: invert(0.92) hue-rotate(180deg);
+}
+
+.dark-pages :is(.preview .page, .page-tile-paper) {
+  background: #141414;
+}
+
+/* ---------- focus mode: only the text ---------- */
+
+.no-format-bar .format-bar,
+.is-focused :is(.sidebar, .status-line, .format-bar, .file-tabs) {
+  display: none;
+}
+
+/* The top bar stays for the window's own buttons, and to drag it by. What's in it
+   comes back under the pointer, or for a passing message. */
+.is-focused .topbar {
+  border-color: transparent;
+}
+.is-focused .topbar > * {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.is-focused .topbar:is(:hover, :focus-within) > *,
+.is-focused .topbar > .status.is-passing {
+  opacity: 1;
+}

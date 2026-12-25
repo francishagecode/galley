@@ -32,8 +32,13 @@ typst-kit = { version = "0.15", default-features = false, features = [
     "system-packages",
     "datetime",
 ] }
+# Formats documents; its version goes with Typst's.
+typstyle-core = "0.15"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 parking_lot = "0.12"
+unicode-normalization = "0.1"
+# The version Typst has, to see whether it can read a source before it's added.
+hayagriva = "0.10.1"
 rayon = "1"
 # The version Typst uses: only then does evicting reach its cache.
 comemo = "0.5"
@@ -45,3 +50,5 @@ tiny-skia = "0.11"
 
 [dev-dependencies]
 typst-timing = "0.15"
+# What the app runs on (see native/), so the benchmark's numbers are the app's.
+mimalloc = { version = "0.1", default-features = false }

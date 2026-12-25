@@ -5,16 +5,16 @@
 //! The engine runs on its own threads, never the caller's:
 //!
 //! - one **compile thread** owns the Typst world, the text of every open file
-//!   and the last compiled document, and handles compiles, jumps and export
-//!   setup in the order they arrive. Nothing else touches that state, so it
+//!   and the last compiled document, and handles compiles, jumps, completions
+//!   and export setup in the order they arrive. Nothing else touches that state, so it
 //!   needs no locks, and nothing can block a compile halfway.
 //! - a **structure thread** parses text for the visual editor. It's apart from
 //!   the compile thread because the editor waits for it on every keystroke,
 //!   and a long document can take a while to compile.
 //! - a **render pool** rasterizes preview pages, so loading page images never
 //!   delays the next compile.
-//! - exports and folder listings get a thread each: they're rare, and a
-//!   multi-second PDF export shouldn't hold up anything else.
+//! - exports, folder listings and formatting get a thread each: they're rare,
+//!   and a multi-second PDF export shouldn't hold up anything else.
 //! - a small **thumbnail pool** draws the project's images for the resources
 //!   panel, so a folder of big scans never delays the preview's pages.
 //!
@@ -23,12 +23,21 @@
 mod assets;
 mod compiler;
 mod export;
+mod find;
 mod fit;
+mod format;
 mod fragments;
+mod ide;
 mod live;
+mod names;
+mod place;
 mod raster;
+mod refer;
 mod search;
+mod select;
+mod signature;
 mod structure;
+mod table;
 mod typst_world;
 mod visual;
 mod warm;
@@ -130,12 +139,16 @@ impl Engine {
                             compiler.reset_world();
                             Err(crashed())
                         }));
+                        compiler.tidy();
                         continue;
                     }
                     let outcome =
                         catch_unwind(AssertUnwindSafe(|| compiler.handle(&command, &args)));
                     match outcome {
-                        Ok(Outcome::Done(result)) => reply.json(result),
+                        Ok(Outcome::Done(result)) => {
+                            reply.json(result);
+                            compiler.tidy();
+                        }
                         Ok(Outcome::Detach(work)) => {
                             std::thread::spawn(move || {
                                 let result = catch_unwind(AssertUnwindSafe(work))
@@ -197,19 +210,27 @@ impl Engine {
     /// Runs a command by name with JSON arguments (camelCase keys, as the
     /// frontend sends them); `reply` gets the JSON result.
     pub fn invoke(&self, command: String, args: String, reply: Reply) {
-        // These only read files, and needn't wait for a document.
-        if command == "list_project_files" {
-            std::thread::spawn(move || {
-                let list = |a: ListArgs| list_project_files(&a.root);
-                reply(parse(&args).and_then(list).and_then(|files| json(&files)))
-            });
-            return;
-        }
-        if command == "search_projects" {
-            std::thread::spawn(move || {
-                reply(parse(&args).and_then(|args| json(&search::search(&args))))
-            });
-            return;
+        // These don't need the world, so they don't wait for a compile.
+        match command.as_str() {
+            "list_project_files" => {
+                return aside(args, reply, |a: ListArgs| list_project_files(&a.root))
+            }
+            "search_projects" => return aside(args, reply, |a| Ok(search::search(&a))),
+            "format_text" => return aside(args, reply, format::format),
+            "check_sources" => {
+                return aside(args, reply, |a: SourcesArgs| {
+                    Ok(refer::check_sources(&a.text))
+                })
+            }
+            "grow_selection" => return aside(args, reply, select::grow),
+            "table_shape" => return aside(args, reply, table::shape),
+            "change_table" => return aside(args, reply, table::change),
+            "typst_version" => {
+                return aside(args, reply, |_: serde::de::IgnoredAny| {
+                    Ok(typst::utils::version().raw())
+                })
+            }
+            _ => {}
         }
         let thread = if command == "structure" {
             &self.structures
@@ -346,6 +367,27 @@ fn json(value: &impl Serialize) -> Result<String, String> {
     serde_json::to_string(value).map_err(|e| e.to_string())
 }
 
+#[derive(serde::Deserialize)]
+struct SourcesArgs {
+    text: String,
+}
+
+/// Answers a command on a thread of its own.
+fn aside<A, R>(args: String, reply: Reply, run: fn(A) -> Result<R, String>)
+where
+    A: serde::de::DeserializeOwned + 'static,
+    R: Serialize + 'static,
+{
+    let work = move || json(&run(parse(&args)?)?);
+    std::thread::Builder::new()
+        // For deeply nested documents, like the compile thread's.
+        .stack_size(32 << 20)
+        .spawn(move || {
+            reply(catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(crashed())))
+        })
+        .expect("failed to start a thread");
+}
+
 fn crashed() -> String {
     "The Typst compiler crashed. This is a bug in Typst or Galley; \
      editing the document will try again."
@@ -374,10 +416,10 @@ struct ListArgs {
 
 #[derive(Serialize)]
 pub struct DirEntryInfo {
-    path: String,
+    pub(crate) path: String,
     rel_path: String,
     name: String,
-    is_dir: bool,
+    pub(crate) is_dir: bool,
     /// Last modified, in milliseconds since the Unix epoch (0 if unknown).
     modified: u64,
     /// In bytes (0 for folders).
@@ -447,7 +489,7 @@ fn walk_project(
             .strip_prefix(root)
             .unwrap_or(&path)
             .to_string_lossy()
-            .into_owned();
+            .replace('\\', "/"); // as paths are written in Typst, on Windows too
         out.push(DirEntryInfo {
             path: path.to_string_lossy().into_owned(),
             rel_path: rel,

@@ -10,7 +10,21 @@
    highlighter (see typst-language.js).
    --------------------------------------------------------------------- */
 
+/* These change while something is dragged. With nothing in the panes inheriting them,
+   only the panes themselves are styled again. */
+@property --editor-size {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --sidebar-w {
+  syntax: "*";
+  inherits: false;
+}
+
 :root {
+  /* a line icon of an arrow down, to use as a mask */
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   /* metrics — shared across themes */
   --r-sm: 4px;
   --r-md: 6px;
@@ -19,7 +33,6 @@
 
   --topbar-h: 44px;
   --pane-header-h: 38px;
-  --sidebar-w: 256px;
 
   --font-ui:
     -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif;
@@ -29,10 +42,11 @@
   --ed-line: 1.6;
   --ed-ligatures: none;
 
-  /* Window Controls Overlay: the window buttons Electron draws over the
-     title bar. Both insets are 0 when the window has a normal frame. */
-  --wco-left: env(titlebar-area-x, 0px);
-  --wco-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  /* The room for the window buttons Electron draws over the title bar, which
+     chrome.js fills in. With env(titlebar-area-width) for it, Chromium restyles
+     everything at each step of resizing the window. */
+  --wco-left: 0px;
+  --wco-right: 0px;
 }
 
 /* =====================================================================
@@ -437,7 +451,7 @@ button {
 }
 
 /* Line icons (Lucide geometry) */
-#app button svg,
+:is(#app, .is-preview-window) button svg,
 .project-badge svg,
 .crumb-sep {
   fill: none;
@@ -642,6 +656,7 @@ button {
 }
 
 /* No tooltip over the popover its own button opened. */
+.preview-pane:has(.preview-find) #btn-preview-find::after,
 #btn-export.is-active::after {
   display: none;
 }
@@ -852,6 +867,11 @@ body.sidebar-hidden .sidebar {
   padding: 0 8px 8px;
 }
 
+.tree-group {
+  content-visibility: auto;
+  contain-intrinsic-size: auto calc(var(--rows) * 28px);
+}
+
 .tree-row {
   display: flex;
   align-items: center;
@@ -863,12 +883,13 @@ body.sidebar-hidden .sidebar {
   color: var(--fg-dim);
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* Only towards it: with thousands of rows, a theme's colors would take long to fade. */
+.tree-row:hover {
   transition:
     background-color 0.1s ease,
     color 0.1s ease;
-}
-
-.tree-row:hover {
   background: var(--hover);
   color: var(--fg);
 }
@@ -904,7 +925,7 @@ body.sidebar-hidden .sidebar {
 /* folder chevron: the glyph main.js writes is hidden; the mask draws it */
 .tree-chev {
   font-size: 0;
-  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --icon: var(--chevron);
   transition: rotate 0.12s ease;
 }
 
@@ -949,13 +970,13 @@ body.sidebar-hidden .sidebar {
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
-  transition:
-    background-color 0.1s ease,
-    color 0.1s ease;
 }
 
 .outline-item:hover,
 .outline-item:focus-visible {
+  transition:
+    background-color 0.1s ease,
+    color 0.1s ease;
   background: var(--hover);
   color: var(--fg);
 }
@@ -1115,6 +1136,38 @@ body.sidebar-hidden .topbar {
 .crumb-file {
   color: var(--fg);
   font-weight: 500;
+}
+
+/* The first to give way when there's little room, until there's nothing left of it. */
+.crumb-section {
+  flex: 0 1000000 auto;
+  min-width: 0;
+  max-width: 280px;
+  padding: 3px 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.crumb-section::before {
+  content: "§\2009";
+  margin-left: 7px;
+  color: var(--fg-faint);
+}
+
+.crumb-section::after {
+  content: "";
+  margin-left: 7px;
+}
+
+.crumb-section:hover {
+  background: var(--hover);
+  color: var(--fg);
 }
 
 .crumb-dirty {
@@ -1391,8 +1444,13 @@ body.sidebar-hidden .topbar {
   color: var(--fg-faint);
 }
 
-.export-actions .btn-primary {
-  width: 100%;
+.export-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.export-actions button {
+  flex: 1;
   height: 32px;
 }
 
@@ -1423,9 +1481,9 @@ body.sidebar-hidden .topbar {
 }
 
 .editor-pane {
-  width: var(--editor-w, 50%);
+  flex: 0 0 var(--editor-size, 50%);
   min-width: 200px;
-  flex-shrink: 0;
+  max-width: calc(100% - 200px);
   overflow: hidden;
   background: var(--bg);
 }
@@ -1440,6 +1498,96 @@ body.sidebar-hidden .topbar {
   min-width: 200px;
   overflow: hidden;
   background: var(--bg-page);
+}
+
+/* ---------- tabs for the open files ---------- */
+
+.file-tabs {
+  display: flex;
+  flex-shrink: 0;
+  height: 34px;
+  overflow: auto hidden;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--line);
+  scrollbar-width: none;
+  user-select: none;
+}
+
+.file-tabs[hidden] {
+  display: none;
+}
+
+.file-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  max-width: 220px;
+  padding: 0 6px 0 12px;
+  border-right: 1px solid var(--line);
+  color: var(--fg-dim);
+  font-size: 12.5px;
+  outline-offset: -2px;
+}
+
+.file-tab:hover {
+  color: var(--fg);
+}
+
+.file-tab.is-active {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.file-tab.is-active::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--accent);
+}
+
+.file-tab-name,
+.file-tab-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-tab-folder {
+  flex-shrink: 5;
+  color: var(--fg-faint);
+  font-size: 11px;
+}
+
+/* The dot gives way to the button that closes the tab. */
+.file-tab-dot {
+  position: absolute;
+  right: 12px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-dim);
+}
+
+.icon-btn.sm.file-tab-close {
+  width: 20px;
+  height: 20px;
+  opacity: 0;
+}
+
+.file-tab:is(:hover, :focus-within) .file-tab-close,
+.file-tab.is-active:not(.is-dirty) .file-tab-close {
+  opacity: 1;
+}
+
+.file-tab:is(:hover, :focus-within) .file-tab-dot {
+  display: none;
+}
+
+.file-tabs.is-single .file-tab-close {
+  visibility: hidden;
 }
 
 .pane-header {
@@ -1506,6 +1654,36 @@ body.sidebar-hidden .topbar {
   }
   .format-bar .tool-sep {
     margin: 0 2px;
+  }
+}
+
+.preview-pane {
+  container-type: inline-size;
+  position: relative;
+}
+
+/* What's left out of the preview's toolbar as it gets narrow. */
+@container (max-width: 540px) {
+  .preview-toolbar .pane-title {
+    display: none;
+  }
+}
+
+@container (max-width: 460px) {
+  .preview-toolbar :is(.preview-target, #btn-zoom-fit span) {
+    display: none;
+  }
+}
+
+@container (max-width: 380px) {
+  .preview-toolbar #btn-zoom-reset {
+    display: none;
+  }
+}
+
+@container (max-width: 330px) {
+  .preview-toolbar #btn-preview-find {
+    display: none;
   }
 }
 
@@ -1581,6 +1759,36 @@ body.sidebar-hidden .topbar {
   inset: 0 -4px;
 }
 
+/* The preview on the left of the text, or below it (see panes.js). */
+.split.preview-left {
+  flex-direction: row-reverse;
+}
+
+.split.preview-below {
+  flex-direction: column;
+}
+
+.split.preview-below .pane {
+  height: auto;
+  min-width: 0;
+  max-width: none;
+  min-height: 120px;
+}
+
+.split.preview-below .editor-pane {
+  max-height: calc(100% - 120px);
+}
+
+.split.preview-below .resizer {
+  width: auto;
+  height: 1px;
+  cursor: row-resize;
+}
+
+.split.preview-below .resizer::after {
+  inset: -4px 0;
+}
+
 .resizer:hover,
 .resizer.dragging {
   background: var(--accent);
@@ -1591,13 +1799,26 @@ body.sidebar-hidden .topbar {
   transition-delay: 0s;
 }
 
+/* The preview in its own window: that's all there is in it. */
+.is-preview-window {
+  display: flex;
+}
+.is-preview-window .preview-pane {
+  height: 100%;
+}
+.is-preview-window #btn-preview-window svg {
+  rotate: 180deg;
+}
+
 /* view modes */
 .split.view-editor #resizer,
 .split.view-editor .preview-pane {
   display: none;
 }
 .split.view-editor .editor-pane {
-  width: 100%;
+  flex-basis: 100%;
+  max-width: none;
+  max-height: none;
 }
 .split.view-preview #resizer,
 .split.view-preview .editor-pane {
@@ -1647,16 +1868,6 @@ body.sidebar-hidden .topbar {
   width: 100%;
   height: auto;
   user-select: none;
-}
-
-/* The hues stay what they are; the black is a little softer than the ink was. */
-.dark-pages .preview .page {
-  background: #0f0f0f;
-}
-
-.dark-pages .preview .page img,
-.dark-pages .project-thumb img {
-  filter: invert(0.94) hue-rotate(180deg);
 }
 
 /* Spreads: facing pages side by side, a little apart. Usually the first page
@@ -1751,6 +1962,7 @@ body.sidebar-hidden .topbar {
    --------------------------------------------------------------------- */
 
 .cm-editor {
+  --fold-icon: var(--chevron);
   height: 100%;
   background: var(--bg);
   font-family: var(--ed-font);
@@ -1761,6 +1973,7 @@ body.sidebar-hidden .topbar {
   font-family: inherit;
   line-height: var(--ed-line);
   font-variant-ligatures: var(--ed-ligatures);
+  font-weight: var(--ed-weight, 400);
 }
 
 .cm-editor.cm-focused {
@@ -1811,6 +2024,13 @@ body.sidebar-hidden .topbar {
 .cm-editor .cm-line.cm-term-line {
   padding-left: 1.6em;
   text-indent: -1.1em;
+}
+
+/* What's wrapped starts below the text of its line (see typst-language.js). */
+.cm-editor.cm-hangs .cm-line.cm-hang {
+  /* In a narrow pane there's still to be room for the text. */
+  padding-left: calc(6px + min(var(--hang) * 1ch, 30%));
+  text-indent: calc(-1 * min(var(--hang) * 1ch, 30%));
 }
 
 /* =====================================================================
@@ -1900,4 +2120,24 @@ body.sidebar-hidden .topbar {
 .cm-editor .tok-heading.tok-strong,
 .cm-editor .tok-heading.tok-emph {
   color: var(--syn-heading);
+}
+
+/* =====================================================================
+   Less motion, if the system is set to that
+   --------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
+  /* It's there for a moment, and doesn't fade. */
+  .sync-marker {
+    animation: none !important;
+  }
 }

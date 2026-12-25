@@ -1,7 +1,15 @@
-import { StreamLanguage, HighlightStyle, syntaxTree } from "@codemirror/language";
+import {
+  StreamLanguage,
+  StringStream,
+  HighlightStyle,
+  foldService,
+  indentService,
+  matchBrackets,
+  syntaxTree,
+} from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 import { ViewPlugin, Decoration } from "@codemirror/view";
-import { RangeSetBuilder } from "@codemirror/state";
+import { countColumn, RangeSetBuilder } from "@codemirror/state";
 
 // A mode-aware Typst tokenizer, modelled on the lexer in typst-syntax.
 //
@@ -492,9 +500,9 @@ function mathToken(stream, state) {
   const id = stream.match(MATH_IDENT);
   if (id) {
     // Single letters are variables, even before `(`: `f(x)`, `n(n+1)`.
-    if (id[0].length === 1 && !stream.match(/^\.\p{L}/u, false)) return "variable";
+    if (id[0].length === 1 && !stream.match(/^\.\p{L}/u, false)) return "variable.math";
     stream.match(/^(?:\.\p{L}[\p{L}\p{N}]*)+/u);
-    return stream.peek() === "(" ? "function" : "mathSymbol";
+    return stream.peek() === "(" ? "function.math" : "mathSymbol";
   }
   if (stream.match(/^\d+(?:\.\d+)?/)) return "number";
   if (stream.match(MATH_OPERATOR)) return "operator";
@@ -573,9 +581,12 @@ const typstStream = {
 
   languageData: {
     commentTokens: { line: "//", block: { open: "/*", close: "*/" } },
+    // Not `'`, which in prose is an apostrophe.
+    closeBrackets: { brackets: ["(", "[", "{", '"', "$"] },
   },
 
   tokenTable: {
+    math: (tag) => tag, // the same colors as in code; see modeAt
     headingMark: t.special(t.heading),
     heading: t.heading,
     listMark: t.list,
@@ -637,16 +648,28 @@ export const typstHighlightStyle = HighlightStyle.define([
   { tag: t.link, class: "tok-link" },
 ]);
 
-// Line decorations: scale heading lines and tag list lines for a hanging
-// indent. Markers stay visible. Lines are classified from the syntax tree, so
-// a `= ` inside a raw block or a code argument is never mistaken for a heading.
+// Line decorations: scale heading lines, tag list lines, and tell how far what's
+// wrapped of a line is to be indented. Markers stay visible. Lines are classified from
+// the syntax tree, so a `= ` inside a raw block or a code argument is never mistaken for
+// a heading.
 const headingLineDecos = [1, 2, 3, 4, 5, 6].map((n) => Decoration.line({ class: `cm-h${n}` }));
-const listLineDeco = Decoration.line({ class: "cm-list-line" });
-const termLineDeco = Decoration.line({ class: "cm-list-line cm-term-line" });
+const MOST_HANGING = 40; // columns, so that there's room for the text
+
+// Those of lines that aren't headings, by class and columns: there are only a few.
+const hangingDecos = new Map();
+
+function hangingDeco(kind, columns) {
+  const key = `${kind} ${columns}`;
+  if (!hangingDecos.has(key)) {
+    const attributes = { class: kind, style: `--hang: ${Math.min(columns, MOST_HANGING)}` };
+    hangingDecos.set(key, Decoration.line({ attributes }));
+  }
+  return hangingDecos.get(key);
+}
 
 function buildLineDecorations(view) {
   const builder = new RangeSetBuilder();
-  const { doc } = view.state;
+  const { doc, tabSize } = view.state;
   const tree = syntaxTree(view.state);
   for (const { from, to } of view.visibleRanges) {
     for (let pos = from; pos <= to; ) {
@@ -655,14 +678,21 @@ function buildLineDecorations(view) {
       if (indent < line.length) {
         const start = line.from + indent;
         const node = tree.resolveInner(start, 1);
-        if (node.from === start) {
-          if (node.name === "headingMark") {
-            const level = Math.min(node.to - node.from, 6);
-            builder.add(line.from, line.from, headingLineDecos[level - 1]);
-          } else if (node.name === "listMark") {
-            const term = line.text.charAt(indent) === "/";
-            builder.add(line.from, line.from, term ? termLineDeco : listLineDeco);
-          }
+        const mark = node.from === start ? node.name : "";
+        if (mark === "headingMark") {
+          const level = Math.min(node.to - node.from, 6);
+          builder.add(line.from, line.from, headingLineDecos[level - 1]);
+        } else {
+          const isItem = mark === "listMark";
+          // What an item says starts after its marker and the space there.
+          const marker = isItem ? /^\S+\s*/.exec(line.text.slice(indent))[0].length : 0;
+          const isTerm = isItem && line.text.charAt(indent) === "/";
+          const kind = isTerm ? "cm-list-line cm-term-line" : isItem ? "cm-list-line" : "";
+          const start = countColumn(line.text, tabSize, indent);
+          // Tabs go to stops that are counted from the text's edge, so that has to be one.
+          const beyond = line.text.slice(0, indent).includes("\t") ? marker % tabSize : 0;
+          const columns = start + marker - beyond;
+          if (columns) builder.add(line.from, line.from, hangingDeco(`cm-hang ${kind}`, columns));
         }
       }
       pos = line.to + 1;
@@ -677,13 +707,138 @@ export const typstWysiwygPlugin = ViewPlugin.fromClass(
       this.decorations = buildLineDecorations(view);
     }
     update(u) {
-      if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) {
+      const { startState: before, state } = u;
+      const isRead = syntaxTree(before) !== syntaxTree(state);
+      if (u.docChanged || u.viewportChanged || isRead || before.tabSize !== state.tabSize) {
         this.decorations = buildLineDecorations(u.view);
       }
     }
   },
   { decorations: (v) => v.decorations },
 );
+
+// CodeMirror calls "variable" and "property" by these names.
+const CODE_TOKENS = new Set([
+  ...["variableName", "propertyName", "function", "keyword", "constant", "punctuation"],
+]);
+
+/**
+ * What's being written just before `pos`: "code", "math", "string", "comment",
+ * "raw" or "markup", which is also the answer between two words of code.
+ */
+export function modeAt(state, pos) {
+  const { name, from, to } = syntaxTree(state).resolveInner(pos, -1);
+  if (name === "string") {
+    const closed = to === pos && to - from > 1 && state.sliceDoc(pos - 1, pos) === '"';
+    return closed ? "code" : "string";
+  }
+  if (name === "comment") return "comment";
+  if (name.startsWith("raw")) return "raw";
+  if (name === "mathSymbol" || name.endsWith(".math")) return "math";
+  return CODE_TOKENS.has(name) ? "code" : "markup";
+}
+
+/**
+ * The same for what would be written at `pos`, also where there's nothing yet:
+ * after `#let x = ` it's "code". It reads the document up to there, so it's for
+ * doing something once, not for every key.
+ */
+export function modeForInsert(state, pos) {
+  const reading = typstStream.startState();
+  const last = state.doc.lineAt(pos);
+  let kind = null;
+  const read = (text) => {
+    if (!text) return typstStream.blankLine(reading);
+    const stream = new StringStream(text, state.tabSize, 2);
+    while (!stream.eol()) {
+      stream.start = stream.pos;
+      kind = typstStream.token(stream, reading);
+    }
+  };
+  for (const line of state.doc.iterLines(1, last.number)) read(line);
+  read(`${state.sliceDoc(last.from, pos)}x`); // something that could be in any of them
+  if (kind === "comment" || kind === "string") return kind;
+  if (kind?.startsWith("raw")) return "raw";
+  return { m: "markup", c: "code", $: "math" }[top(reading).t];
+}
+
+/**
+ * The headings of a document (its lines) that aren't inside of anything, each
+ * `{ from, level }` with where its line starts. Reads all of it.
+ */
+export function topHeadings(lines) {
+  const reading = typstStream.startState();
+  const headings = [];
+  let from = 0;
+  for (const text of lines) {
+    if (!text) typstStream.blankLine(reading);
+    const mark = /^(\s*)(=+)(?=\s|$)/.exec(text);
+    const stream = new StringStream(text, 2, 2);
+    while (!stream.eol()) {
+      stream.start = stream.pos;
+      const kind = typstStream.token(stream, reading);
+      const starts = kind === "headingMark" && stream.start === mark?.[1].length;
+      if (starts && reading.stack.length === 1) headings.push({ from, level: mark[2].length });
+    }
+    from += text.length + 1;
+  }
+  return headings;
+}
+
+/** Whether what's at `pos` is defined somewhere: a name, a reference or an imported file. */
+export function isName(state, pos) {
+  const tree = syntaxTree(state);
+  return [-1, 1].some((side) => {
+    const { name, from, to } = tree.resolveInner(pos, side);
+    if (name === "string") return /^"(@|.*\.typ"$)/.test(state.sliceDoc(from, to));
+    return /^(variable|function|ref|mathSymbol)/.test(name);
+  });
+}
+
+/** The level of the heading that starts on `line`, or 0. */
+function headingLevel(state, line) {
+  const indent = /^\s*/.exec(line.text)[0].length;
+  const mark = /^=+(?=\s|$)/.exec(line.text.slice(indent))?.[0];
+  if (!mark) return 0;
+  const tree = syntaxTree(state);
+  if (tree.length < line.to) return mark.length; // not parsed this far yet
+  const node = tree.resolveInner(line.from + indent, 1);
+  return node.name === "headingMark" ? node.to - node.from : 0;
+}
+
+// What folds: a section, up to the next heading of its level or above, and a
+// bracket left open at the end of a line, up to the one that closes it.
+export const typstFolding = foldService.of((state, from, to) => {
+  const line = state.doc.lineAt(from);
+  const level = headingLevel(state, line);
+  if (level) {
+    let last = line;
+    for (let n = line.number + 1; n <= state.doc.lines; n++) {
+      const next = state.doc.line(n);
+      const other = headingLevel(state, next);
+      if (other && other <= level) break;
+      if (next.text.trim()) last = next;
+    }
+    return last.to > to ? { from: to, to: last.to } : null;
+  }
+  const open = /[([{]\s*$/.exec(line.text);
+  if (!open) return null;
+  const match = matchBrackets(state, line.from + open.index, 1, { maxScanDistance: 20000 });
+  if (!match?.matched || match.end.from <= to) return null;
+  return { from: line.from + open.index + 1, to: match.end.from };
+});
+
+/** After Enter behind an opening bracket of code, a line goes in one step. */
+export const typstIndent = indentService.of((context) => {
+  const { state, simulatedBreak: at } = context;
+  if (at == null) return undefined;
+  const line = state.doc.lineAt(at);
+  const before = line.text.slice(0, at - line.from).trimEnd();
+  if (!/[([{]$/.test(before)) return undefined;
+  const bracket = syntaxTree(state).resolveInner(line.from + before.length, -1);
+  if (bracket.name !== "punctuation") return undefined; // it's only text
+  return context.lineIndent(line.from, -1) + context.unit;
+});
 
 // Exposed for tests: run the tokenizer over a document without an editor.
 export const typstStreamSpec = typstStream;

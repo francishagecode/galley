@@ -2,7 +2,7 @@
 // electron/preload.cjs), or the Android app (see android/web/host.js).
 
 /** Whether this is the phone app, whose layout is its own (see src/mobile/). */
-export const isPhone = window.galley.platform === "android";
+export const isPhone = globalThis.window?.galley?.platform === "android"; // tests have no window
 
 /** Runs a main-process command; rejects with the error message on failure. */
 export const invoke = (command, args) => window.galley.invoke(command, args);
@@ -31,8 +31,9 @@ export const reveal = (path) => window.galley.reveal(path);
 export const paths = () => window.galley.paths();
 
 /**
- * Creates the folder `<parent>/<name>` holding `files` (relative path → text);
- * resolves to the folder. Rejects with a message if it already exists.
+ * Creates the folder `<parent>/<name>` holding `files` (relative path → text), or
+ * what the Typst Universe package named `template` starts projects with; resolves
+ * to the folder. Rejects with a message if it already exists.
  */
 export const createProject = (options) => window.galley.createProject(options);
 
@@ -49,6 +50,25 @@ export const projects = {
   /** Changes `pinned`, `entry` or `state` (merged). */
   update: (id, patch) => window.galley.projects("update", id, patch),
   remove: (id) => window.galley.projects("remove", id),
+  /** What the preview showed when it was last closed, or null (see electron/last-pages.js). */
+  lastPages: (id) => window.galley.projects("lastPages", id),
+  saveLastPages: (id, shown) => window.galley.projects("saveLastPages", id, shown),
+  /** Copies of text that isn't saved yet (see electron/unsaved.js), by its file. */
+  keepUnsaved: (path, text, about) => window.galley.projects("keepUnsaved", path, text, about),
+  dropUnsaved: (paths) => window.galley.projects("dropUnsaved", paths),
+  /** What was lost of the project before a crash, and letting go of it by `id`. */
+  lostText: (id) => window.galley.projects("lostText", id),
+  forgetLost: (ids) => window.galley.projects("forgetLost", ids),
+  /** When there are versions of a file from (see electron/history.js), and the text of one. */
+  versions: (path) => window.galley.projects("versions", path),
+  versionText: (path, at) => window.galley.projects("versionText", path, at),
+  /** Keeps `text`, which another program wrote over. */
+  keepReplaced: (path, text) => window.galley.projects("keepReplaced", path, text),
+  clearVersions: () => window.galley.projects("clearVersions"),
+  /** The user's own templates (see electron/templates.js), and making one of the open project. */
+  templates: () => window.galley.projects("templates"),
+  addTemplate: (options) => window.galley.projects("addTemplate", options),
+  removeTemplate: (id) => window.galley.projects("removeTemplate", id),
   /** Saves a page of the last compile as the project's thumbnail. */
   thumbnail: (id, pageHash) => window.galley.projects("thumbnail", id, pageHash),
 };
@@ -67,14 +87,29 @@ export const onOpenRequest = (callback) => window.galley.onOpenRequest(callback)
 
 /**
  * Calls back when the window is asked to close. Closing waits until
- * `closeWindow()` is called, so unsaved edits can be saved or asked about.
+ * `closeWindow()` is called, so unsaved edits can be saved or asked about, or
+ * `stayOpen()` says it won't.
  */
 export const onCloseRequested = (callback) => window.galley.onCloseRequested(callback);
 export const closeWindow = () => window.galley.closeWindow();
+export const stayOpen = () => window.galley.stayOpen();
+
+/** Scales the whole window; 1 is the normal size. */
+export const setWindowZoom = (factor) => window.galley.setZoom(factor);
+
+/**
+ * Spelling, by the dictionary that the `use_dictionary` command picks: those of
+ * `words` that are wrong, and what a wrong one might be.
+ */
+export const misspelled = (words) => window.galley.misspelled(words);
+export const spellings = (word) => window.galley.spellings(word);
+
+/** Opens a web or mail address outside Galley. */
+export const openExternal = (url) => window.open(url, "_blank", "noopener");
 
 // Pictures come from the app by URL; on the desktop that's from schemes of its
 // own (see electron/main.js).
-const pictures = window.galley.pictures ?? {
+const pictures = globalThis.window?.galley?.pictures ?? {
   page: (name) => `galley-page://localhost/${name}`,
   asset: (path, size, version) =>
     `galley-asset://localhost/thumb?path=${encodeURIComponent(path)}&size=${size}&v=${version}`,

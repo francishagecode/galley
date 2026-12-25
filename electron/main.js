@@ -4,6 +4,8 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
+  ClipboardItem,
   dialog,
   ipcMain,
   Menu,
@@ -11,6 +13,7 @@ import {
   protocol,
   safeStorage,
   screen,
+  session,
   shell,
 } from "electron";
 import { createHash } from "node:crypto";
@@ -30,9 +33,18 @@ import os from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { isImage } from "../host/assets.js";
+import { isImage, isInside } from "../host/assets.js";
 import { Backend } from "../host/backend.js";
 import { createProjectFolder } from "../host/projects.js";
+import { Dictionaries } from "./dictionaries.js";
+import { lookUpDoi } from "./doi.js";
+import { createFile, duplicateFile, readText, renamePath, writeText } from "./files.js";
+import { FileHistory } from "./history.js";
+import { LastPages } from "./last-pages.js";
+import { PackageIndex } from "./packages.js";
+import { print } from "./print.js";
+import { OwnTemplates } from "./templates.js";
+import { Unsaved } from "./unsaved.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(here, "../dist");
@@ -46,10 +58,150 @@ const { Engine } = createRequire(import.meta.url)("../native/galley.node");
 // Cheap to create: the engine starts its own threads, and font discovery runs
 // on them.
 const engine = isPrimary ? new Engine(`galley/${app.getVersion()}`) : null;
+const lastPages = isPrimary
+  ? new LastPages(path.join(app.getPath("userData"), "last-pages"))
+  : null;
+const unsaved = isPrimary ? new Unsaved(path.join(app.getPath("userData"), "unsaved")) : null;
+const ownTemplates = isPrimary
+  ? new OwnTemplates(path.join(app.getPath("userData"), "templates"))
+  : null;
+const fileHistory = isPrimary
+  ? new FileHistory(path.join(app.getPath("userData"), "history"))
+  : null;
 
 // Thumbnails of recent projects, and of the open project's images.
 const THUMB_SCHEME = "galley-thumb";
 const ASSET_SCHEME = "galley-asset";
+
+// --- What only the desktop does -----------------------------------------------
+
+let dictionaries; // once the app is ready
+
+/** `file`, resolved; throws unless it's in the open project. */
+function checkInProject(file) {
+  if (!backend.isOpenFile(file)) throw new Error("Only the open project's files can be changed.");
+  return path.resolve(file);
+}
+
+// Commands besides those in host/backend.js and the engine's own.
+const desktopCommands = {
+  read_file_text: ({ path }) => readText(path),
+  write_file_text: ({ path: file, content, keep }) => {
+    const name = path.resolve(file);
+    const keeping = {
+      before: () => fileHistory.before(name, content),
+      after: () => fileHistory.saved(name, content),
+    };
+    return writeText(file, content, keep ? keeping : {});
+  },
+  create_file: ({ path: file, content }) => createFile(checkInProject(file), content),
+  rename_path: async ({ from, to }) => {
+    const [before, after] = [checkInProject(from), checkInProject(to)];
+    await renamePath(before, after);
+    await fileHistory.moved(before, after).catch(() => {});
+  },
+  duplicate_file: ({ path: file }) => duplicateFile(checkInProject(file)),
+  export_document: async (args) => {
+    const result = JSON.parse(await engine.invoke("export_document", JSON.stringify(args)));
+    for (const file of result.files) exported.add(file);
+    return result;
+  },
+  // Opens an exported document in the program for it. Only those, so nothing else
+  // on the machine can be started from here: a bundle can have files of any kind,
+  // with whatever the project puts in them.
+  open_exported: async ({ path: file }) => {
+    if (!exported.has(file)) throw new Error("That file wasn't exported from here.");
+    if (!/\.(pdf|png|svg|html)$/i.test(file)) throw new Error("It isn't a document.");
+    const problem = await shell.openPath(file);
+    if (problem) throw new Error(problem);
+  },
+  print_document: async ({ name, request }) => {
+    const result = await asking(
+      print({
+        name,
+        parent: mainWindow,
+        write: (file) =>
+          engine.invoke("export_document", JSON.stringify({ ...request, path: file })),
+      }),
+    );
+    exported.add(result.file); // to open it instead
+    return result;
+  },
+  copy_page: async ({ image }) => {
+    const png = await engine.pagePng(image);
+    if (!png) throw new Error("The page isn't there any more.");
+    const type = "image/png";
+    await clipboard.write([new ClipboardItem({ [type]: new Blob([png], { type }) })]);
+  },
+  list_packages: async () => {
+    const list = await packages.list();
+    // The engine may be busy, downloading a package for one.
+    loadPackageIndex().catch(() => {});
+    return list;
+  },
+  template_thumbnail: (template) => packages.thumbnail(template),
+  use_dictionary: (options) => dictionaries.use(options),
+  look_up_doi: ({ doi }) => lookUpDoi(doi, (url, options) => net.fetch(url, options)),
+};
+
+// Methods of `galley:projects` besides those in host/backend.js.
+const desktopProjects = {
+  async remove(id) {
+    await backend.projectStore.remove(id);
+    await lastPages.remove(id);
+  },
+  /** What the preview showed when the project was last open, or null. */
+  lastPages: (id) => lastPages.load(id),
+  /** Copies of text that isn't saved (see unsaved.js), by its file. */
+  keepUnsaved: (file, text, about) => unsaved.keep(file, text, about),
+  dropUnsaved: (files) => unsaved.drop(files),
+  lostText: (id) => unsaved.lost(id),
+  forgetLost: (ids) => unsaved.forget(ids),
+  /** What files were before (see history.js). */
+  versions: (file) => fileHistory.versions(path.resolve(file)),
+  versionText: (file, at) => fileHistory.text(path.resolve(file), at),
+  keepReplaced: (file, text) => fileHistory.replaced(path.resolve(file), text),
+  clearVersions: () => fileHistory.clear(),
+  /** The user's own templates (see templates.js). */
+  templates: () => ownTemplates.list(),
+  addTemplate({ name, entry }) {
+    if (!backend.openRoot) throw new Error("There's no project open.");
+    const picture = backend.projectStore.thumbPath(
+      backend.projectStore.thumbName(backend.openRoot),
+    );
+    return ownTemplates.add({ root: backend.openRoot, name, entry, picture });
+  },
+  removeTemplate: (id) => ownTemplates.remove(id),
+  saveLastPages: (id, shown) => lastPages.save(id, shown, (name) => engine.pagePng(name)),
+};
+
+/** Files exported since Galley started. */
+const exported = new Set();
+
+// --- Packages ---------------------------------------------------------------
+
+const packages = new PackageIndex({
+  file: path.join(app.getPath("userData"), "packages.json"),
+  fetch: (url) => net.fetch(url),
+  typst: async () => JSON.parse(await engine.invoke("typst_version", "{}")),
+});
+
+/** Downloads the template of the package called `name`; resolves to where it is. */
+async function obtainTemplate(name) {
+  const known = (await packages.list()).find((it) => it.name === name && it.template);
+  if (!known) throw new Error(`There's no template called ${name}.`);
+  const spec = `@preview/${name}:${known.version}`;
+  const root = JSON.parse(await engine.invoke("obtain_package", JSON.stringify({ spec })));
+  const folder = path.join(root, known.template.path);
+  if (folder !== root && !isInside(folder, root)) throw new Error(`${name} has no template.`);
+  return { folder, entrypoint: known.template.entrypoint };
+}
+
+/** Has the engine suggest packages from the list downloaded last, if there's one. */
+async function loadPackageIndex() {
+  if ((await packages.age()) === Infinity) return;
+  await engine.invoke("set_package_index", JSON.stringify({ file: packages.file }));
+}
 
 // Everything that isn't about Electron is shared with the Android app.
 const backend = isPrimary
@@ -75,6 +227,8 @@ const backend = isPrimary
         encrypt: (text) => safeStorage.encryptString(text).toString("base64"),
         decrypt: (text) => safeStorage.decryptString(Buffer.from(text, "base64")),
       },
+      commands: desktopCommands,
+      projects: desktopProjects,
       trash: (file) => shell.trashItem(file),
       fetch: (url, options) => net.fetch(url, options),
       thumbUrl: (name, version) => `${THUMB_SCHEME}://localhost/${name}?v=${version}`,
@@ -213,7 +367,15 @@ function handle(channel, fn) {
 }
 
 handle("galley:invoke", (_event, command, args) => backend.invoke(command, args));
-handle("galley:create-project", (_event, options) => createProjectFolder(options));
+handle("galley:create-project", async (_event, options) => {
+  const { parent, name, files, template, own } = options;
+  if (!template && !own) return createProjectFolder({ parent, name, files });
+  const { folder, entrypoint } = own ? await ownTemplates.get(own) : await obtainTemplate(template);
+  const root = await createProjectFolder({ parent, name, from: folder });
+  await backend.projects("open", { kind: "folder", path: root });
+  if (entrypoint) await backend.projects("update", root, { entry: path.join(root, entrypoint) });
+  return root;
+});
 handle("galley:projects", (_event, method, ...args) => backend.projects(method, ...args));
 
 ipcMain.handle("galley:git", async (event, method, ...args) => {
@@ -253,43 +415,60 @@ ipcMain.on("galley:live", (event) => {
   port.start();
 });
 
+let questions = 0; // on screen now, so the window isn't to be closed
+
+/** Waits for what `dialog` is answered. */
+async function asking(dialog) {
+  questions++;
+  try {
+    return await dialog;
+  } finally {
+    questions--;
+  }
+}
+
 // A path, an array of paths with `multiple`, or null when cancelled.
 ipcMain.handle("galley:open", async (event, options = {}) => {
   const properties = [options.directory ? "openDirectory" : "openFile"];
   if (options.multiple) properties.push("multiSelections");
-  const { canceled, filePaths } = await dialog.showOpenDialog(
-    BrowserWindow.fromWebContents(event.sender),
-    {
+  const { canceled, filePaths } = await asking(
+    dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
       title: options.title,
       defaultPath: options.defaultPath,
       filters: options.filters,
       properties,
-    },
+    }),
   );
   if (canceled || filePaths.length === 0) return null;
   return options.multiple ? filePaths : filePaths[0];
 });
 
 ipcMain.handle("galley:save", async (event, options = {}) => {
-  const { canceled, filePath } = await dialog.showSaveDialog(
-    BrowserWindow.fromWebContents(event.sender),
-    { title: options.title, defaultPath: options.defaultPath, filters: options.filters },
+  const { canceled, filePath } = await asking(
+    dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: options.title,
+      defaultPath: options.defaultPath,
+      filters: options.filters,
+    }),
   );
   return canceled ? null : filePath;
 });
 
 // A question. With `confirm` and `cancel`, true when `confirm` is chosen; with
-// `buttons`, the index of the chosen one (the last one cancels).
+// `buttons`, the index of the chosen one (`cancelId`, or else the last, cancels).
 ipcMain.handle("galley:ask", async (event, options) => {
   const buttons = options.buttons ?? [options.confirm, options.cancel];
-  const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
-    type: options.type ?? "question",
-    message: options.message,
-    detail: options.detail,
-    buttons,
-    defaultId: 0,
-    cancelId: buttons.length - 1,
-  });
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const { response } = await asking(
+    dialog.showMessageBox(win, {
+      type: options.type ?? "question",
+      message: options.message,
+      detail: options.detail,
+      buttons,
+      defaultId: 0,
+      cancelId: options.cancelId ?? buttons.length - 1,
+    }),
+  );
   return options.buttons ? response : response === 0;
 });
 
@@ -298,15 +477,19 @@ ipcMain.handle("galley:reveal", (_event, target) => shell.showItemInFolder(targe
 ipcMain.handle("galley:close-window", (event) => {
   BrowserWindow.fromWebContents(event.sender)?.allowClose?.();
 });
+ipcMain.handle("galley:stay-open", (event) => {
+  BrowserWindow.fromWebContents(event.sender)?.stayOpen?.();
+});
 
 // Tints the window controls drawn over the title bar to match the theme.
 // Not every platform has an overlay to tint (macOS draws its own).
-ipcMain.on("galley:title-bar", (event, { color, symbolColor } = {}) => {
+ipcMain.on("galley:title-bar", (event, { color, symbolColor, zoom = 1 } = {}) => {
+  previewWindow?.webContents.setZoomFactor(zoom);
   try {
     BrowserWindow.fromWebContents(event.sender)?.setTitleBarOverlay({
       color,
       symbolColor,
-      height: 44,
+      height: Math.round(44 * zoom),
     });
   } catch {}
 });
@@ -445,7 +628,8 @@ ipcMain.handle("galley:watch", (event, root) => {
 function registerProtocols() {
   // Preview page images, rasterized by the engine on a worker thread.
   protocol.handle("galley-page", async (request) => {
-    const png = await engine.pagePng(decodeURIComponent(new URL(request.url).pathname.slice(1)));
+    const name = decodeURIComponent(new URL(request.url).pathname.slice(1));
+    const png = (await engine.pagePng(name)) ?? (await lastPages.image(name));
     if (!png) return new Response(null, { status: 404 });
     return new Response(png, {
       headers: { "content-type": "image/png", "cache-control": "max-age=31536000, immutable" },
@@ -495,11 +679,15 @@ function registerProtocols() {
 
 // --- Window -----------------------------------------------------------------
 
-const stateFile = path.join(app.getPath("userData"), "window-state.json");
+// Where the windows were, each in a file of its own.
+const stateFile = (name) => path.join(app.getPath("userData"), `${name}.json`);
+const MAIN_STATE = "window-state";
+const PREVIEW_STATE = "preview-window-state";
 
-function loadWindowState() {
+/** Where a window was last; null if that isn't known. */
+function loadWindowState(name) {
   try {
-    const state = JSON.parse(readFileSync(stateFile, "utf8"));
+    const state = JSON.parse(readFileSync(stateFile(name), "utf8"));
     // Drop the saved position if that part of the desktop no longer exists.
     const visible = screen
       .getAllDisplays()
@@ -509,22 +697,25 @@ function loadWindowState() {
       );
     return visible ? state : { width: state.width, height: state.height };
   } catch {
-    return { width: 1280, height: 820 };
+    return null;
   }
 }
 
-function saveWindowState(win) {
+function saveWindowState(win, name) {
   const bounds = win.getNormalBounds();
   try {
-    writeFileSync(stateFile, JSON.stringify({ ...bounds, maximized: win.isMaximized() }));
+    writeFileSync(stateFile(name), JSON.stringify({ ...bounds, maximized: win.isMaximized() }));
   } catch {
     // Not worth interrupting quit over.
   }
 }
 
+let mainWindow = null;
+let previewWindow = null; // the preview's own, while it has one
+
 function createWindow() {
-  const state = loadWindowState();
-  const win = new BrowserWindow({
+  const state = loadWindowState(MAIN_STATE) ?? { width: 1280, height: 820 };
+  const win = (mainWindow = new BrowserWindow({
     x: state.x,
     y: state.y,
     width: state.width,
@@ -542,32 +733,45 @@ function createWindow() {
     icon: process.platform === "linux" ? path.join(here, "../build/icon.png") : undefined,
     webPreferences: {
       preload: path.join(here, "preload.cjs"),
-      // Typst source isn't prose, and Chromium would otherwise download
-      // Hunspell dictionaries on Linux.
-      spellcheck: false,
+      // For src/spelling.js to ask about words. Chromium itself marks none in
+      // the editor, and has no dictionary until one is wanted.
+      spellcheck: true,
     },
-  });
+  }));
   if (state.maximized) win.maximize();
   win.once("ready-to-show", () => win.show());
 
   // Closing asks the page first, so it can save (or ask about) unsaved
-  // edits; it answers with galley:close-window. If it doesn't answer (a hung
-  // or broken page), closing again after a moment goes through.
+  // edits; it answers with galley:close-window, or galley:stay-open. If it
+  // doesn't answer (a hung or broken page), closing again after a moment goes
+  // through, except while there's a question to answer.
   let closeAllowed = false;
   let closeAskedAt = 0;
   win.on("close", (event) => {
-    saveWindowState(win);
+    saveWindowState(win, MAIN_STATE);
     const contents = win.webContents;
     if (closeAllowed || contents.isDestroyed() || contents.isCrashed()) return;
-    if (closeAskedAt && Date.now() - closeAskedAt > 3000) return;
+    if (!questions && closeAskedAt && Date.now() - closeAskedAt > 3000) return;
     event.preventDefault();
-    closeAskedAt = Date.now();
+    if (questions) return;
+    closeAskedAt ||= Date.now();
     contents.send("galley:close-requested");
   });
+  win.stayOpen = () => (closeAskedAt = 0);
   win.allowClose = () => {
     closeAllowed = true;
     win.close();
   };
+  // The page crashed, perhaps out of memory. A new one opens the project again,
+  // with what wasn't saved (see unsaved.js), unless it crashes right away.
+  let crashedAt = 0;
+  win.webContents.on("render-process-gone", (_event, { reason }) => {
+    if (reason === "clean-exit" || Date.now() - crashedAt < 10_000) return;
+    console.error("the window's page is gone:", reason);
+    crashedAt = Date.now();
+    win.webContents.reload();
+  });
+
   // A reload starts the handshake over.
   win.webContents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) closeAskedAt = 0;
@@ -575,10 +779,12 @@ function createWindow() {
 
   // Links open in the browser; the window itself never navigates away (e.g. to
   // a file dropped onto it), though reloading is fine.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) shell.openExternal(url);
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url === "about:blank" && frameName === "galley-preview") return previewWindowOptions(win);
+    if (/^(https?|mailto):/.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
+  win.webContents.on("did-create-window", (preview) => watchPreviewWindow(preview, win));
   win.webContents.on("will-navigate", (event) => {
     if (event.url !== win.webContents.getURL()) event.preventDefault();
   });
@@ -609,9 +815,67 @@ function createWindow() {
   return win;
 }
 
+/**
+ * How the preview's own window opens (see src/pop-out.js): where it was, or on
+ * another screen if there's one.
+ */
+function previewWindowOptions(win) {
+  let state = loadWindowState(PREVIEW_STATE);
+  if (state?.x === undefined) {
+    const used = screen.getDisplayMatching(win.getBounds());
+    const other = screen.getAllDisplays().find(({ id }) => id !== used.id);
+    const { x, y, width, height } = other?.workArea ?? {};
+    state = { width: 900, height: 820, ...(other && { x, y, width, height }) };
+  }
+  return {
+    action: "allow",
+    overrideBrowserWindowOptions: {
+      ...{ x: state.x, y: state.y, width: state.width, height: state.height },
+      ...{ minWidth: 360, minHeight: 300 },
+      title: "Preview",
+      backgroundColor: "#0b0c0e",
+      icon: process.platform === "linux" ? path.join(here, "../build/icon.png") : undefined,
+    },
+  };
+}
+
+function watchPreviewWindow(preview, win) {
+  previewWindow = preview;
+  if (loadWindowState(PREVIEW_STATE)?.maximized) preview.maximize();
+  // Loading, even nothing, sets the zoom back.
+  preview.webContents.on("did-finish-load", () => {
+    preview.webContents.setZoomFactor(win.webContents.getZoomFactor());
+  });
+  // It has the main window's page to thank for all that's in it.
+  preview.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  preview.webContents.on("will-navigate", (event) => event.preventDefault());
+  const close = () => {
+    if (preview.isDestroyed()) return;
+    saveWindowState(preview, PREVIEW_STATE); // which destroying it doesn't
+    preview.destroy();
+  };
+  win.on("closed", close);
+  const reloaded = ({ isMainFrame, isSameDocument }) => isMainFrame && !isSameDocument && close();
+  win.webContents.on("did-start-navigation", reloaded);
+  preview.on("close", (event) => {
+    saveWindowState(preview, PREVIEW_STATE);
+    // Quitting closes every window. This one stays until the main one is closed,
+    // so that it's there again next time.
+    if (Date.now() - quitAt < 1000 && !win.isDestroyed()) event.preventDefault();
+  });
+  preview.on("closed", () => {
+    previewWindow = null;
+    win.off("closed", close);
+    if (!win.isDestroyed()) win.webContents.off("did-start-navigation", reloaded);
+  });
+}
+
+let quitAt = 0;
+app.on("before-quit", () => (quitAt = Date.now()));
+
 app.on("second-instance", (_event, argv, workingDirectory) => {
-  const [win] = BrowserWindow.getAllWindows();
-  if (!win) return;
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
   if (win.isMinimized()) win.restore();
   win.focus();
   const target = launchTarget(argv, workingDirectory);
@@ -620,6 +884,17 @@ app.on("second-instance", (_event, argv, workingDirectory) => {
 
 app.on("window-all-closed", () => app.quit());
 app.on("will-quit", () => backend?.projectStore.flush());
+
+/**
+ * Starts on the project that's going to open while the window is still loading,
+ * so Typst has read and compiled it by the time the page asks.
+ */
+async function compileAhead() {
+  const id = launchTarget(process.argv, process.cwd())?.root ?? backend.projectStore.session()?.id;
+  const { request } = (id && (await lastPages.load(id))) || {};
+  // Session 0 comes before all of the page's own, which start from 1.
+  if (request) await engine.invoke("compile_typst", JSON.stringify({ ...request, session: 0 }));
+}
 
 app.whenReady().then(() => {
   if (!isPrimary) return;
@@ -631,6 +906,15 @@ app.whenReady().then(() => {
       : null,
   );
   registerProtocols();
+  // Before the window is there, so nothing is downloaded for it.
+  dictionaries = new Dictionaries(session.defaultSession, () => app.getPreferredSystemLanguages());
   createWindow();
-  setTimeout(() => pruneThumbnailCache().catch(() => {}), 15000);
+  compileAhead().catch(() => {});
+  setTimeout(() => {
+    pruneThumbnailCache().catch(() => {});
+    lastPages.prune().catch(() => {});
+    unsaved.prune().catch(() => {});
+    fileHistory.prune().catch(() => {});
+    loadPackageIndex().catch(() => {});
+  }, 15000);
 });

@@ -1,4 +1,10 @@
 import { snippetCompletion } from "@codemirror/autocomplete";
+import { modeAt } from "./typst-language.js";
+import { fuzzyScore } from "./ui.js";
+
+// What can be written at the cursor. The engine knows best (see language.js):
+// the document's own functions, its labels, a function's parameters. The lists
+// here are what's offered when it's busy, and the snippets for common things.
 
 // Functions/elements invoked with `#name(...)` or `#name[...]` in markup,
 // and as bare `name(...)` in code blocks.
@@ -291,93 +297,165 @@ const MATH_SNIPPETS = [
 ];
 
 // Compile completion option arrays once.
-const FUNCTION_OPTIONS = FUNCTIONS.map(([label, template, detail]) =>
-  snippetCompletion("#" + template, {
-    label: "#" + label,
-    detail,
-    type: "function",
-  }),
-);
+const snippets = (rows) =>
+  rows.map(([label, template, detail]) =>
+    snippetCompletion(template, { label, detail, type: "function" }),
+  );
+const FUNCTION_OPTIONS = snippets(FUNCTIONS);
+/** The names of Typst's functions, or most of them. */
+export const FUNCTION_NAMES = FUNCTIONS.map(([label]) => label);
+const MATH_SNIPPET_OPTIONS = snippets(MATH_SNIPPETS);
+const MATH_SNIPPET_NAMES = new Set(MATH_SNIPPETS.map(([label]) => label));
+const MATH_OPTIONS = [
+  ...MATH_SNIPPET_OPTIONS,
+  ...MATH_SYMBOLS.filter((s) => !MATH_SNIPPET_NAMES.has(s)).map((label) => ({
+    label,
+    type: "constant",
+  })),
+];
 
-// Same options but without the leading `#`, for use inside `#{...}` code mode.
-const FUNCTION_OPTIONS_BARE = FUNCTIONS.map(([label, template, detail]) =>
-  snippetCompletion(template, { label, detail, type: "function" }),
-);
+const WORD = /[\p{L}_][\p{L}\p{N}_-]*$/u;
+const MATH_WORD = /\p{L}[\p{L}\p{N}]*(?:\.[\p{L}\p{N}]*)*$/u;
 
-const MATH_SYMBOL_OPTIONS = MATH_SYMBOLS.map((s) => ({
-  label: s,
-  type: "constant",
-}));
+/**
+ * What the text before `pos` is the start of, to tell what could complete it:
+ * `{ kind, from }`, or null where nothing completes while typing. The kinds:
+ *
+ *   function  a name after `#`, or in code
+ *   math      a name in math
+ *   field     what follows a dot, in code or math
+ *   ref       a label after `@`
+ *   string    text in quotes in code: a path, a package or a font, say
+ *   any       somewhere else, when completions were asked for
+ */
+export function completionPlace(state, pos, explicit = false) {
+  const line = state.doc.lineAt(pos);
+  const before = line.text.slice(0, pos - line.from);
+  const mode = modeAt(state, pos);
 
-const MATH_SNIPPET_OPTIONS = MATH_SNIPPETS.map(([label, template, detail]) =>
-  snippetCompletion(template, { label, detail, type: "function" }),
-);
-
-const MATH_OPTIONS = [...MATH_SNIPPET_OPTIONS, ...MATH_SYMBOL_OPTIONS];
-
-// Determine whether the cursor sits inside `$...$` math by counting
-// unescaped dollar signs from the start of the document to the cursor.
-function inMath(state, pos) {
-  const text = state.doc.sliceString(0, pos);
-  let count = 0;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text.charCodeAt(i);
-    if (ch === 92 /* \ */) {
-      i++; // skip next char
-      continue;
-    }
-    if (ch === 36 /* $ */) count++;
+  if (mode === "comment" || mode === "raw") return null;
+  if (mode === "string") {
+    const quote = before.lastIndexOf('"');
+    return quote < 0 ? null : { kind: "string", from: line.from + quote };
   }
-  return count % 2 === 1;
+  const ref = /@[\p{L}\p{N}_:.-]*$/u.exec(before);
+  if (ref && mode !== "code") return { kind: "ref", from: line.from + ref.index + 1 };
+
+  const word = (mode === "math" ? MATH_WORD : WORD).exec(before);
+  const from = line.from + (word ? word.index : before.length);
+  const prior = before.charAt(from - line.from - 1);
+  if (prior === "#") {
+    return word || explicit ? { kind: "function", from } : null;
+  }
+  if (mode === "markup") return explicit ? { kind: "any", from } : null;
+  if (prior === "." && !/\d\.$/.test(before)) return { kind: "field", from };
+  if (mode === "math") return word || explicit ? { kind: "math", from } : null;
+  return word ? { kind: "function", from } : explicit ? { kind: "any", from } : null;
 }
 
-export function typstCompletions(context) {
-  const { state, pos } = context;
-  const math = inMath(state, pos);
+const VALID = {
+  function: /^[\p{L}\p{N}_-]*$/u,
+  field: /^[\p{L}\p{N}_-]*$/u,
+  math: /^[\p{L}\p{N}.]*$/u,
+  ref: /^[\p{L}\p{N}_:.-]*$/u,
+  string: /^"[^"]*$/,
+};
 
-  if (math) {
-    const word = context.matchBefore(/[A-Za-z][A-Za-z0-9.]*/);
-    if (!word) return null;
-    if (word.from === word.to && !context.explicit) return null;
-    return {
-      from: word.from,
-      options: MATH_OPTIONS,
-      validFor: /^[A-Za-z][A-Za-z0-9.]*$/,
-    };
-  }
+/** The completions known without asking the engine, for a `completionPlace`. */
+export function knownCompletions(place) {
+  const options =
+    place.kind === "math" ? MATH_OPTIONS : place.kind === "function" ? FUNCTION_OPTIONS : null;
+  return options && { from: place.from, options, validFor: VALID[place.kind] };
+}
 
-  // Markup mode: completions triggered by `#`.
-  const hashWord = context.matchBefore(/#[A-Za-z][A-Za-z0-9.]*/);
-  if (hashWord) {
-    return {
-      from: hashWord.from,
-      options: FUNCTION_OPTIONS,
-      validFor: /^#[A-Za-z][A-Za-z0-9.]*$/,
-    };
-  }
+const TYPES = {
+  syntax: "keyword",
+  func: "function",
+  param: "property",
+  path: "text",
+  package: "namespace",
+  font: "text",
+  symbol: "constant",
+};
 
-  // Bare `#` — explicitly triggered, show full list.
-  const hash = context.matchBefore(/#/);
-  if (hash && context.explicit) {
-    return {
-      from: hash.from,
-      options: FUNCTION_OPTIONS,
-      validFor: /^#[A-Za-z][A-Za-z0-9.]*$/,
-    };
-  }
-
-  // Explicit invocation with no prefix: still offer the function list
-  // (so Ctrl-Space anywhere in markup is useful).
-  if (context.explicit) {
-    const word = context.matchBefore(/[A-Za-z][A-Za-z0-9.]*/);
-    if (word) {
-      return {
-        from: word.from,
-        options: FUNCTION_OPTIONS_BARE,
-        validFor: /^[A-Za-z][A-Za-z0-9.]*$/,
-      };
+/**
+ * The engine's completions (see `complete` in engine/src/ide.rs) as CodeMirror
+ * wants them. Where there's a snippet above for the same thing, that's what is
+ * inserted, since it has the arguments one usually wants.
+ */
+export function engineCompletions({ from, options }, place) {
+  if (!options.length) return null;
+  const known = new Map((knownCompletions(place)?.options ?? []).map((o) => [o.label, o]));
+  const seen = new Set();
+  const list = [];
+  for (const { kind, label, apply, detail, symbol } of options) {
+    if (seen.has(label)) continue;
+    seen.add(label);
+    const same = from === place.from && kind === "func" ? known.get(label) : null;
+    const type = TYPES[kind] ?? kind;
+    if (same?.apply) {
+      list.push({ ...same, type, info: detail ?? undefined });
+      continue;
     }
+    // A sentence goes beside the list; a value or a symbol fits in it.
+    const sentence = kind === "syntax" || kind === "func" || kind === "type" || kind === "param";
+    const option = {
+      label,
+      type,
+      detail: symbol ?? (sentence ? undefined : (detail ?? undefined)),
+      info: sentence ? (detail ?? undefined) : undefined,
+      // Names in the document come before general syntax.
+      boost: kind === "syntax" ? -1 : 0,
+    };
+    list.push(apply == null ? option : snippetCompletion(apply, option));
   }
+  if (place.kind === "math") {
+    // The engine lists what's after the last dot; whole names only fit if
+    // there's none yet.
+    if (from === place.from) for (const o of known.values()) if (!seen.has(o.label)) list.push(o);
+    return { from, options: list, validFor: VALID.field };
+  }
+  if (place.kind === "ref") return labelCompletions(from, list, place.typed ?? "");
+  return { from, options: list, validFor: VALID[place.kind] };
+}
 
-  return null;
+/** Labels are found by what they're on, or a source's title, as well. */
+function labelCompletions(from, all, typed) {
+  const filtered = (typed) => ({
+    from,
+    options: matchingLabels(all, typed),
+    filter: false,
+    getMatch: ({ label }) => {
+      const at = label.toLowerCase().indexOf(typed.toLowerCase());
+      return typed && at >= 0 ? [at, at + typed.length] : [];
+    },
+    update(_current, start, end, { state }) {
+      const typed = state.sliceDoc(start, end);
+      return VALID.ref.test(typed) ? { ...filtered(typed), from: start } : null;
+    },
+  });
+  return filtered(typed);
+}
+
+/**
+ * The `options` that fit what's typed, best first: labels that start with it,
+ * have a part that does, or have it somewhere; then those whose text has words
+ * that start with its parts; and labels with its letters in that order.
+ */
+export function matchingLabels(options, typed) {
+  if (!typed) return options;
+  const query = typed.toLowerCase();
+  const parts = query.split(/[_:.-]+/).filter(Boolean);
+  const rank = ({ label, detail }) => {
+    const name = label.toLowerCase();
+    if (name.startsWith(query)) return 0;
+    const at = name.indexOf(query);
+    if (at > 0) return /[_:.-]/.test(name[at - 1]) ? 1 : 2;
+    const words = detail?.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    if (parts.length && parts.every((part) => words.some((word) => word.startsWith(part))))
+      return 3;
+    return fuzzyScore(query, name) >= 0 ? 4 : Infinity;
+  };
+  const ranked = options.map((option) => [rank(option), option]).filter(([r]) => r < Infinity);
+  return ranked.sort(([a], [b]) => a - b).map(([, option]) => option);
 }

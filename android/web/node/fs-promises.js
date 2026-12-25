@@ -47,3 +47,10 @@ export const rm = (path, { recursive = false, force = false } = {}) =>
 export const rename = (path, to) => call("files.rename", { path, to });
 export const copyFile = (path, to, mode = 0) =>
   call("files.copy", { path, to, new: Boolean(mode & 1) });
+
+// For projects made from a template's folder, which there aren't here (yet).
+const notHere = async () => {
+  throw new Error("Projects can't be made from a template's folder here.");
+};
+export const cp = notHere;
+export const lstat = notHere;

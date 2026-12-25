@@ -3,6 +3,7 @@
 // Shown at launch when nothing was open, and on top of the open project when
 // asked for, with a way back to it.
 
+import { pickPackage } from "./insert.js";
 import { ask, createProject, git, invoke, isPhone, open, paths, projects, reveal } from "./platform.js"; // prettier-ignore
 import { check, h } from "./dom.js";
 import { TEMPLATES } from "./templates.js";
@@ -40,35 +41,33 @@ const ACTIONS = [
     id: "home-new",
     title: "New project",
     detail: "From a template",
-    keys: "Ctrl N",
+    command: "file.newProject",
     icon: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
   },
   {
     id: "home-open-folder",
     title: "Open folder",
     detail: "A project on disk",
-    keys: "Ctrl Shift O",
+    command: "file.openFolder",
     icon: ICONS.folder,
   },
   {
     id: "home-open-file",
     title: "Open file",
     detail: "A single .typ file",
-    keys: "Ctrl O",
+    command: "file.open",
     icon: ICONS.file,
   },
   {
     id: "home-clone",
     title: "Clone",
     detail: "A Git repository",
-    keys: "",
     icon: '<svg viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
   },
   {
     id: "home-scratch",
     title: "Scratch document",
     detail: "Try something out",
-    keys: "",
     icon: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>',
   },
 ];
@@ -94,7 +93,7 @@ function buildHome() {
           <button id="${a.id}" class="home-action">
             <span class="home-action-icon">${a.icon}</span>
             <span class="home-action-text"><b>${a.title}</b><small>${a.detail}</small></span>
-            ${a.keys ? `<kbd>${a.keys}</kbd>` : ""}
+            ${a.command ? `<kbd data-shortcut="${a.command}"></kbd>` : ""}
           </button>`,
         ).join("")}
       </div>
@@ -520,6 +519,90 @@ export function createHome({
       grid.appendChild(b);
     }
 
+    // The user's own, with a menu to let go of one.
+    projects.templates().then((own) => {
+      for (const { id, name, picture } of own) {
+        const card = h(
+          "button",
+          {
+            type: "button",
+            class: "template-card is-own",
+            role: "radio",
+            "aria-checked": "false",
+            "data-id": id,
+            title: name,
+            on: {
+              click: () => choose({ id, name, own: id }),
+              dblclick: () => dialog.requestSubmit(),
+              contextmenu: (e) =>
+                showContextMenu(e, [{ label: "Delete Template…", action: () => letGo(id, name) }]),
+            },
+          },
+          h("span", { class: "template-art" }, picture && h("img", { src: picture, alt: "" })),
+          h("span", { class: "template-label" }, name),
+          h("span", { class: "template-desc" }, "Your template"),
+        );
+        universe.before(card);
+      }
+    }, console.warn);
+
+    async function letGo(id, name) {
+      const sure = await ask({
+        message: `Delete the template "${name}"?`,
+        detail: "Projects that were made from it stay as they are.",
+        confirm: "Delete",
+      });
+      if (!sure) return;
+      await projects.removeTemplate(id);
+      grid.querySelector(`[data-id="${id}"]`)?.remove();
+      if (template.id === id) choose(TEMPLATES[0]);
+    }
+
+    // One of the templates that come with packages: this card says which.
+    const universe = h("button", {
+      type: "button",
+      class: "template-card is-wide",
+      role: "radio",
+      "data-id": "universe",
+      on: { click: chooseFromUniverse },
+    });
+    grid.append(universe);
+
+    function describeUniverse(it, picture) {
+      universe.replaceChildren(
+        h("span", { class: "template-art" }, picture && h("img", { src: picture, alt: "" })),
+        h(
+          "span",
+          { class: "template-text" },
+          h("span", { class: "template-label" }, it?.name ?? "From Typst Universe…"),
+          h(
+            "span",
+            { class: "template-desc" },
+            it?.description ?? "Templates for journals, theses, slides and more, made by others",
+          ),
+        ),
+      );
+    }
+    describeUniverse(null);
+
+    async function chooseFromUniverse() {
+      errorEl.hidden = true;
+      try {
+        const packages = (await invoke("list_packages")).filter((it) => it.template);
+        const chosen = await pickPackage(packages, "Start from a template of Typst Universe…");
+        if (!chosen) return;
+        const { name, version, description } = chosen;
+        choose({ id: "universe", name, package: name });
+        describeUniverse({ name, description });
+        nameEl.focus();
+        const picture = await invoke("template_thumbnail", { name, version });
+        if (picture && template.package === name) describeUniverse({ name, description }, picture);
+      } catch (e) {
+        errorEl.textContent = e.message ?? String(e);
+        errorEl.hidden = false;
+      }
+    }
+
     function choose(t) {
       template = t;
       for (const b of grid.children) {
@@ -547,7 +630,8 @@ export function createHome({
       document.removeEventListener("keydown", onKey, true);
     }
     function onKey(e) {
-      if (e.key === "Escape") {
+      // Unless it's for the list of templates over it.
+      if (e.key === "Escape" && !document.querySelector(".quickpick")) {
         e.preventDefault();
         close();
       }
@@ -577,8 +661,15 @@ export function createHome({
       e.preventDefault();
       const submit = dialog.querySelector("[type=submit]");
       submit.disabled = true;
+      if (template.package) submit.textContent = "Downloading…";
       try {
-        const root = await createProject({ parent, name: nameEl.value, files: template.files });
+        const root = await createProject({
+          parent,
+          name: nameEl.value,
+          files: template.files,
+          template: template.package,
+          own: template.own,
+        });
         if (!gitRow.hidden && track.input.checked) await startTracking(root, media.value);
         try {
           localStorage.setItem(PARENT_KEY, parent);
@@ -589,6 +680,7 @@ export function createHome({
         errorEl.textContent = String(err);
         errorEl.hidden = false;
         submit.disabled = false;
+        submit.textContent = "Create";
         nameEl.focus();
       }
     });

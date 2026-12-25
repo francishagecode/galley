@@ -38,8 +38,20 @@ export class Backend {
    * - `fetch`: the web's.
    * - `thumbUrl`, `onOpened`: see projects.js.
    * - `onGitProgress({ label, percent })`: how a clone, fetch or push is getting on.
+   * - `commands`, `projects`: what the shell can do besides, or in its own way.
    */
-  constructor({ dataDir, engine, vault, trash, fetch, thumbUrl, onOpened, onGitProgress }) {
+  constructor({
+    dataDir,
+    engine,
+    vault,
+    trash,
+    fetch,
+    thumbUrl,
+    onOpened,
+    onGitProgress,
+    commands = {},
+    projects = {},
+  }) {
     this.engine = engine;
     this.trash = trash;
     this.projectStore = new ProjectStore(dataDir, { thumbUrl, onOpened });
@@ -68,7 +80,9 @@ export class Backend {
         }
         return this.trash(file);
       },
+      ...commands,
     };
+    this.projectMethods = projects;
   }
 
   /** Whether `file` is in the open project. */
@@ -119,6 +133,7 @@ export class Backend {
         this.engine.writePage(`${pageHash}-${THUMB_WIDTH}.png`, file),
       );
     }
+    if (Object.hasOwn(this.projectMethods, method)) return this.projectMethods[method](...args);
     if (!PROJECT_METHODS.has(method)) throw new Error(`unknown method: ${method}`);
     return this.projectStore[method](...args);
   }

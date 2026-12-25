@@ -1285,7 +1285,7 @@ fn join_len(base: &str, value: f64, unit: Unit) -> String {
 // Pages.
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Rect {
+pub struct Rect {
     pub x0: f64,
     pub y0: f64,
     pub x1: f64,

@@ -441,6 +441,90 @@
   box-shadow: 0 0 0 1px rgb(127 127 127 / 25%);
 }
 
+/* ---------- shortcuts ---------- */
+
+.settings-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.settings-filter {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--r-lg);
+  outline: none;
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+}
+
+.settings-filter:focus {
+  border-color: var(--accent);
+}
+
+.settings-filter::placeholder {
+  color: var(--fg-faint);
+}
+
+.settings-note {
+  min-height: 18px;
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--fg-dim);
+}
+
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.settings-row.is-compact {
+  padding-block: 7px;
+}
+
+.shortcut {
+  min-width: 72px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--r-md);
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.shortcut:hover {
+  border-color: var(--line-strong);
+  background: var(--hover);
+}
+
+.shortcut.is-empty {
+  border-color: transparent;
+  background: transparent;
+  color: var(--fg-faint);
+}
+
+.shortcut.is-empty:hover {
+  border-color: var(--field-line);
+  color: var(--fg);
+}
+
+.shortcut.is-recording {
+  border-color: var(--accent);
+  background: var(--accent-2);
+  color: var(--accent-text);
+}
+
 /* A narrow window keeps the sections as icons. */
 @media (width < 768px) {
   .settings {
@@ -455,4 +539,193 @@
   .settings-nav .nav-label {
     display: none;
   }
+}
+
+/* ---------- search over the pages ---------- */
+
+.settings-nav > .settings-filter {
+  flex: none;
+  margin: 2px 0 8px;
+}
+
+.settings-row[hidden],
+.settings-section[hidden] {
+  display: none;
+}
+
+.settings-scroll.is-search .settings-page {
+  padding-block: 20px 4px;
+}
+
+.settings-scroll.is-search :is(.settings-tools, .settings-list + .settings-note) {
+  display: none;
+}
+
+/* The rule between rows, when the one above it isn't shown. */
+.settings-row[hidden] + .settings-row:not([hidden]) {
+  border-top-color: transparent;
+}
+
+.settings-row:not([hidden]) ~ .settings-row[hidden] + .settings-row:not([hidden]) {
+  border-top-color: var(--line-soft);
+}
+
+/* ---------- fields and lists ---------- */
+
+.settings-input {
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--r-md);
+  outline: none;
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.settings-input:focus {
+  border-color: var(--accent);
+}
+
+.settings-input::placeholder {
+  color: var(--fg-faint);
+}
+
+.settings-font {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-font .settings-input {
+  width: 180px;
+}
+
+.settings-font .settings-input[hidden] {
+  display: none;
+}
+
+.settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.settings-lead {
+  margin: -6px 0 10px;
+  padding: 0 17px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg-dim);
+}
+
+.settings-pair {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.settings-pair .settings-input {
+  flex: 2;
+}
+
+.settings-pair .settings-input:first-child {
+  flex: 1;
+}
+
+.settings-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-snippet {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.settings-input.is-name {
+  width: 100%;
+}
+
+.settings-input.is-text {
+  height: auto;
+  padding: 6px 10px;
+  font-family: var(--ed-font);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.settings-problem {
+  display: block;
+  margin-top: 5px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--fg-faint);
+}
+
+.settings-input.is-number {
+  width: 120px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- the user's words ---------- */
+
+.settings-input.is-words {
+  width: 260px;
+  min-height: 52px;
+  padding: 6px 9px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.color-field {
+  width: 40px;
+  height: 26px;
+  padding: 2px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--r-md);
+  background: var(--field);
+  cursor: pointer;
+}
+
+.color-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px 16px;
+}
+
+.color-own {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.color-field:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.color-field::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.color-field::-webkit-color-swatch {
+  border: 0;
+  border-radius: 3px;
 }

@@ -1,9 +1,21 @@
 // What the phone starts with where that differs from the desktop (see
-// DEFAULT_SETTINGS in main.js), and the settings only it has.
+// DEFAULT_SETTINGS in preferences.js), and the settings only it has.
 export const PHONE_SETTINGS = {
   fontFamily: "sans-serif",
   fontSize: 17,
   lineNumbers: false,
+  // The desktop's ways that aren't for a small screen or its keyboard.
+  folding: false,
+  scrollPastEnd: false,
+  colorSwatches: false,
+  hangingIndent: false,
+  hoverInfo: false,
+  parameterHints: false,
+  continueLists: false, // see smartLists
+  pasteFormatted: false,
+  sectionInTitle: false,
+  statusLine: false,
+  showTextFiles: false, // the files panel has them all
   autocorrect: true, // the keyboard's suggestions and corrections
   dailyGoal: 300, // words; 0 for none
   haptics: true,

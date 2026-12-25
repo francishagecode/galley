@@ -4,7 +4,7 @@
 // change and on quit.
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
-import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -12,13 +12,22 @@ const MAX_RECENT = 40; // pinned projects don't count
 const STATE_KEYS = [
   "activePath",
   "collapsed",
+  "cursors",
   "zoom",
   "spreadZoom",
+  "fit",
+  "spreadFit",
   "pageLayout",
   "editorWidth",
+  "editorHeight",
   "viewMode",
   "places", // on the phone, by the files' paths in the project
-  "fit",
+  "exported",
+  "options",
+  "goal",
+  "spelling",
+  "language",
+  "tabs",
 ];
 
 export class ProjectStore {
@@ -203,10 +212,11 @@ export class ProjectStore {
 }
 
 /**
- * Creates `<parent>/<name>` and writes `files` (relative path → text) into it.
- * Refuses a folder that already has something in it. Returns the folder.
+ * Creates `<parent>/<name>` and writes `files` (relative path → text) into it,
+ * or what's in the folder `from`. Refuses a folder that already has something in
+ * it. Returns the folder.
  */
-export async function createProjectFolder({ parent, name, files }) {
+export async function createProjectFolder({ parent, name, files, from }) {
   name = String(name ?? "").trim();
   if (!name || name === "." || name === ".." || /[\\/]/.test(name)) {
     throw new Error("Choose a name without slashes.");
@@ -216,6 +226,11 @@ export async function createProjectFolder({ parent, name, files }) {
   const entries = await readdir(dir).catch((e) => (e.code === "ENOENT" ? [] : null));
   if (entries === null || entries.length > 0) throw new Error(`“${name}” already exists there.`);
   await mkdir(dir, { recursive: true });
+  if (from) {
+    // A link in there could lead anywhere.
+    const filter = async (source) => !(await lstat(source)).isSymbolicLink();
+    await cp(from, dir, { recursive: true, filter });
+  }
   for (const [rel, text] of Object.entries(files ?? {})) {
     const file = path.join(dir, rel);
     if (path.relative(dir, file).startsWith("..") || path.isAbsolute(rel)) continue;

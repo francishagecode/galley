@@ -269,6 +269,61 @@ fn untitled_documents_compile_and_jump() {
 }
 
 #[test]
+fn text_that_is_on_a_page_is_found_around_a_place() {
+    let text = "#set page(height: 5cm)\n#outline()\n= Title\n#let unseen = [Not there]\n\nFirst é paragraph\n\
+        #v(2cm)\n// a note\n#pagebreak()\nSecond one\n";
+    let p = Project::new(&[("main.typ", text)]);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    let around = |what: &str| {
+        let args = json!({ "path": p.path("main.typ"), "offsetUtf16": utf16_offset(text, what) });
+        let places = call(&engine, "places_around", args);
+        let place = |place: &Value| {
+            (
+                place["offset_utf16"].as_u64().unwrap() as u32,
+                place["page"].as_u64().unwrap(),
+            )
+        };
+        places
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(place)
+            .collect::<Vec<_>>()
+    };
+    let first = (utf16_offset(text, "First"), 0);
+    let second = (utf16_offset(text, "Second"), 1);
+    // The title is in the outline too, and what's never shown is nowhere.
+    assert_eq!(around("Title"), [first]);
+    assert_eq!(around("there]"), [first]);
+    assert_eq!(
+        around("paragraph"),
+        [(utf16_offset(text, "paragraph"), 0), second]
+    );
+    assert_eq!(around("a note"), [first, second]);
+    assert_eq!(around("one\n"), [(utf16_offset(text, "one\n"), 1)]);
+}
+
+#[test]
+fn a_compile_says_which_language_the_document_is_in() {
+    for (text, language) in [
+        ("Hello", json!(null)),
+        ("#set text(lang: \"en\")\nHello", json!("en")),
+        ("#set text(lang: \"de\")\nGuten Tag", json!("de")),
+        (
+            "Title\n#pagebreak()\n#set text(lang: \"en\", region: \"GB\")\nWhat colour is it, then?",
+            json!("en-GB"),
+        ),
+        ("#rect()", json!(null)),
+    ] {
+        let p = Project::new(&[("main.typ", text)]);
+        let engine = Engine::new("galley-test");
+        let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+        assert_eq!(r["language"], language, "{text}");
+    }
+}
+
+#[test]
 fn page_images_are_png_and_exports_write_files() {
     let p = Project::new(&[(
         "main.typ",
@@ -1123,4 +1178,997 @@ fn a_document_that_counts_on_its_paper_keeps_it() {
     let result = compile_fitted(&engine, &project, 2, "#nothing");
     assert_eq!(result["success"], false);
     assert_eq!(result["diagnostics"].as_array().unwrap().len(), 1);
+}
+
+/// A command about the place `needle` starts at in `text`, `into` characters in.
+fn at(p: &Project, file: &str, text: &str, needle: &str, into: u32) -> Value {
+    json!({ "path": p.path(file), "offsetUtf16": utf16_offset(text, needle) + into })
+}
+
+fn labels(completions: &Value) -> Vec<&str> {
+    let options = completions["options"].as_array().unwrap();
+    options
+        .iter()
+        .map(|o| o["label"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn completes_names_labels_and_files_of_the_project() {
+    let text = "#let größe(x) = x\n= Start <start>\n#grö\n@sta\n#include \"\"\n";
+    let p = Project::new(&[("main.typ", text), ("chapters/one.typ", "One")]);
+    let engine = Engine::new("galley-test");
+    // The label isn't there yet, so the compile fails; the names are known anyway.
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], false);
+
+    let r = call(&engine, "complete", at(&p, "main.typ", text, "#grö", 4));
+    assert!(labels(&r).contains(&"größe"), "{r}");
+    // Where the word being completed starts, as JavaScript counts.
+    assert_eq!(r["from"], utf16_offset(text, "#grö") + 1);
+
+    // A name that is a keyword so far.
+    let not = "#let note = 1\n#not\n";
+    let files = json!([{ "path": p.path("main.typ"), "fullSource": not }]);
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), files);
+    let r = call(&engine, "complete", at(&p, "main.typ", not, "#not\n", 4));
+    assert!(labels(&r).contains(&"note"), "{r}");
+    assert_eq!(r["from"], utf16_offset(not, "#not\n") + 1);
+
+    let good = text.replace(
+        "#grö\n@sta\n#include \"\"\n",
+        "#include \"chapters/one.typ\"\n@",
+    );
+    let files = json!([{ "path": p.path("main.typ"), "fullSource": good }]);
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), files);
+    let r = call(
+        &engine,
+        "complete",
+        at(&p, "main.typ", &good, "chapters", 0),
+    );
+    assert!(
+        labels(&r).iter().any(|l| l.contains("chapters/one.typ")),
+        "{r}"
+    );
+}
+
+#[test]
+fn completes_labels_after_a_failed_compile() {
+    let text = "#set heading(numbering: \"1\")\n= Start <start>\n@start\n";
+    let p = Project::new(&[("main.typ", text)]);
+    let engine = Engine::new("galley-test");
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], true, "{r}");
+
+    let typing = text.replace("@start", "@sta");
+    let files = json!([{ "path": p.path("main.typ"), "fullSource": typing }]);
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), files);
+    assert_eq!(r["success"], false);
+    let r = call(&engine, "complete", at(&p, "main.typ", &typing, "@sta", 4));
+    assert_eq!(labels(&r), vec!["start"], "{r}");
+}
+
+#[test]
+fn explains_what_is_under_the_pointer() {
+    let text = "#let size = 12pt + 1pt\n#text(size: size)[Hello]\n";
+    let p = Project::new(&[("main.typ", text)]);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+
+    let r = call(&engine, "hover", at(&p, "main.typ", text, "size)", 1));
+    assert!(r["text"].as_str().unwrap().contains("13pt"), "{r}");
+    let r = call(&engine, "hover", at(&p, "main.typ", text, "Hello", 1));
+    assert_eq!(r, Value::Null);
+}
+
+#[test]
+fn finds_where_names_are_defined() {
+    let text = "#import \"lib.typ\": note\n#let local = 1\n#local #note[Hi] #text[x]\n";
+    let lib = "// Größe\n#let note(body) = body\n";
+    let p = Project::new(&[("main.typ", text), ("lib.typ", lib)]);
+    let engine = Engine::new("galley-test");
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], true, "{r}");
+
+    let find = |needle: &str| {
+        call(
+            &engine,
+            "find_definition",
+            at(&p, "main.typ", text, needle, 2),
+        )
+    };
+    let r = find("#local");
+    assert_eq!(r["kind"], "place", "{r}");
+    assert_eq!(r["path"], p.path("main.typ"));
+    let r = find("#note[");
+    assert_eq!(r["path"], p.path("lib.typ"), "{r}");
+    assert_eq!(r["offset"], utf16_offset(lib, "note(body)"));
+    assert_eq!(find("#text[")["kind"], "builtin");
+}
+
+#[test]
+fn outlines_and_counts_the_whole_document() {
+    let main =
+        "#set heading(numbering: \"1.\")\n= Größe *here*\nOne two three.\n#include \"ch.typ\"\n";
+    let ch = "== Second\nFour five.\n// not this\n";
+    let p = Project::new(&[("main.typ", main), ("ch.typ", ch)]);
+    let engine = Engine::new("galley-test");
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], true, "{r}");
+
+    let r = call(&engine, "document_outline", json!({}));
+    let titles: Vec<&str> = r
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, vec!["Größe here", "Second"], "{r}");
+    assert_eq!(r[1]["place"]["path"], p.path("ch.typ"));
+    assert_eq!(r[1]["place"]["offset"], 0);
+
+    let from = utf16_offset(main, "One");
+    let r = call(
+        &engine,
+        "count_words",
+        json!({ "path": p.path("main.typ"), "selection": [from, from + 7] }),
+    );
+    assert_eq!(r["file"]["words"], 5, "{r}");
+    assert_eq!(r["selection"]["words"], 2, "{r}");
+    assert_eq!(r["document"]["words"], 8, "{r}");
+}
+
+#[test]
+fn counts_words_by_section() {
+    let p = Project::new(&[
+        ("main.typ", "Before it all.\n= One *bold* <a>\nTwo words, $x$\n#include \"parts/a.typ\"\nafter that.\n= Last\n"),
+        ("parts/a.typ", "- in a\n== Inner\n#[#include \"b.typ\"]\n#let f() = include \"../main.typ\""),
+        ("parts/b.typ", "b"),
+    ]);
+    let engine = Engine::new("galley-test");
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], true, "{r}");
+    let r = call(&engine, "count_sections", json!(null));
+    let sections = r.as_array().unwrap().iter().map(|section| {
+        let place = &section["place"];
+        let path = place["path"]
+            .as_str()
+            .map(|p| p.rsplit('/').next().unwrap());
+        json!([
+            section["level"],
+            section["heading"],
+            section["words"],
+            path,
+            place["offset"]
+        ])
+    });
+    assert_eq!(
+        sections.collect::<Vec<_>>(),
+        [
+            json!([0, "", 3, null, null]),
+            json!([1, "One *bold*", 6, "main.typ", 15]),
+            json!([2, "Inner", 4, "a.typ", 7]),
+            json!([1, "Last", 1, "main.typ", 82]),
+        ]
+    );
+    // All of it, as for the whole document.
+    let r = call(
+        &engine,
+        "count_words",
+        json!({ "path": p.path("main.typ") }),
+    );
+    assert_eq!(r["document"]["words"], 14);
+}
+
+#[test]
+fn projects_can_have_inputs_and_fonts() {
+    let p = Project::new(&[("main.typ", "#sys.inputs.at(\"who\", default: \"nobody\")\n")]);
+    let engine = Engine::new("galley-test");
+    let compile_for = |who: Option<&str>| {
+        let inputs = who.map_or(json!({}), |who| json!({ "who": who }));
+        let r = call(
+            &engine,
+            "compile_typst",
+            json!({
+                "session": 1, "root": p.root(), "entry": p.path("main.typ"), "files": [],
+                "options": { "inputs": inputs },
+            }),
+        );
+        assert_eq!(r["success"], true, "{r}");
+        r["pages"][0]["hash"].as_str().unwrap().to_owned()
+    };
+    let nobody = compile_for(None);
+    let ada = compile_for(Some("Ada"));
+    assert_ne!(nobody, ada);
+    assert_eq!(nobody, compile_for(Some("nobody")));
+    assert_eq!(ada, compile_for(Some("Ada")));
+}
+
+/// Files read from the disk are kept between compiles, but never past a change.
+#[test]
+fn notices_files_that_change_on_disk() {
+    let p = Project::new(&[("main.typ", "#read(\"data.txt\")\n"), ("data.txt", "one")]);
+    let data = p.path("data.txt");
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let set = |text: &str, modified: std::time::SystemTime| {
+        std::fs::write(&data, text).unwrap();
+        let file = std::fs::File::options().write(true).open(&data).unwrap();
+        file.set_modified(modified).unwrap();
+    };
+    let engine = Engine::new("galley-test");
+    let page = || {
+        let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+        assert_eq!(r["success"], true, "{r}");
+        r["pages"][0]["hash"].as_str().unwrap().to_owned()
+    };
+    set("one", long_ago);
+    let one = page();
+    assert_eq!(one, page());
+    // The same length, so only the time tells.
+    set("two", long_ago + std::time::Duration::from_secs(1));
+    let two = page();
+    assert_ne!(one, two);
+    // Written twice within the disk's idea of the same moment, just now.
+    let now = std::time::SystemTime::now();
+    set("six", now);
+    let six = page();
+    assert_ne!(two, six);
+    set("ten", now);
+    assert_ne!(six, page());
+
+    std::fs::remove_file(&data).unwrap();
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], false);
+}
+
+#[test]
+fn exports_only_the_pages_asked_for() {
+    let p = Project::new(&[(
+        "main.typ",
+        "#set page(width: 8cm, height: 6cm)\nA\n#pagebreak()\nB\n#pagebreak()\nC\n",
+    )]);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    let export = |format: &str, pages: &str| {
+        let args = json!({
+            "format": format, "path": p.path(&format!("out.{format}")), "ppi": 72, "pages": pages,
+        });
+        engine.invoke_blocking("export_document", &args.to_string())
+    };
+    let written = |r: Result<String, String>| -> Vec<String> {
+        let r: Value = serde_json::from_str(&r.unwrap()).unwrap();
+        let files = r["files"].as_array().unwrap();
+        files
+            .iter()
+            .map(|f| {
+                let path = Path::new(f.as_str().unwrap());
+                assert!(path.is_file());
+                path.file_name().unwrap().to_string_lossy().into_owned()
+            })
+            .collect()
+    };
+    assert_eq!(written(export("pdf", "2-3")), vec!["out.pdf"]);
+    let some = written(export("png", "1, 3"));
+    assert_eq!(some.len(), 2, "{some:?}");
+    assert!(some[1].contains('3'), "{some:?}");
+    assert!(export("pdf", "7").is_err());
+    assert!(export("pdf", "x").is_err());
+}
+
+#[test]
+fn takes_text_without_compiling_it() {
+    let p = Project::new(&[("main.typ", "#let first = 1\n")]);
+    let engine = Engine::new("galley-test");
+    let main = p.path("main.typ");
+    let r = compile(&engine, 1, &p.root(), &main, json!([]));
+    assert_eq!(r["success"], true, "{r}");
+
+    let send = |files: Value| {
+        let args = json!({
+            "session": 1, "root": p.root(), "entry": main, "files": files, "textOnly": true,
+        });
+        call(&engine, "compile_typst", args)
+    };
+    let labels = |text: &str| {
+        let args = json!({ "path": main, "offsetUtf16": text.len(), "explicit": true });
+        let found = call(&engine, "complete", args);
+        found["options"].to_string()
+    };
+    let text = "#let second = 2\n#sec";
+    let r = send(json!([{ "path": main, "fullSource": text }]));
+    assert_eq!(r["success"], false, "{r}");
+    assert_eq!(r["pages"], json!([]));
+    assert!(labels(text).contains("\"second\""));
+
+    // Edits go on from there, compiled or not.
+    let patch = json!([{ "from": 5, "to": 11, "insert": "sector" }]);
+    let update = json!([{ "path": main, "patches": patch, "baseHash": hash_of(&r, &main) }]);
+    let r = send(update);
+    let text = "#let sector = 2\n#sec";
+    assert!(labels(text).contains("\"sector\""));
+    let fix = json!([{ "from": 20, "to": 20, "insert": "tor" }]);
+    let update = json!([{ "path": main, "patches": fix, "baseHash": hash_of(&r, &main) }]);
+    let r = compile(&engine, 1, &p.root(), &main, update);
+    assert_eq!(r["success"], true, "{r}");
+}
+
+#[test]
+fn lists_symbols_by_name() {
+    let engine = Engine::new("galley-test");
+    let symbols = call(&engine, "list_symbols", json!({}));
+    let named = |name: &str| {
+        let all = symbols.as_array().unwrap();
+        let found = all.iter().find(|s| s["name"] == name);
+        found.map(|s| (s["symbol"].as_str().unwrap().to_owned(), s["emoji"] == true))
+    };
+    assert_eq!(named("alpha"), Some(("α".into(), false)));
+    assert_eq!(named("arrow.r"), Some(("→".into(), false)));
+    assert!(named("arrow.r.long").is_some());
+    assert_eq!(named("rocket"), Some(("🚀".into(), true)));
+}
+
+#[test]
+fn formats_a_document_or_a_part_of_it() {
+    let engine = Engine::new("galley-test");
+    let text = "= “Title”\n#let   f( a,b )=a+b\n#let   g( a,b )=a+b\nOne. Two.\n";
+    let format = |extra: Value| {
+        let mut args = json!({ "text": text, "width": 80, "indent": 2 });
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        call(&engine, "format_text", args)
+    };
+    let whole = format(json!({}));
+    assert_eq!(
+        whole["text"],
+        "= “Title”\n#let f(a, b) = a + b\n#let g(a, b) = a + b\nOne. Two.\n"
+    );
+    assert_eq!(whole["to"], text.encode_utf16().count());
+
+    let sentences = format(json!({ "wrap": "sentence" }));
+    assert!(sentences["text"]
+        .as_str()
+        .unwrap()
+        .ends_with("\nOne.\nTwo.\n"));
+
+    // Only the second function.
+    let at = text.encode_utf16().count() - "#let   g( a,b )=a+b\nOne. Two.\n".len();
+    let part = format(json!({ "range": [at + 2, at + 12] }));
+    let from = part["from"].as_u64().unwrap() as usize;
+    let to = part["to"].as_u64().unwrap() as usize;
+    assert!(from >= at && to <= at + 19, "{part}");
+    assert!(part["text"].as_str().unwrap().contains("g(a, b) = a + b"));
+
+    let broken = json!({ "text": "#let f( = ", "width": 80, "indent": 2 });
+    let error = engine
+        .invoke_blocking("format_text", &broken.to_string())
+        .unwrap_err();
+    assert!(error.contains("syntax errors"), "{error}");
+}
+
+/// Renames what's at the "|" in one of `files` to `to`; gives the files' text
+/// after that, or why it can't be done.
+fn rename(files: &[(&str, &str)], to: &str) -> Result<Vec<String>, String> {
+    let mut cursor = None;
+    let files: Vec<_> = files
+        .iter()
+        .map(|(name, text)| {
+            if let Some(at) = text.find('|') {
+                cursor = Some((*name, text[..at].encode_utf16().count()));
+            }
+            (*name, text.replacen('|', "", 1))
+        })
+        .collect();
+    let borrowed: Vec<_> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
+    let p = Project::new(&borrowed);
+    let engine = Engine::new("galley-test");
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], true, "{r}");
+    let (name, offset) = cursor.expect("a | in one of the files");
+    let args = json!({ "path": p.path(name), "offsetUtf16": offset, "to": to });
+    let out = engine.invoke_blocking("rename_uses", &args.to_string())?;
+    let changes: Vec<Value> = serde_json::from_str(&out).unwrap();
+
+    let mut texts = vec![];
+    for (name, text) in &files {
+        let mut units: Vec<u16> = text.encode_utf16().collect();
+        for change in changes.iter().rev().filter(|c| c["path"] == p.path(name)) {
+            let range =
+                change["from"].as_u64().unwrap() as usize..change["to"].as_u64().unwrap() as usize;
+            let was = String::from_utf16(&units[range.clone()]).unwrap();
+            assert_eq!(was, change["expect"].as_str().unwrap());
+            units.splice(range, change["insert"].as_str().unwrap().encode_utf16());
+        }
+        texts.push(String::from_utf16(&units).unwrap());
+    }
+    // It means the same afterwards.
+    for (name, text) in files.iter().map(|(n, _)| *n).zip(&texts) {
+        std::fs::write(p.path(name), text).unwrap();
+    }
+    let again = Engine::new("galley-test");
+    let r = compile(&again, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], true, "{r} in {texts:?}");
+    Ok(texts)
+}
+
+/// The same for a single file.
+fn rename_in(text: &str, to: &str) -> Result<String, String> {
+    rename(&[("main.typ", text)], to).map(|mut texts| texts.remove(0))
+}
+
+#[test]
+fn renames_a_name_where_it_means_the_same() {
+    // Not in strings, comments, text, dictionaries' keys or fields.
+    assert_eq!(
+        rename_in(
+            "// Größe 𝒳 size\n#let |size = 1pt\nsize #size #(size: 2).size \"size\" #text(size: size)[size]",
+            "wide",
+        )
+        .unwrap(),
+        "// Größe 𝒳 size\n#let wide = 1pt\nsize #wide #(size: 2).size \"size\" #text(size: wide)[size]"
+    );
+    // The value it's given is computed before it has the name.
+    assert_eq!(
+        rename_in("#let x = 1\n#let |x = x + 1\n#x #{ let x = x; x } #x", "y").unwrap(),
+        "#let x = 1\n#let y = x + 1\n#y #{ let x = y; x } #y"
+    );
+    // Parameters, also where they're given by name.
+    assert_eq!(
+        rename_in(
+            "#let f(|title: none, ..rest) = [#title #rest.pos()]\n#let title = 2\n#f(title: title) #let g = f.with(title: 3)\n#g(title: 4)",
+            "name",
+        )
+        .unwrap(),
+        "#let f(name: none, ..rest) = [#name #rest.pos()]\n#let title = 2\n#f(name: title) #let g = f.with(name: 3)\n#g(name: 4)"
+    );
+    // Functions that call themselves, loops, patterns and math.
+    assert_eq!(
+        rename_in(
+            "#let fac(n) = if n < 2 { 1 } else { n * |fac(n - 1) }\n#fac(3) $fac(#3)$",
+            "prod2"
+        )
+        .unwrap(),
+        "#let prod2(n) = if n < 2 { 1 } else { n * prod2(n - 1) }\n#prod2(3) $prod2(#3)$"
+    );
+    assert_eq!(
+        rename_in(
+            "#for (key, val) in (a: 1) { [#key #|val] }\n#let val = 1",
+            "it"
+        )
+        .unwrap(),
+        "#for (key, it) in (a: 1) { [#key #it] }\n#let val = 1"
+    );
+    // Taken out of a dictionary by its key.
+    assert_eq!(
+        rename_in("#let (one, two) = (one: 1, two: 2)\n#|one", "first").unwrap(),
+        "#let (one: first, two) = (one: 1, two: 2)\n#first"
+    );
+    assert_eq!(
+        rename_in(
+            "#let (one, (two: x, ..)) = (1, (two: 2, three: 3))\n#|one #x",
+            "a"
+        )
+        .unwrap(),
+        "#let (a, (two: x, ..)) = (1, (two: 2, three: 3))\n#a #x"
+    );
+}
+
+#[test]
+fn renames_a_name_in_every_file_that_uses_it() {
+    let lib = "#let |note(body, color: red) = text(color, body)\n#let other = note[x]";
+    let renamed = rename(
+        &[
+            ("main.typ", "#import \"parts/all.typ\": *\n#import \"lib.typ\"\n#import \"lib.typ\": note as n\n#note[a] #lib.note(color: blue)[b] #n[c]\n#include \"ch.typ\""),
+            ("lib.typ", lib),
+            ("parts/all.typ", "#import \"../lib.typ\": note, other"),
+            ("ch.typ", "#let note = 1\n#note"),
+        ],
+        "remark",
+    );
+    assert_eq!(
+        renamed.unwrap(),
+        [
+            "#import \"parts/all.typ\": *\n#import \"lib.typ\"\n#import \"lib.typ\": remark as n\n#remark[a] #lib.remark(color: blue)[b] #n[c]\n#include \"ch.typ\"",
+            "#let remark(body, color: red) = text(color, body)\n#let other = remark[x]",
+            "#import \"../lib.typ\": remark, other",
+            "#let note = 1\n#note",
+        ]
+    );
+    // A parameter, from where it's given in another file.
+    let renamed = rename(
+        &[
+            (
+                "main.typ",
+                "#import \"lib.typ\" as l\n#show: l.paper.with(|title: [A])\nHi",
+            ),
+            ("lib.typ", "#let paper(title: none, body) = [#title #body]"),
+        ],
+        "heading",
+    );
+    assert_eq!(
+        renamed.unwrap(),
+        [
+            "#import \"lib.typ\" as l\n#show: l.paper.with(heading: [A])\nHi",
+            "#let paper(heading: none, body) = [#heading #body]",
+        ]
+    );
+}
+
+#[test]
+fn refuses_names_that_would_change_what_others_mean() {
+    let err = |text: &str, to: &str| rename_in(text, to).unwrap_err();
+    // Hidden by the new name, and hiding it.
+    assert!(err("#let |a = 1\n#let b = 2\n#a", "b").contains("already means"));
+    assert!(err("#let |a = 1\n#{ let b = 2; a }", "b").contains("already means"));
+    assert!(err("#let |a(x) = x\n#a(1) #text[x]", "text").contains("already means"));
+    // Not names, or not in math.
+    assert!(err("#let |a = 1", "let").contains("can't be a name"));
+    assert!(err("#let |a = 1", "a b").contains("can't be a name"));
+    assert!(err("#let |ab = 1\n$ab$", "a-b").contains("math"));
+    // Not the project's.
+    assert!(err("#|text[a]", "b").contains("isn't defined in this project"));
+    assert!(err("A |word", "b").contains("no name here"));
+    let by_file = rename(
+        &[
+            ("main.typ", "#import \"lib.typ\"\n#|lib.a"),
+            ("lib.typ", "#let a = 1"),
+        ],
+        "b",
+    );
+    assert!(by_file.unwrap_err().contains("named after its file"));
+}
+
+#[test]
+fn renames_labels_in_the_documents_they_are_part_of() {
+    let bib = "@book{src, title={T}, author={A}, year={2000}}";
+    let files = [
+        ("main.typ", "#set heading(numbering: \"1\")\n#include \"one.typ\"\nSee @sec:|one. #link(<sec:one>)[x] #ref(label(\"sec:one\")) @src\n#bibliography(\"b.bib\")"),
+        ("one.typ", "= One <sec:one>\n`@sec:one` <sec:one2>"),
+        // Another paper in the same folder.
+        ("other.typ", "= Other <sec:one>\n@sec:one"),
+        ("b.bib", bib),
+    ];
+    assert_eq!(
+        rename(&files, "sec:first").unwrap()[..3],
+        [
+            "#set heading(numbering: \"1\")\n#include \"one.typ\"\nSee @sec:first. #link(<sec:first>)[x] #ref(label(\"sec:first\")) @src\n#bibliography(\"b.bib\")",
+            "= One <sec:first>\n`@sec:one` <sec:one2>",
+            "= Other <sec:one>\n@sec:one",
+        ]
+    );
+    assert!(rename(&files, "sec:one2").unwrap_err().contains("already"));
+    assert!(rename(&files, "src").unwrap_err().contains("already"));
+    assert!(rename(&files, "sec one").unwrap_err().contains("made of"));
+    assert!(rename(&files, "one.").unwrap_err().contains("made of"));
+    let source = [
+        ("main.typ", "@|src #bibliography(\"b.bib\")"),
+        ("b.bib", bib),
+    ];
+    assert!(rename(&source, "x").unwrap_err().contains("bibliography"));
+}
+
+#[test]
+fn lists_where_a_name_is_used() {
+    let main = "#import \"lib.typ\": note\n\n  Größe: #note[a]\n";
+    let p = Project::new(&[("main.typ", main), ("lib.typ", "#let note(x) = x")]);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    let r = call(&engine, "find_uses", at(&p, "main.typ", main, "note[a]", 0));
+    assert_eq!(r["name"], "note");
+    assert_eq!(r["fixed"], Value::Null, "{r}");
+    let uses = r["uses"].as_array().unwrap();
+    assert_eq!(uses.len(), 3, "{r}");
+    assert_eq!(uses[0]["defines"], true);
+    assert_eq!(uses[0]["path"], p.path("lib.typ"));
+    assert_eq!(uses[2]["line"], 3);
+    assert_eq!(uses[2]["text"], "Größe: #note[a]");
+    assert_eq!(uses[2]["from"], utf16_offset(main, "note[a]"));
+}
+
+#[test]
+fn files_that_import_each_other_do_not_take_forever() {
+    let names: Vec<_> = (0..12).map(|i| format!("m{i}.typ")).collect();
+    let all: String = names
+        .iter()
+        .map(|n| format!("#import \"{n}\": *\n"))
+        .collect();
+    let mut files: Vec<_> = names.iter().map(|n| (n.as_str(), all.as_str())).collect();
+    let main = format!("{all}#let mine = 1\n#mine #missing");
+    files.push(("main.typ", &main));
+    let p = Project::new(&files);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    let r = call(
+        &engine,
+        "find_uses",
+        at(&p, "main.typ", &main, "missing", 1),
+    );
+    assert_eq!(r["uses"], json!([]));
+    let r = call(&engine, "find_uses", at(&p, "main.typ", &main, "#mine", 1));
+    assert_eq!(r["uses"].as_array().unwrap().len(), 2, "{r}");
+}
+
+#[test]
+fn positions_in_files_with_windows_line_ends_are_the_editors() {
+    let main = "#include \"ch.typ\"\n#import \"ch.typ\": there\n#there\n";
+    let p = Project::new(&[
+        ("main.typ", main),
+        ("ch.typ", "= One\r\n\r\nText\r\n#let there = 1\r\n"),
+    ]);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    let r = call(
+        &engine,
+        "find_definition",
+        at(&p, "main.typ", main, "#there", 2),
+    );
+    assert_eq!(
+        r["offset"],
+        utf16_offset("= One\n\nText\n#let there = 1\n", "there")
+    );
+}
+
+#[test]
+fn exports_the_file_asked_for_and_nothing_of_another_project() {
+    let a = Project::new(&[
+        ("main.typ", "= A"),
+        ("notes.typ", "= Notes\n#pagebreak()\nTwo"),
+    ]);
+    let engine = Engine::new("galley-test");
+    let export = |p: &Project, entry: &str, name: &str| {
+        let args = json!({ "entry": p.path(entry), "format": "svg", "path": p.path(name) });
+        engine.invoke_blocking("export_document", &args.to_string())
+    };
+    let pages = |out: String| {
+        let out: Value = serde_json::from_str(&out).unwrap();
+        out["files"].as_array().unwrap().len()
+    };
+    // The notes are what was compiled last.
+    compile(&engine, 1, &a.root(), &a.path("notes.typ"), json!([]));
+    assert_eq!(pages(export(&a, "notes.typ", "n.svg").unwrap()), 2);
+    assert_eq!(pages(export(&a, "main.typ", "m.svg").unwrap()), 1);
+
+    let b = Project::new(&[("main.typ", "#nothing")]);
+    let r = compile(&engine, 2, &b.root(), &b.path("main.typ"), json!([]));
+    assert_eq!(r["success"], false);
+    assert!(export(&b, "main.typ", "b.svg").is_err());
+    assert!(!Path::new(&b.path("b.svg")).exists());
+}
+
+#[test]
+fn lists_what_can_be_referred_to() {
+    let main = r##"#set heading(numbering: "1.")
+#set math.equation(numbering: "(1)")
+#let fig(c) = figure(rect(), caption: c)
+= Größe <sec:size>
+#figure(table[a], caption: [Some _numbers_])
+#fig[Made elsewhere]
+#fig[Labelled] <fig:made>
+Inline $x$, and
+$ a + b $
+#[*bold* <word>]
+#for i in range(2) [#figure([#i], caption: [In a loop])]
+#include "part.typ"
+#bibliography("refs.bib")
+"##;
+    let part = "== Next // comment\n#heading(numbering: none)[Plain]\n";
+    let bib = "@article{doe, title = {On Things}, author = {Doe, J.}, year = 2020}\n";
+    let p = Project::new(&[("main.typ", main), ("part.typ", part), ("refs.bib", bib)]);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+
+    let found = call(&engine, "list_references", json!({}));
+    let found: Vec<_> = found
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| {
+            // Where a label would go: what's written before it on its line.
+            let place = &it["place"];
+            let before = place["path"].as_str().map(|path| {
+                let text = std::fs::read_to_string(path).unwrap();
+                let at = place["offset"].as_u64().unwrap() as usize;
+                let text: Vec<u16> = text.encode_utf16().take(at).collect();
+                let text = String::from_utf16(&text).unwrap();
+                text.lines().last().unwrap().to_string()
+            });
+            let known = before.or(it["label"].as_str().map(|label| format!("<{label}>")));
+            let numbered = if it["numbered"].as_bool().unwrap() {
+                ""
+            } else {
+                " (no number)"
+            };
+            format!(
+                "{} {}: {}{numbered}",
+                it["kind"].as_str().unwrap(),
+                it["text"].as_str().unwrap(),
+                known.unwrap()
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "heading Größe: <sec:size>",
+            "table Some numbers: #figure(table[a], caption: [Some _numbers_])",
+            "figure Labelled: <fig:made>",
+            "equation a + b: $ a + b $",
+            "other bold: <word> (no number)",
+            "heading Next: == Next",
+            "heading Plain: #heading(numbering: none)[Plain] (no number)",
+            "source On Things: <doe>",
+        ]
+    );
+}
+
+#[test]
+fn says_what_a_call_takes() {
+    let lib = "#let note(body, color: red, ..rest) = body\n#let big = text.with(size: 20pt)\n";
+    // Each call has its cursor at "|"; they're compiled without it.
+    let calls = [
+        "#rect(|)",
+        "#rect(width: 1|cm, [a])",
+        "#place(top, |[a], dx: 1pt)",
+        "#set text(|)",
+        "#note(|)",
+        "#note([a], [b], |1)",
+        "#note([a], color: blu|e)",
+        "#mine(1, |2)",
+        "#calc.pow(2, |3)",
+        "#table(table.cell(|)[a])",
+        "$ sqrt(|2) $",
+        "#rect([in te|xt])",
+        "#rect(calc.max(1, |2) * 1pt)",
+        "#rect()|",
+        "#unknown(|)",
+        "#(1, 2).map(|x => x)",
+        "#note(1, note([a], [b], |",
+    ];
+    let head = "// Größe\n#import \"lib.typ\": note, big\n#let mine(x, (y, z), size: 2pt) = none\n";
+    let text = format!("{head}{}\n", calls.join("\n\n"));
+    let p = Project::new(&[("main.typ", &text.replace('|', "")), ("lib.typ", lib)]);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+
+    let mut answers = vec![];
+    for (i, _) in calls.iter().enumerate() {
+        let before = text.split('|').take(i + 1).collect::<String>();
+        let offset = before.encode_utf16().count();
+        let r = call(
+            &engine,
+            "signature",
+            json!({ "path": p.path("main.typ"), "offsetUtf16": offset }),
+        );
+        let params = r["params"].as_array().cloned().unwrap_or_default();
+        let active = r["active"].as_u64().map(|i| params[i as usize].clone());
+        let label = active.map(|param| param["label"].as_str().unwrap().to_string());
+        answers.push((r["name"].as_str().map(str::to_string), params.len(), label));
+        if i == 1 {
+            let width = &params[r["active"].as_u64().unwrap() as usize];
+            assert_eq!(width["takes"], "relative length | auto");
+            assert_eq!(
+                width["docs"],
+                "The rectangle's width, relative to its parent container."
+            );
+            let line = "#rect(width: 1cm, [a])";
+            let start = utf16_offset(&text.replace('|', ""), line);
+            assert_eq!(r["from"], start + 5);
+            assert_eq!(r["to"], start + line.len() as u32);
+        }
+    }
+    let brief: Vec<String> = answers
+        .iter()
+        .map(|(name, params, active)| {
+            let name = name.as_deref().unwrap_or("-");
+            format!("{name} {params} {}", active.as_deref().unwrap_or("-"))
+        })
+        .collect();
+    assert_eq!(
+        brief,
+        [
+            "rect 8 body",
+            "rect 8 width: auto",
+            "place 7 body",
+            "text 33 -",
+            "note 3 body",
+            "note 3 ..rest",
+            "note 3 color: rgb(\"#ff4136\")",
+            "mine 3 (y, z)",
+            "calc.pow 2 exponent",
+            "table.cell 10 body",
+            "sqrt 1 radicand",
+            "- 0 -",
+            "calc.max 1 ..values",
+            "- 0 -",
+            "- 0 -",
+            "- 0 -",
+            "note 3 ..rest",
+        ]
+    );
+}
+
+/// What ties the part of main.typ between two "|" to the rest: the text of the
+/// imports it needs, what it uses and what it gives, and whether it has rules.
+fn ties(main: &str) -> (Vec<String>, Vec<String>, Vec<String>, bool) {
+    let text = main.replace('|', "");
+    let from = main.find('|').unwrap();
+    let to = main.rfind('|').unwrap() - 1;
+    let units = |at| text[..at].encode_utf16().count();
+    let p = Project::new(&[
+        ("main.typ", &text),
+        (
+            "lib.typ",
+            "#let mark(it) = it\n#let gap = 1pt\n#let pi2 = 6",
+        ),
+        ("inner.typ", "#import \"lib.typ\""),
+    ]);
+    let engine = Engine::new("galley-test");
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], true, "{r}");
+    let args = json!({ "path": p.path("main.typ"), "from": units(from), "to": units(to) });
+    let out = engine
+        .invoke_blocking("find_ties", &args.to_string())
+        .unwrap();
+    let found: Value = serde_json::from_str(&out).unwrap();
+    let all: Vec<u16> = text.encode_utf16().collect();
+    let part = |range: &Value| {
+        let at = |i: usize| range[i].as_u64().unwrap() as usize;
+        String::from_utf16(&all[at(0)..at(1)]).unwrap()
+    };
+    let names = |key: &str| serde_json::from_value(found[key].clone()).unwrap();
+    (
+        found["imports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(part)
+            .collect(),
+        names("uses"),
+        names("gives"),
+        found["rules"].as_bool().unwrap(),
+    )
+}
+
+#[test]
+fn knows_what_ties_a_part_of_a_file_to_the_rest() {
+    let head = "Größe 𝒳\n#import \"lib.typ\": mark, gap\n#import \"lib.typ\"\n#import \"lib.typ\": *\n#import \"inner.typ\"\n#import inner: lib as other\n#let own(gap: 1pt) = h(gap)\n#let word = [w]\n";
+    let with = |part: &str, rest: &str| ties(&format!("{head}|{part}|{rest}"));
+    let none = || (vec![], vec![], vec![], false);
+    let owned = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+
+    // Keys, fields, strings and names of its own aren't names of the file.
+    assert_eq!(
+        with("= One\n#(word: 1).word \"word\" #{ let word = 1; word } word // word\n#text(fill: red)[a]", "\n\n= Two\n#word"),
+        none()
+    );
+    assert_eq!(
+        with("= One\n#h(gap)", ""),
+        (owned(&["#import \"lib.typ\": *"]), vec![], vec![], false)
+    );
+    assert_eq!(
+        with("= One\n#h(lib.gap) $pi2$", ""),
+        (
+            owned(&["#import \"lib.typ\"", "#import \"lib.typ\": *"]),
+            vec![],
+            vec![],
+            false
+        )
+    );
+    // An import from something that's imported needs that too.
+    assert_eq!(
+        with("= One\n#other.mark[a]", ""),
+        (
+            owned(&["#import \"inner.typ\"", "#import inner: lib as other"]),
+            vec![],
+            vec![],
+            false
+        )
+    );
+    assert_eq!(
+        with("= One\n#word #own(gap: 2pt)", ""),
+        (vec![], owned(&["own", "word"]), vec![], false)
+    );
+    // What's after it.
+    assert_eq!(
+        with(
+            "= One\n#let new = 1\n#let word = 2\n#set text(red)",
+            "\n\n= Two\n#new #word #own()"
+        ),
+        (vec![], vec![], owned(&["new", "word"]), true)
+    );
+    assert_eq!(
+        with(
+            "= One\n#set text(red)\n#{ let new = 1; set text(blue) }",
+            "\n"
+        ),
+        none()
+    );
+    assert_eq!(with("= One\n#[#set text(red)]", "\n= Two"), none());
+}
+
+#[test]
+fn finds_text_on_the_pages() {
+    let project = Project::new(&[(
+        "main.typ",
+        "#set page(width: 200pt, height: 300pt, margin: 20pt, footer: [the foot])\n\
+         #set text(size: 10pt, hyphenate: true, lang: \"en\")\n\
+         #set par(justify: true)\n\
+         = Heading\n\
+         The *incomprehensibilities* of internationalization, in a well-known and café-like \
+         way, don't show. $x = 1$ #figure([a], caption: [One])\n\
+         #pagebreak()\n\
+         HEADING #rotate(90deg, reflow: true)[turned]",
+    )]);
+    let engine = Engine::new("galley-tests");
+    compile(
+        &engine,
+        1,
+        &project.root(),
+        &project.path("main.typ"),
+        json!([]),
+    );
+    let find = |query: &str| call(&engine, "find_in_pages", json!({ "query": query }));
+    let pages = |found: &Value| -> Vec<u64> {
+        let matches = found["matches"].as_array().unwrap();
+        matches
+            .iter()
+            .map(|m| m["page"].as_u64().unwrap())
+            .collect()
+    };
+
+    assert_eq!(pages(&find("heading")), [0, 1]);
+    assert_eq!(pages(&find("the foot")), [0, 1]);
+    assert_eq!(find("e")["total"], find("E")["total"]);
+    assert_eq!(find("  ")["total"], 0);
+    // What only shows once it's compiled, quotes that got their shape, and accents.
+    for query in [
+        "Figure 1: One",
+        "don't",
+        "don’t show",
+        "CAFE",
+        "café",
+        "x = 1",
+        "turned",
+    ] {
+        assert_eq!(find(query)["total"], 1, "{query}");
+    }
+    assert_eq!(find("cafè")["total"], 0);
+    // Words that go over the end of a line, one of them broken.
+    let text = call(&engine, "page_text", json!({ "pageIndex": 0 }));
+    let text = text.as_str().unwrap();
+    assert!(text.starts_with("Heading\nThe incomprehensibil"), "{text}");
+    for query in [
+        "incomprehensibilities of internationalization, in",
+        "a well-known and",
+    ] {
+        let found = find(query);
+        assert_eq!(found["total"], 1, "{query} in {text}");
+        assert!(found["matches"][0]["rects"].as_array().unwrap().len() >= 1);
+    }
+
+    let rect = |found: Value| -> Vec<f64> {
+        serde_json::from_value(found["matches"][0]["rects"][0].clone()).unwrap()
+    };
+    // The heading is at the top left, and the text that's turned is tall.
+    let [x, y, w, h] = rect(find("heading"))[..] else {
+        panic!()
+    };
+    assert!((x - 20.0).abs() < 1.0 && y > 10.0 && y < 30.0 && w > 40.0 && h < 20.0);
+    let [_, _, w, h] = rect(find("turned"))[..] else {
+        panic!()
+    };
+    assert!(h > w * 2.0, "{w} by {h}");
+}
+
+#[test]
+fn says_when_a_source_cannot_be_read() {
+    let engine = Engine::new("galley-tests");
+    let check = |text: &str| call(&engine, "check_sources", json!({ "text": text }));
+    let entry = |title: &str| format!("@misc{{a,\n  title = {{{title}}},\n  year = {{2020}},\n}}");
+    assert_eq!(
+        check(&entry("The \\$64,000 Question \\& more")),
+        Value::Null
+    );
+    assert!(check(&entry("The $64,000 Question")).is_string());
+    assert!(check("@misc{a, year = {n.d.}}").is_string());
 }

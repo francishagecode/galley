@@ -7,6 +7,7 @@ import path from "node:path";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { Backend } from "../../host/backend.js";
 import { createProjectFolder } from "../../host/projects.js";
+import { lookUpDoi } from "../../electron/doi.js";
 import { fromMarkdown, looksLikeMarkdown } from "../../src/markdown.js";
 import { createKeyboard } from "./keyboard.js";
 import { call, callSync, fromBase64, listen, setup } from "./native.js";
@@ -27,6 +28,59 @@ async function fetch(url, { method, headers, body } = {}) {
 
 const progressListeners = [];
 
+/** Where a file or folder is to be; throws if it's outside the project, or taken. */
+async function checkFree(file, from) {
+  if (!backend.isOpenFile(file)) throw new Error("That's outside the open project.");
+  if (from && from.toLowerCase() === file.toLowerCase()) return;
+  if (await stat(file).catch(() => null)) {
+    throw new Error(`There's already something called ${path.basename(file)} there.`);
+  }
+}
+
+const commands = {
+  async create_file({ path: file, content = "" }) {
+    await checkFree(file);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, content, { flag: "wx" });
+  },
+  async rename_path({ from, to }) {
+    if (!backend.isOpenFile(from)) throw new Error("That's outside the open project.");
+    await checkFree(to, from);
+    await mkdir(path.dirname(to), { recursive: true });
+    await rename(from, to);
+  },
+  async duplicate_file({ path: file }) {
+    if (!backend.isOpenFile(file)) throw new Error("That's outside the open project.");
+    const dir = path.dirname(file);
+    const ext = path.extname(file);
+    const base = path.basename(file, ext).replace(/ copy( \d+)?$/, "");
+    const copy = path.join(dir, await freeName(dir, `${base} copy${ext}`));
+    await call("files.copy", { path: file, to: copy, new: true });
+    return copy;
+  },
+  look_up_doi: ({ doi }) => lookUpDoi(doi, fetch),
+  // The keyboard checks spelling, and there's no list of Typst Universe here.
+  use_dictionary: async () => ({ available: [], language: null }),
+  list_packages: async () => [],
+  template_thumbnail: async () => null,
+};
+
+// What the desktop keeps besides projects (see electron/main.js). Here, writing is
+// saved right away and undone from the phone's own history.
+const projectMethods = {
+  lastPages: async () => null,
+  saveLastPages: async () => {},
+  keepUnsaved: async () => {},
+  dropUnsaved: async () => {},
+  lostText: async () => [],
+  forgetLost: async () => {},
+  versions: async () => [],
+  versionText: async () => null,
+  keepReplaced: async () => {},
+  clearVersions: async () => {},
+  templates: async () => [],
+};
+
 const backend = new Backend({
   dataDir: dirs.data,
   engine: {
@@ -39,6 +93,8 @@ const backend = new Backend({
     encrypt: (text) => callSync("app.encrypt", { text }),
     decrypt: (text) => callSync("app.decrypt", { text }),
   },
+  commands,
+  projects: projectMethods,
   trash: (file) => trash.add(file),
   fetch,
   thumbUrl: (name, version) => `/native/thumb/${name}?v=${version}`,
@@ -86,7 +142,10 @@ function lookForChanges() {
   return looking;
 }
 
-const CHANGING_COMMANDS = new Set(["import_assets", "write_asset", "rename_file", "trash_file"]);
+const CHANGING_COMMANDS = new Set([
+  ...["import_assets", "write_asset", "rename_file", "trash_file"],
+  ...["create_file", "rename_path", "duplicate_file"],
+]);
 const LOOKING_METHODS = new Set([
   ...["tools", "identity", "signedIn", "status", "isTracked", "log", "commitFiles", "diff"],
   ...["branches", "conflict", "cancel"],
@@ -287,6 +346,10 @@ window.galley = {
   onOpenRequest: () => {},
   onCloseRequested: () => {},
   closeWindow: () => call("app.leave"),
+  stayOpen: () => {},
+  setZoom: () => {}, // the system has a size for everything
+  misspelled: () => [],
+  spellings: () => [],
   pathForFile: () => "",
   pictures: {
     page: (name) => `/native/page/${name}`,

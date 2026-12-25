@@ -58,8 +58,7 @@ pub struct Fitted {
 }
 
 impl Fitted {
-    pub fn new(paper: Paper) -> Self {
-        let mut library = crate::typst_world::library();
+    pub fn new(paper: Paper, mut library: Library) -> Self {
         let length = |abs: Abs| Smart::Custom(Rel::from(Length::from(abs)));
         let styles = &mut library.styles;
         styles.set(PageElem::width, Smart::Custom(Length::from(paper.width)));

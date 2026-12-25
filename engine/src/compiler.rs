@@ -2,26 +2,29 @@
 //! in the editor, and the last compiled document. Only the compile thread
 //! touches it, so none of it needs a lock.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use typst::diag::{Severity, SourceDiagnostic, SourceResult, Warned};
 use typst::introspection::PagedPosition;
 use typst::layout::{Abs, Frame, FrameItem, Point, Transform};
+use typst::syntax::package::PackageSpec;
 use typst::syntax::{DiagSpan, FileId, LinkedNode, Side, Source, Span, SyntaxKind, VirtualRoot};
 use typst::{World, WorldExt};
 use typst_bundle::Bundle;
 use typst_html::HtmlDocument;
 use typst_layout::{Page, PagedDocument};
 
+use crate::find::FindArgs;
 use crate::fit::{self, Fit};
-use crate::typst_world::{untitled_id, EditorWorld, SharedAssets};
+use crate::typst_world::{untitled_id, EditorWorld, Package, ProjectOptions, SharedAssets};
 use crate::visual::{self, ImageOp, Target};
-use crate::{export, fragments, live, warm, Shared};
+use crate::{export, find, fragments, ide, live, names, place, refer, signature, warm, Shared};
 
 /// Work the compile thread hands off to another thread, so a long export
 /// doesn't hold up the live preview.
@@ -50,6 +53,12 @@ pub struct CompileArgs {
     pub files: Vec<FileUpdate>,
     /// Lays it out for a screen of this size, not for the document's own paper.
     pub fit: Option<Fit>,
+    #[serde(default)]
+    pub options: ProjectOptions,
+    /// Takes the files' text without compiling: the frontend wants to ask
+    /// something about it, and that shouldn't wait for the preview.
+    #[serde(default)]
+    pub text_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -127,6 +136,9 @@ pub struct CompileResult {
     /// The pages are laid out as `fit` asked for. They aren't when the document can't
     /// be, as it counts on its paper.
     fitted: bool,
+    /// What most of the first pages is written in, such as "de" or "en-GB", if the
+    /// document says so.
+    language: Option<String>,
     timing: CompileTiming,
 }
 
@@ -180,12 +192,39 @@ pub struct Compiler {
     current: bool,
     /// The file that was compiled with a ghost in it (see `live::GHOST`).
     ghosted: Option<String>,
+    /// That file's text has it too, rather than just the document.
+    ghost_shown: bool,
     /// What was compiled last: the folder and the file.
     target: (Option<String>, Option<String>),
     /// The pieces a fitted document is shown in: the page each is from, and its top.
     slices: Vec<(usize, Abs)>,
     /// The size of the body text of the last fitted document.
     body_text: f64,
+    /// The file `document` was made from.
+    document_main: Option<FileId>,
+    /// How long that took.
+    compile_ms: u64,
+    /// The project files `document` was made from.
+    sources: Vec<FileId>,
+    /// How long the compiles that failed took since old results were last
+    /// forgotten.
+    failed_ms: u64,
+    /// What's left for `tidy`: the document before, and whether the last
+    /// compile succeeded and how long it took.
+    outdated: Option<Arc<PagedDocument>>,
+    untidy: Option<(bool, u64)>,
+    /// Typst Universe's packages, once the frontend sent the list of them.
+    package_index: Vec<Package>,
+    /// Those and the ones on this machine; listed when first needed.
+    packages: Option<Arc<Vec<Package>>>,
+}
+
+/// How much is written in a file, in part of it and in the whole document.
+#[derive(Serialize)]
+struct Counts {
+    file: ide::Count,
+    selection: Option<ide::Count>,
+    document: ide::Count,
 }
 
 /// Where to put a ghost: the file, and where in it in UTF-16 units.
@@ -205,9 +244,18 @@ impl Compiler {
             document: None,
             current: false,
             ghosted: None,
+            ghost_shown: false,
             target: (None, None),
             slices: Vec::new(),
             body_text: fit::USUAL_TEXT,
+            document_main: None,
+            compile_ms: 0,
+            sources: vec![],
+            failed_ms: 0,
+            outdated: None,
+            untidy: None,
+            package_index: vec![],
+            packages: None,
         }
     }
 
@@ -239,6 +287,31 @@ impl Compiler {
         struct CursorArgs {
             path: Option<String>,
             offset_utf16: u32,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct CompleteArgs {
+            path: Option<String>,
+            offset_utf16: u32,
+            #[serde(default)]
+            explicit: bool,
+        }
+        #[derive(Deserialize)]
+        struct CountArgs {
+            path: Option<String>,
+            /// UTF-16 offsets of what's selected.
+            selection: Option<(u32, u32)>,
+        }
+        #[derive(Deserialize)]
+        struct PackageArgs {
+            /// Like "@preview/cetz:0.4.2".
+            spec: String,
+        }
+
+        #[derive(Deserialize)]
+        struct IndexArgs {
+            /// The file it was downloaded to.
+            file: String,
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -279,7 +352,23 @@ impl Compiler {
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
+        struct RenameArgs {
+            path: Option<String>,
+            offset_utf16: u32,
+            to: String,
+        }
+        /// A part of a file, as UTF-16 offsets.
+        #[derive(Deserialize)]
+        struct PartArgs {
+            path: String,
+            from: usize,
+            to: usize,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct ExportArgs {
+            /// The file to export; what was compiled last if it's `None`.
+            entry: Option<String>,
             format: String,
             path: String,
             ppi: Option<f32>,
@@ -288,8 +377,26 @@ impl Compiler {
             pdf_tagged: Option<bool>,
             #[serde(default)]
             pretty: bool,
+            /// Which pages, like "1-3, 5, 8-"; all of them when left out.
+            pages: Option<String>,
         }
 
+        // What's asked about a file is about its text without the ghost.
+        if matches!(
+            command,
+            "places_around"
+                | "complete"
+                | "hover"
+                | "signature"
+                | "find_definition"
+                | "find_uses"
+                | "rename_uses"
+                | "find_ties"
+                | "count_words"
+                | "count_sections"
+        ) {
+            self.hide_ghost();
+        }
         let result = match command {
             "compile_typst" => parse(args).and_then(|a| json(self.compile(a, None)?)),
             "letters" => parse(args).and_then(|a: LetterArgs| {
@@ -299,6 +406,122 @@ impl Compiler {
                 .and_then(|a: ClickArgs| json(self.jump_from_click(a.page_index, a.x, a.y)?)),
             "jump_from_cursor" => parse(args).and_then(|a: CursorArgs| {
                 json(self.jump_from_cursor(a.path.as_deref(), a.offset_utf16)?)
+            }),
+            "places_around" => parse(args).and_then(|a: CursorArgs| {
+                let (_, source) = self.source(a.path.as_deref())?;
+                let cursor = source.lines().utf16_to_byte(a.offset_utf16 as usize);
+                let mut places = match (&self.document, cursor) {
+                    (Some(doc), Some(cursor)) => place::around(doc, &source, cursor),
+                    _ => vec![],
+                };
+                for place in &mut places {
+                    let shown = self.shown(DocPosition {
+                        page: place.page,
+                        x: place.x,
+                        y: place.y,
+                        size: None,
+                    });
+                    (place.page, place.y) = (shown.page, shown.y);
+                }
+                json(places)
+            }),
+            "complete" => parse(args).and_then(|a: CompleteArgs| {
+                let packages = self.packages.get_or_insert_with(|| {
+                    Arc::new(ide::packages(&self.assets, &self.package_index))
+                });
+                if let Some(world) = &mut self.world {
+                    world.set_packages(packages.clone());
+                }
+                let (world, source) = self.source(a.path.as_deref())?;
+                let doc = self.document.as_deref();
+                json(ide::complete(
+                    world,
+                    doc,
+                    &source,
+                    a.offset_utf16,
+                    a.explicit,
+                ))
+            }),
+            "hover" => parse(args).and_then(|a: CursorArgs| {
+                let (world, source) = self.source(a.path.as_deref())?;
+                let doc = self.document.as_deref();
+                json(ide::hover(world, doc, &source, a.offset_utf16))
+            }),
+            "signature" => parse(args).and_then(|a: CursorArgs| {
+                let (world, source) = self.source(a.path.as_deref())?;
+                json(signature::signature(world, &source, a.offset_utf16))
+            }),
+            "find_definition" => parse(args).and_then(|a: CursorArgs| {
+                let (world, source) = self.source(a.path.as_deref())?;
+                let doc = self.document.as_deref();
+                json(ide::definition(world, doc, &source, a.offset_utf16))
+            }),
+            "find_uses" => parse(args).and_then(|a: CursorArgs| {
+                json(
+                    self.with_uses(a.path.as_deref(), a.offset_utf16, |world, _, _, found| {
+                        Ok(names::describe(world, found))
+                    })?,
+                )
+            }),
+            "rename_uses" => parse(args).and_then(|a: RenameArgs| {
+                let files = |world: &EditorWorld, files: &[FileId], source: &Source, found: &_| {
+                    names::rename(world, files, &self.sources, source, found, a.to.trim())
+                };
+                match self.with_uses(a.path.as_deref(), a.offset_utf16, files)? {
+                    Some(edits) => json(edits),
+                    None => Err("There's no name here.".into()),
+                }
+            }),
+            "find_ties" => parse(args).and_then(|a: PartArgs| {
+                let (world, source) = self.source(Some(&a.path))?;
+                let at = |offset| source.lines().utf16_to_byte(offset);
+                let (Some(from), Some(to)) = (at(a.from), at(a.to)) else {
+                    return Err("that's past the end of the file".into());
+                };
+                json(names::ties(world, &source, from..to))
+            }),
+            "document_outline" => self
+                .compiled()
+                .and_then(|(world, doc)| json(ide::outline(world, doc))),
+            "list_references" => self
+                .compiled()
+                .and_then(|(world, doc)| json(refer::list(world, doc))),
+            "count_words" => parse(args)
+                .and_then(|a: CountArgs| json(self.count_words(a.path.as_deref(), a.selection)?)),
+            "count_sections" => self
+                .compiled()
+                .and_then(|(world, _)| json(ide::sections(world))),
+            "find_in_pages" if self.is_fitted() => self.printed().map(|_| String::new()),
+            "find_in_pages" => match (parse::<FindArgs>(args), &self.document) {
+                (Ok(args), Some(doc)) => {
+                    let doc = doc.clone();
+                    return Outcome::Detach(Box::new(move || json(find::find(&doc, &args))));
+                }
+                (Err(e), _) => Err(e),
+                (_, None) => Err("nothing compiled yet".into()),
+            },
+            "page_text" => parse(args).and_then(|a: PageArgs| {
+                let (_, doc) = self.printed()?;
+                json(find::page_text(doc, a.page_index)?)
+            }),
+            // Where a package is on disk, once it's been downloaded.
+            "obtain_package" => match parse(args) {
+                Ok(PackageArgs { spec }) => {
+                    let assets = self.assets.clone();
+                    return Outcome::Detach(Box::new(move || {
+                        let spec: PackageSpec = spec.parse().map_err(|e| format!("{e}"))?;
+                        let root = assets.packages.obtain(&spec).map_err(|e| e.to_string())?;
+                        json(root.path())
+                    }));
+                }
+                Err(e) => Err(e),
+            },
+            "list_symbols" => json(ide::symbols()),
+            "set_package_index" => parse(args).and_then(|a: IndexArgs| {
+                let text = std::fs::read_to_string(&a.file).map_err(|e| e.to_string())?;
+                self.package_index = ide::parse_index(&text)?;
+                self.packages = None;
+                json(self.package_index.len())
             }),
             "page_layout" => parse(args).and_then(|a: PageArgs| {
                 let (world, doc) = self.printed()?;
@@ -342,15 +565,19 @@ impl Compiler {
                 json(visual::edit_image(world, &a.target, a.edit)?)
             }),
             "export_document" => {
-                let request = parse::<ExportArgs>(args).map(|a| export::Request {
-                    format: a.format.to_lowercase(),
-                    path: a.path,
-                    ppi: a.ppi,
-                    pdf_standards: a.pdf_standards,
-                    pdf_tagged: a.pdf_tagged.unwrap_or(true),
-                    pretty: a.pretty,
+                let work = parse::<ExportArgs>(args).and_then(|a| {
+                    let request = export::Request {
+                        format: a.format.to_lowercase(),
+                        path: a.path,
+                        ppi: a.ppi,
+                        pdf_standards: a.pdf_standards,
+                        pdf_tagged: a.pdf_tagged.unwrap_or(true),
+                        pretty: a.pretty,
+                        pages: a.pages.filter(|p| !p.trim().is_empty()),
+                    };
+                    self.export(a.entry.as_deref(), request)
                 });
-                return match request.and_then(|r| self.export(r)) {
+                return match work {
                     Ok(work) => Outcome::Detach(work),
                     Err(e) => Outcome::Done(Err(e)),
                 };
@@ -368,6 +595,11 @@ impl Compiler {
         if self.session != Some(args.session) {
             self.session = Some(args.session);
             self.files.clear();
+            self.packages = None;
+            // Another project's, perhaps: nothing may be asked of it, or exported.
+            self.document = None;
+            self.slices.clear();
+            self.sources.clear();
             if let Some(world) = &mut self.world {
                 world.clear_overlays();
             }
@@ -427,12 +659,11 @@ impl Compiler {
             }
         }
         // The ghost goes from where it was to where it is.
-        let world = self.world.as_mut().expect("world was just set");
-        if let Some(key) = self.ghosted.take() {
-            if let (Some(id), Some(sync)) = (file_id(world, &key), self.files.get(&key)) {
-                world.set_overlay(id, sync.text.clone());
-            }
+        self.hide_ghost();
+        if !args.text_only {
+            self.ghosted = None;
         }
+        let world = self.world.as_mut().expect("world was just set");
         if let Some((key, at)) = ghost {
             let id = file_id(world, &key);
             let sync = self
@@ -444,6 +675,7 @@ impl Compiler {
                 text.insert(at as usize, live::GHOST as u16);
                 world.set_overlay(id, String::from_utf16_lossy(&text).into());
                 self.ghosted = Some(key);
+                self.ghost_shown = true;
             }
         }
         let apply_ms = t_apply.elapsed().as_millis() as u64;
@@ -464,6 +696,15 @@ impl Compiler {
                 .ok_or_else(|| format!("{entry} is outside the project folder"))?,
         };
         world.set_main(main);
+        world.set_options(args.options);
+        if args.text_only {
+            world.text_changed();
+            self.current &= changed.is_empty();
+            return Ok(CompileResult {
+                hashes,
+                ..Default::default()
+            });
+        }
         world.reset();
         self.current = false;
 
@@ -480,14 +721,11 @@ impl Compiler {
             warm::compile(&*world, last)
         });
         let compile_ms = t_compile.elapsed().as_millis() as u64;
-        // What hasn't been of use for a while goes. Undoing something soon after
-        // is still quick.
-        comemo::evict(30);
 
-        let sources = world
-            .dependencies()
-            .into_iter()
-            .filter_map(|id| world.path_for_id(id))
+        let read = world.dependencies();
+        let sources = read
+            .iter()
+            .filter_map(|id| world.path_for_id(*id))
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
         let mut diagnostics: Vec<Diagnostic> = warned
@@ -508,28 +746,41 @@ impl Compiler {
                 // Pages are only identified here; the preview fetches the ones it
                 // hasn't seen as images, rasterized on demand.
                 let t_pages = Instant::now();
-                let mut store = HashMap::with_capacity(doc.pages().len());
-                let mut show = |page: &Page| {
-                    let hash = format!("{:032x}", typst::utils::hash128(page));
-                    store.insert(hash.clone(), page.clone());
-                    result.pages.push(PageData {
-                        hash,
-                        width_pt: page.frame.width().to_pt(),
-                        height_pt: page.frame.height().to_pt(),
-                    });
-                };
                 self.slices.clear();
+                let mut pieces = vec![];
                 if is_fitted {
                     for slice in fit::slices(&doc) {
-                        show(&slice.piece);
+                        pieces.push(slice.piece);
                         self.slices.push((slice.page, slice.top));
                     }
-                } else {
-                    doc.pages().iter().for_each(show);
                 }
+                let pages: &[Page] = if is_fitted { &pieces } else { doc.pages() };
+                result.pages = pages
+                    .par_iter()
+                    .map(|p| PageData {
+                        hash: format!("{:032x}", typst::utils::hash128(p)),
+                        width_pt: p.frame.width().to_pt(),
+                        height_pt: p.frame.height().to_pt(),
+                    })
+                    .collect();
+                let hashes = result.pages.iter().map(|p| p.hash.clone());
+                let store = hashes.zip(pages.iter().cloned()).collect();
                 self.shared.pages.lock().replace(store);
+                // Typst takes a text to be in English where nothing says otherwise.
+                let says_english = |id: &FileId| {
+                    let source = world.source(*id);
+                    world
+                        .path_for_id(*id)
+                        .is_some_and(|path| path.extension() == Some("typ".as_ref()))
+                        && source.is_ok_and(|source| sets_english(source.text()))
+                };
+                result.language = language_of(doc.pages().iter().map(|page| &page.frame))
+                    .filter(|language| language != "en" || read.iter().any(says_english));
+                self.sources = read;
                 pages_ms = t_pages.elapsed().as_millis() as u64;
-                self.document = Some(Arc::new(doc));
+                self.outdated = self.document.replace(Arc::new(doc));
+                self.document_main = Some(main);
+                self.compile_ms = compile_ms;
                 self.current = self.ghosted.is_none();
                 result.success = true;
             }
@@ -541,6 +792,7 @@ impl Compiler {
                 diagnostics = all;
             }
         }
+        self.untidy = Some((result.success, compile_ms));
         result.diagnostics = diagnostics;
         result.timing = CompileTiming {
             apply_ms,
@@ -549,6 +801,20 @@ impl Compiler {
             total_ms: t_total.elapsed().as_millis() as u64,
         };
         Ok(result)
+    }
+
+    /// Gives the file with a ghost its own text again, though the document was
+    /// still made with it.
+    fn hide_ghost(&mut self) {
+        if !std::mem::take(&mut self.ghost_shown) {
+            return;
+        }
+        if let (Some(key), Some(world)) = (&self.ghosted, &mut self.world) {
+            if let (Some(id), Some(sync)) = (file_id(world, key), self.files.get(key)) {
+                world.set_overlay(id, sync.text.clone());
+                world.text_changed();
+            }
+        }
     }
 
     /// The `live` command: a compile, with what the page editor needs of it.
@@ -619,8 +885,47 @@ impl Compiler {
         })
     }
 
-    /// The world and document of the last successful compile, if it was for the
-    /// document's own paper. A fitted one isn't there to be worked on.
+    /// What a compile leaves to be cleared away. It can take a tenth as long as
+    /// the compile, so it's done once the preview has its answer.
+    pub fn tidy(&mut self) {
+        self.outdated = None;
+        if let Some((success, compile_ms)) = self.untidy.take() {
+            self.forget_unused(success, compile_ms);
+        }
+    }
+
+    /// Has Typst forget results that the last few compiles didn't use. It keeps
+    /// all of them otherwise, and in a long document each keystroke makes a
+    /// hundred megabytes of new ones.
+    fn forget_unused(&mut self, success: bool, compile_ms: u64) {
+        let pages = self.document.as_ref().map_or(1, |doc| doc.pages().len());
+        // Shorter documents can keep more, for going back and forth between two.
+        let mut compiles = (300 / pages.max(1)).clamp(1, 30);
+        if !success {
+            // A compile that stops at an error doesn't get to most of them, and
+            // they're needed once it's fixed. Usually it stops early and leaves
+            // little behind; what there is grows with the time it took.
+            self.failed_ms += compile_ms;
+            if self.failed_ms < 5 * self.compile_ms.max(200) {
+                return;
+            }
+            compiles += 2;
+        }
+        self.failed_ms = 0;
+        // Through `typst`, so it's the same version of comemo, and the same cache.
+        typst::comemo::evict(compiles);
+    }
+
+    /// The world and document of the last successful compile.
+    fn compiled(&self) -> Result<(&EditorWorld, &PagedDocument), String> {
+        match (&self.world, &self.document) {
+            (Some(world), Some(doc)) => Ok((world, doc)),
+            _ => Err("nothing compiled yet".into()),
+        }
+    }
+
+    /// The same, if it was for the document's own paper. A fitted one isn't there
+    /// to be worked on.
     fn printed(&self) -> Result<(&EditorWorld, &PagedDocument), String> {
         match (&self.world, &self.document) {
             _ if self.is_fitted() => Err("the document isn't shown on its own paper".into()),
@@ -642,6 +947,70 @@ impl Compiler {
             pos.page = piece;
         }
         pos
+    }
+
+    /// A file's text as of the last compile, and the world it's in. Unlike
+    /// `compiled`, this is there after a compile failed, which is the usual
+    /// state of things while something is being typed.
+    fn source(&self, path: Option<&str>) -> Result<(&EditorWorld, Source), String> {
+        let world = self.world.as_ref().ok_or("nothing compiled yet")?;
+        let id = file_id(world, path.unwrap_or(UNTITLED_KEY))
+            .ok_or("the file is outside the project folder")?;
+        let source = world.source(id).map_err(|e| e.to_string())?;
+        Ok((world, source))
+    }
+
+    /// Finds the label or name at an offset of a file everywhere in the project,
+    /// and gives it to `with`, along with the project's files. `None` if there's
+    /// nothing of the kind there.
+    fn with_uses<T>(
+        &self,
+        path: Option<&str>,
+        offset: u32,
+        with: impl Fn(&EditorWorld, &[FileId], &Source, &names::Found) -> Result<T, String>,
+    ) -> Result<Option<T>, String> {
+        let (world, source) = self.source(path)?;
+        let cursor = source.lines().utf16_to_byte(offset as usize);
+        let cursor = cursor.ok_or("that's past the end of the file")?;
+        let mut files = vec![source.id()];
+        if path.is_some() {
+            let all = crate::list_project_files(&world.root().to_string_lossy())?;
+            let typst = all.iter().filter(|f| !f.is_dir && f.name.ends_with(".typ"));
+            files.extend(typst.filter_map(|f| world.id_for_path(Path::new(&f.path))));
+            files.sort_by_key(|id| world.path_for_id(*id));
+            files.dedup();
+        }
+        names::find(world, &files, &self.sources, &source, cursor)
+            .map(|found| with(world, &files, &source, &found))
+            .transpose()
+    }
+
+    fn count_words(
+        &self,
+        path: Option<&str>,
+        selection: Option<(u32, u32)>,
+    ) -> Result<Counts, String> {
+        let (world, source) = self.source(path)?;
+        let count = |source: &Source| ide::count_words(source.root(), 0..source.text().len());
+        let mut document = ide::Count::default();
+        for &id in &self.sources {
+            let is_typst = id.vpath().extension() == Some("typ");
+            if id == untitled_id() || (is_typst && matches!(id.root(), VirtualRoot::Project)) {
+                if let Ok(source) = world.source(id) {
+                    document += count(&source);
+                }
+            }
+        }
+        let selection = selection.and_then(|(from, to)| {
+            let from = source.lines().utf16_to_byte(from as usize)?;
+            let to = source.lines().utf16_to_byte(to as usize)?;
+            Some(ide::count_words(source.root(), from..to))
+        });
+        Ok(Counts {
+            file: count(&source),
+            selection,
+            document,
+        })
     }
 
     pub fn jump_from_click(&self, page_index: usize, x: f64, y: f64) -> Result<JumpResult, String> {
@@ -726,55 +1095,63 @@ impl Compiler {
         Ok(positions.into_iter().map(|pos| self.shown(pos)).collect())
     }
 
-    /// Prepares an export to run on its own thread. PDF, SVG and PNG use the
-    /// last compiled document, unless that's fitted to a screen; HTML and
-    /// bundles compile again, in a fork of the world.
-    fn export(&mut self, request: export::Request) -> Result<Detached, String> {
+    /// Prepares an export of `entry`, or else of what was compiled last, to run
+    /// on its own thread. PDF, SVG and PNG use the last compiled document if
+    /// that's the one, and isn't fitted to a screen; HTML and bundles compile
+    /// again, in a fork of the world.
+    fn export(
+        &mut self,
+        entry: Option<&str>,
+        request: export::Request,
+    ) -> Result<Detached, String> {
         // Not with a ghost in it.
         if let (Some(_), Some(session)) = (&self.ghosted, self.session) {
             let (root, entry) = self.target.clone();
+            let options = self.world.as_ref().map(|world| world.options().clone());
             let args = CompileArgs {
                 session,
                 root,
                 entry,
                 files: vec![],
                 fit: None,
+                options: options.unwrap_or_default(),
+                text_only: false,
             };
             self.compile(args, None)?;
         }
-        if matches!(request.format.as_str(), "html" | "bundle") {
-            let world = self.world.as_ref().ok_or("nothing compiled yet")?.fork();
-            return Ok(Box::new(move || {
-                let mut world = world;
-                world.reset();
-                let result = if request.format == "html" {
-                    let doc = typst::compile::<HtmlDocument>(&world)
-                        .output
+        let mut world = self.world.as_ref().ok_or("nothing compiled yet")?.fork();
+        let main = match entry {
+            Some(path) => world
+                .id_for_path(Path::new(path))
+                .ok_or("that file is outside the project folder")?,
+            None => world.main(),
+        };
+        let is_paged = !matches!(request.format.as_str(), "html" | "bundle");
+        if let (true, Some(doc)) = (is_paged, &self.document) {
+            if self.document_main == Some(main) && !self.is_fitted() {
+                let doc = doc.clone();
+                return Ok(Box::new(move || {
+                    let result = export::paged(&doc, &request)
                         .map_err(|diags| export::format_diags(&world, &diags))?;
-                    export::html(&doc, &request)
-                } else {
-                    let bundle = typst::compile::<Bundle>(&world)
-                        .output
-                        .map_err(|diags| export::format_diags(&world, &diags))?;
-                    export::bundle(&bundle, &request)
-                };
-                let result = result.map_err(|diags| export::format_diags(&world, &diags))?;
-                serde_json::to_string(&result).map_err(|e| e.to_string())
-            }));
+                    serde_json::to_string(&result).map_err(|e| e.to_string())
+                }));
+            }
         }
-        let world = self.world.as_ref().ok_or("nothing compiled yet")?.fork();
-        let doc = self.document.clone().ok_or("nothing compiled yet")?;
-        let doc = (!self.is_fitted()).then_some(doc);
         Ok(Box::new(move || {
-            let doc = match doc {
-                Some(doc) => doc,
-                None => typst::compile::<PagedDocument>(&world)
+            world.set_main(main);
+            world.reset();
+            let result = match request.format.as_str() {
+                "html" => typst::compile::<HtmlDocument>(&world)
                     .output
-                    .map(Arc::new)
-                    .map_err(|diags| export::format_diags(&world, &diags))?,
+                    .and_then(|doc| export::html(&doc, &request)),
+                "bundle" => typst::compile::<Bundle>(&world)
+                    .output
+                    .and_then(|bundle| export::bundle(&bundle, &request)),
+                _ => typst::compile::<PagedDocument>(&world)
+                    .output
+                    .and_then(|doc| export::paged(&doc, &request)),
             };
-            let result = export::paged(&doc, &request)
-                .map_err(|diags| export::format_diags(&world, &diags))?;
+            let result = result.map_err(|diags| export::format_diags(&world, &diags))?;
             serde_json::to_string(&result).map_err(|e| e.to_string())
         }))
     }
@@ -874,6 +1251,44 @@ fn cursor_positions(doc: &PagedDocument, source: &Source, cursor: usize) -> Vec<
                 })
         })
         .collect()
+}
+
+/// The language most of the text is in, by about the first thousand characters in the
+/// first pages: a title page alone may not say.
+fn language_of<'a>(frames: impl Iterator<Item = &'a Frame>) -> Option<String> {
+    let mut lengths = BTreeMap::new();
+    for frame in frames.take(20) {
+        count_languages(frame, &mut lengths);
+        if lengths.values().sum::<usize>() > 1000 {
+            break;
+        }
+    }
+    let (language, _) = lengths.into_iter().max_by_key(|(_, length)| *length)?;
+    Some(language)
+}
+
+/// Whether there's a `lang: "en"` in the text.
+fn sets_english(text: &str) -> bool {
+    text.match_indices("\"en\"").any(|(at, _)| {
+        let before = text[..at].trim_end().strip_suffix(':');
+        before.is_some_and(|before| before.trim_end().ends_with("lang"))
+    })
+}
+
+fn count_languages(frame: &Frame, lengths: &mut BTreeMap<String, usize>) {
+    for (_, item) in frame.items() {
+        match item {
+            FrameItem::Group(group) => count_languages(&group.frame, lengths),
+            FrameItem::Text(text) => {
+                let language = match &text.region {
+                    Some(region) => format!("{}-{}", text.lang.as_str(), region.as_str()),
+                    None => text.lang.as_str().into(),
+                };
+                *lengths.entry(language).or_default() += text.glyphs.len();
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The glyphs for one place in the source, and their size.

@@ -1,7 +1,7 @@
 // The few native capabilities the frontend needs; it reaches them through
 // src/platform.js.
 /* global window */
-const { contextBridge, ipcRenderer, webUtils } = require("electron");
+const { contextBridge, ipcRenderer, webFrame, webUtils } = require("electron");
 
 // For channels that answer { value } or { error } (see `handle` in main.js).
 async function call(channel, ...args) {
@@ -9,6 +9,12 @@ async function call(channel, ...args) {
   if ("error" in result) throw result.error;
   return result.value;
 }
+
+// The window buttons are drawn over the title bar, so they're in its colors, and
+// as high as it is at the window's zoom.
+let titleBarColors = {};
+const updateTitleBar = () =>
+  ipcRenderer.send("galley:title-bar", { ...titleBarColors, zoom: webFrame.getZoomFactor() });
 
 contextBridge.exposeInMainWorld("galley", {
   invoke: (command, args) => call("galley:invoke", command, args),
@@ -40,7 +46,19 @@ contextBridge.exposeInMainWorld("galley", {
   onOpenRequest: (callback) => ipcRenderer.on("galley:open", (_event, target) => callback(target)),
   onCloseRequested: (callback) => ipcRenderer.on("galley:close-requested", () => callback()),
   closeWindow: () => ipcRenderer.invoke("galley:close-window"),
-  setTitleBarColors: (colors) => ipcRenderer.send("galley:title-bar", colors),
+  stayOpen: () => ipcRenderer.invoke("galley:stay-open"),
+  setTitleBarColors(colors) {
+    titleBarColors = colors;
+    updateTitleBar();
+  },
+  setZoom(factor) {
+    if (Math.abs(webFrame.getZoomFactor() - factor) < 0.001) return;
+    webFrame.setZoomFactor(factor);
+    updateTitleBar();
+  },
+  // Those of `words` that aren't in the dictionary in use, and what one might be.
+  misspelled: (words) => words.filter((word) => webFrame.isWordMisspelled(word)),
+  spellings: (word) => webFrame.getWordSuggestions(word),
   // Where a dropped file is on disk (Electron no longer puts it on `File`).
   pathForFile: (file) => webUtils.getPathForFile(file),
 });
