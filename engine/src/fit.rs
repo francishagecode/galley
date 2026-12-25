@@ -206,7 +206,7 @@ fn find_paper(node: &LinkedNode, room: Abs, changes: &mut Vec<(Range<usize>, &'s
                         && given.as_str() == "width"
                         && is_wider(named.expr(), room)
                     {
-                        let value = arg.children().last().expect("it has a value").range();
+                        let value = arg.children().next_back().expect("it has a value").range();
                         let all = if value.len() < 4 { "99%" } else { "100%" };
                         changes.push((value, all));
                     }
@@ -343,7 +343,7 @@ fn cuts(frame: &Frame) -> Vec<Abs> {
     if height > usual * 1.5 {
         let mut spans = Vec::new();
         vertical_spans(frame, Transform::identity(), &mut spans);
-        spans.sort_by(|a, b| a.0.cmp(&b.0));
+        spans.sort_by_key(|span| span.0);
         // The middles of what's empty between them.
         let mut gaps = Vec::new();
         let mut end = Abs::zero();
