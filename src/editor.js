@@ -462,6 +462,16 @@ const themedEditor = EditorView.theme(
       overflowWrap: "anywhere",
     },
     ".cm-info.is-code": { fontFamily: "var(--ed-font)", fontSize: "12px" },
+    ".cm-info.is-picture": { maxHeight: "none", color: "var(--fg-dim)", fontSize: "11.5px" },
+    // Images can be drawn in black on nothing, so they're on paper here.
+    ".cm-info.is-picture img": {
+      display: "block",
+      maxWidth: "240px",
+      maxHeight: "180px",
+      margin: "2px 0 6px",
+      borderRadius: "var(--r-sm)",
+      backgroundColor: "#fff",
+    },
     // Compile errors and warnings (see showDiagnostics).
     ".cm-lintRange-error, .cm-lintRange-warning": {
       backgroundImage: "none",

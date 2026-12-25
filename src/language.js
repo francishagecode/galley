@@ -5,7 +5,7 @@
 // for the compile that's under way. In a long document that can take a moment;
 // completions fall back on a built-in list rather than keep anyone waiting.
 
-import { hoverTooltip } from "@codemirror/view";
+import { hoverTooltip, repositionTooltips } from "@codemirror/view";
 import { completionPlace, engineCompletions, knownCompletions } from "./typst-complete.js";
 import { h } from "./dom.js";
 import { signatureHints } from "./signature.js";
@@ -13,13 +13,25 @@ import { signatureHints } from "./signature.js";
 /** How long to wait for the engine when there's a built-in list to offer. */
 const PATIENCE = 250;
 
+/** The image that's named where the pointer is. */
+function pictureTip({ from, to, url, name }) {
+  const create = (view) => {
+    const reposition = () => repositionTooltips(view);
+    const image = h("img", { src: url, alt: "", on: { load: reposition, error: reposition } });
+    return { dom: h("div", { class: "cm-info is-picture" }, image, name) };
+  };
+  return { pos: from, end: to, above: true, create };
+}
+
 /**
  * `invoke` calls the engine; `caughtUp(ms)` resolves to whether it has the
  * editor's text, waiting up to that long; `path()` is the file in the editor
  * (null for the untitled document), and `hovers()` whether to say what's
  * under the pointer, and `hints()` what a function takes while it's written.
+ * `picture(state, pos)` is what the text there shows, if that's an image: `{ from, to,
+ * url, name }`.
  */
-export function createLanguage({ invoke, caughtUp, path, hovers, hints }) {
+export function createLanguage({ invoke, caughtUp, path, hovers, hints, picture }) {
   /** The engine's answer about `offset`; undefined if it doesn't have the text in time. */
   async function ask(command, offset, args = {}, patience = 5000) {
     const file = path();
@@ -53,6 +65,8 @@ export function createLanguage({ invoke, caughtUp, path, hovers, hints }) {
   const hover = hoverTooltip(
     async (view, pos) => {
       if (!hovers()) return null;
+      const shown = picture(view.state, pos);
+      if (shown) return pictureTip(shown);
       const found = await ask("hover", pos, {}, 1000);
       if (!found || found.to > view.state.doc.length) return null;
       return {

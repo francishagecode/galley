@@ -269,6 +269,17 @@ export function createResources(el, options) {
   render();
 
   return {
+    /** Brings up the image at `path`, and selects it. */
+    show(path) {
+      if (query) {
+        query = filter.value = "";
+        render();
+      }
+      const found = [...list.querySelectorAll(".asset")].find((el) => el.dataset.path === path);
+      found?.scrollIntoView({ block: "nearest" });
+      found?.focus();
+    },
+
     /** Shows the image files among `files` (from `list_project_files`) under `projectRoot`. */
     setFiles(files, projectRoot) {
       root = projectRoot;

@@ -5,6 +5,7 @@ import "./settings.css";
 import "./git.css";
 import "./panels.css";
 import {
+  assetThumbUrl,
   ask,
   closeWindow,
   git as gitCall,
@@ -83,6 +84,7 @@ import {
 import { createHome } from "./home.js";
 import { createKeeper } from "./keep-unsaved.js";
 import { createLanguage } from "./language.js";
+import { linkAt } from "./links.js";
 import {
   DEFAULT_SETTINGS,
   LIMITS,
@@ -129,7 +131,7 @@ import {
   sectionsOf,
 } from "./sections.js";
 import { createPlaces } from "./places.js";
-import { loosePaths, movedPath, writePath } from "./references.js";
+import { loosePaths, movedPath, resolvePath, writePath } from "./references.js";
 import { pathForSection, sectionFile, whatBreaks } from "./split.js";
 import { createSpelling, spellingTheme, wordList } from "./spelling.js";
 import { isName, modeForInsert } from "./typst-language.js";
@@ -380,6 +382,11 @@ const language = createLanguage({
   path: () => activePath,
   hovers: () => settings.hoverInfo,
   hints: () => settings.parameterHints,
+  picture(state, pos) {
+    const { from, to, file } = leadsTo(state, pos) ?? {};
+    if (!file || !IMAGE_FILE.test(file.path)) return null;
+    return { from, to, url: assetThumbUrl(file.path, 480, file.modified), name: file.rel_path };
+  },
 });
 
 /** The settings as the editor has them now: focus mode leaves some things out. */
@@ -411,13 +418,13 @@ function editorOptions() {
   };
 }
 
-// Ctrl+click on a name goes to where it's defined. Elsewhere it puts another
-// cursor there, as CodeMirror has it.
+// Ctrl+click on a name goes to where it's defined, and on an address or a path to what
+// it leads to. Elsewhere it puts another cursor there, as CodeMirror has it.
 const ctrlClick = EditorView.domEventHandlers({
   mousedown(e, editor) {
     if (e.button !== 0 || !(isMac ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey) return false;
     const pos = editor.posAtCoords({ x: e.clientX, y: e.clientY });
-    if (pos == null || !isName(editor.state, pos)) return false;
+    if (pos == null || !(isName(editor.state, pos) || leadsTo(editor.state, pos))) return false;
     e.preventDefault();
     goToDefinition(pos);
     return true;
@@ -881,8 +888,31 @@ function renderErrorBox(list) {
   errorBoxEl.hidden = errors.length === 0;
 }
 
-/** Goes to where the name at `pos` is defined. */
+/** What the text at `pos` leads to: an address (`url`), or a `file` of the project. */
+function leadsTo(state, pos) {
+  const link = linkAt(state, pos);
+  if (!link || link.url) return link;
+  const here = nameOf(activePath);
+  const path = here && resolvePath(link.written, here);
+  const file = path && project.files.find((f) => !f.is_dir && f.rel_path === path);
+  return file ? { ...link, file } : null;
+}
+
+async function showFile({ path, name }) {
+  if (IMAGE_FILE.test(path)) {
+    showSidebarTab("images");
+    return resources.show(path);
+  }
+  if (!isText(path) && !isTypst(path)) return flashStatus(`Galley can't show ${name}.`);
+  places.leave();
+  await loadFileIntoView(path);
+}
+
+/** Goes to what the text at `pos` leads to, or where the name there is defined. */
 async function goToDefinition(pos = view.state.selection.main.head) {
+  const { url, file } = leadsTo(view.state, pos) ?? {};
+  if (url) return followLink(url);
+  if (file) return showFile(file);
   const found = await language.definition(pos);
   if (found === undefined) flashStatus(STILL_READING);
   else if (!found) flashStatus("There's no definition to go to here.");

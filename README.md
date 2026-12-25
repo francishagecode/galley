@@ -23,8 +23,9 @@ bundles.
 
 - **Suggestions** come from Typst itself: functions and their arguments, labels,
   citations, files, fonts, packages and your own definitions. Rest the pointer
-  on a name to see what it is; `F12` or `Ctrl`+click goes to where it's defined,
-  and `Shift+F12` lists where it's used. While you write a call, its parameters
+  on a name to see what it is, or on an image's path to see the image; `F12` or
+  `Ctrl`+click goes to where a name is defined, or to the file or the address that's
+  written there, and `Shift+F12` lists where a name is used. While you write a call, its parameters
   show above it (`Ctrl+Shift+Space` brings them back).
 - **Problems** come with a fix where there's an obvious one: the name that was
   probably meant, an import that's missing, a unit, or `# Title` and `**bold**` from
