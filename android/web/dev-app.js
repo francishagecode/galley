@@ -73,6 +73,11 @@ function createDevApp() {
     "app.photo": () => pick({ kind: "images" }),
     "app.clipboard": () => clipboard,
     "app.colors": (colors) => void Object.assign(window.galleyDev, { colors }),
+    // As if the app was opened for something: ?launch={"kind":"page"}
+    "app.ready"() {
+      const request = new URLSearchParams(location.search).get("launch");
+      if (request) emit({ type: "launch", request: JSON.parse(request) });
+    },
   };
 
   // Where the keyboard would be. It comes with the focus, as on a phone, and "k"

@@ -97,14 +97,9 @@ listen("resume", () => {
 
 // --- What the app is asked to open -------------------------------------------
 
-let openListener = null;
-let launch = null; // for when the page isn't ready yet
-
-function onLaunch(request) {
-  if (openListener) openListener(request);
-  else launch = request;
-}
-listen("launch", ({ request }) => onLaunch(request));
+let onLaunch = null;
+let launch = null; // before there's anyone to tell
+listen("launch", ({ request }) => (onLaunch ? onLaunch(request) : (launch = request)));
 
 // --- Projects ----------------------------------------------------------------
 
@@ -198,13 +193,18 @@ async function adopt(file) {
       await rm(file, { force: true });
       throw new Error("Galley opens Typst and Markdown files, and projects as ZIP archives.");
     }
+    let text = await readFile(file, "utf8");
+    if (/^\.(md|markdown)$/.test(ext) || (ext !== ".typ" && looksLikeMarkdown(text))) {
+      text = fromMarkdown(text);
+    }
+    await rm(file, { force: true });
+    // The same file opened again, with nothing done to it since.
+    const before = path.join(dirs.projects, name);
+    if (text === (await readFile(path.join(before, "main.typ"), "utf8").catch(() => null))) {
+      return before;
+    }
     await mkdir(dir);
-    const main = path.join(dir, "main.typ");
-    const text = ext === ".typ" ? "" : await readFile(file, "utf8");
-    if (/^\.(md|markdown)$/.test(ext) || looksLikeMarkdown(text)) {
-      await writeFile(main, fromMarkdown(text));
-      await rm(file, { force: true });
-    } else await rename(file, main);
+    await writeFile(path.join(dir, "main.typ"), text);
   }
   return dir;
 }
@@ -279,7 +279,7 @@ window.galley = {
     if (root) seen = await snapshot(root).catch(() => new Map());
   },
   onFilesChanged: (callback) => filesListeners.push(callback),
-  takeLaunchTarget: async () => null, // see `phone.onLaunch`
+  takeLaunchTarget: async () => null, // see `phone.launched`
   onOpenRequest: () => {},
   onCloseRequested: () => {},
   closeWindow: () => call("app.leave"),
@@ -299,15 +299,16 @@ window.galley = {
     /** Calls back when the app goes to the background ("pause") and the like. */
     listen,
     /**
-     * Calls back with what the app was asked for from outside: `{ kind }` is
-     * "note", "page", "open" or "project" (with `path`), "share" (with `text` and
-     * `files`), or "failed" when a file couldn't be read.
+     * Resolves to what the app was opened for, if anything, and calls back with what
+     * it's asked for from then on: `{ kind }` is "note", "page", "open" or "project"
+     * (with `path`), "share" (with `text` and `files`), or "failed" when a file
+     * couldn't be read.
      */
-    onLaunch(callback) {
-      openListener = callback;
-      if (launch) callback(launch);
-      launch = null;
-      call("app.ready"); // the app keeps what happens until then
+    async launched(callback) {
+      await call("app.ready"); // the app keeps what happens until then
+      const first = launch;
+      onLaunch = callback;
+      return first;
     },
     renameProject,
     adopt,

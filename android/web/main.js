@@ -4,5 +4,4 @@ import "./host.js";
 import { boot, workspace } from "../../src/main.js";
 import { createPhone } from "../../src/mobile/index.js";
 
-createPhone(workspace);
-await boot();
+await createPhone(workspace)(boot);

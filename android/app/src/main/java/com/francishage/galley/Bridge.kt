@@ -98,7 +98,7 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
 
     private fun run(command: String, args: JSONObject, reply: Reply) {
         when (command) {
-            "app.ready" -> activity.pageIsReady()
+            "app.ready" -> return activity.pageIsReady { reply.done() }
             "app.pick" -> return pick(args.getString("kind"), args.optBoolean("multiple"), reply)
             "app.photo" -> return takePhoto(reply)
             "app.saveCopy" -> return saveCopy(File(args.getString("path")), reply)

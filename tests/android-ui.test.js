@@ -4,7 +4,7 @@
 // usual place.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -329,6 +329,40 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     const scrolled = await page.locator(".preview-scroll").evaluate((el) => el.scrollTop);
     assert.ok(scrolled < 8, `${scrolled}`);
     await page.getByRole("tab", { name: "Write" }).tap();
+    await button("Projects").tap();
+  });
+
+  step("opened for something, it opens that and not what was last", async () => {
+    await page.locator(".project-card", { hasText: "Birds of the coast" }).tap();
+    await page.locator(".cm-content", { hasText: "Gulls" }).waitFor();
+    const request = { kind: "project", path: project("Trip") };
+    await page.goto(new URL(`?launch=${encodeURIComponent(JSON.stringify(request))}`, page.url()).href); // prettier-ignore
+    await page.locator("body:not(.booting) .cm-content", { hasText: "The sea" }).waitFor();
+    await page.waitForTimeout(700);
+    assert.equal(await page.locator(".phone-title b").textContent(), "Trip");
+    await page.goto(new URL("/", page.url()).href);
+    await page.locator("body:not(.booting) .cm-content", { hasText: "The sea" }).waitFor();
+    await button("Projects").tap();
+  });
+
+  step("a file from elsewhere becomes a project, once", async () => {
+    // Every time, the app copies it to where the page can have it.
+    const open = async (text) => {
+      const file = path.join(dir, "Harbour.typ");
+      writeFileSync(file, text);
+      const request = { kind: "open", path: file };
+      await page.evaluate((request) => globalThis.galleyDev.emit({ type: "launch", request }), request); // prettier-ignore
+      await page.locator(".cm-content", { hasText: text }).waitFor();
+    };
+    const copies = () => readdirSync(project()).filter((name) => name.startsWith("Harbour"));
+    await open("Boats at rest");
+    assert.deepEqual(copies(), ["Harbour"]);
+    await back();
+    await open("Boats at rest");
+    assert.deepEqual(copies(), ["Harbour"]);
+    await open("Boats at sea"); // another file of that name
+    assert.deepEqual(copies().sort(), ["Harbour", "Harbour 2"]);
+    assert.equal(readFileSync(project("Harbour/main.typ"), "utf8"), "Boats at rest");
     await button("Projects").tap();
   });
 

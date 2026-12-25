@@ -1,6 +1,7 @@
 // The phone's interface, around the editor and preview it shares with the desktop:
 // writing first, everything else a thumb's reach away. `createPhone` puts it in
-// place before the first project opens; see `workspace` in main.js.
+// place before the first project opens; see `workspace` in main.js. It returns what
+// starts the app.
 import "./mobile.css";
 import { closeSearchPanel, searchPanelOpen, openSearchPanel } from "@codemirror/search";
 import { redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
@@ -886,7 +887,7 @@ export function createPhone(workspace) {
   // Whatever happens, the last minute's cursor and scroll aren't worth more than this.
   setInterval(() => document.visibilityState === "visible" && workspace.saveProjectState(), 30000);
 
-  phone.onLaunch(async (request) => {
+  async function answer(request) {
     try {
       if (request.kind === "note") notes.write();
       else if (request.kind === "page") await screen.blank();
@@ -902,7 +903,15 @@ export function createPhone(workspace) {
     } catch (e) {
       failed(e);
     }
-  });
+  }
 
   phone.trash.prune().catch(() => {});
+
+  /** Starts with what the app was opened for; or else, by `boot`, where it was left. */
+  return async function start(boot) {
+    const request = await phone.launched(answer);
+    if (["page", "project", "open"].includes(request?.kind)) await answer(request);
+    else if (request) answer(request); // a sheet, over whatever there is
+    if (!project.kind) await boot();
+  };
 }

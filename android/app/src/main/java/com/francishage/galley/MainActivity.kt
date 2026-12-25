@@ -45,6 +45,8 @@ class MainActivity : Activity() {
 
     // Events from before the page could hear them.
     private var waiting: MutableList<JSONObject>? = mutableListOf()
+    private var copies = 0 // of files the page is to open, that aren't finished
+    private val afterCopies = mutableListOf<() -> Unit>()
     private var keyboardOpen = false
 
     override fun onCreate(state: Bundle?) {
@@ -91,6 +93,8 @@ class MainActivity : Activity() {
             allowFileAccess = false
             allowContentAccess = false
             setSupportZoom(false)
+            // With a keyboard attached, it'd go to the page's first button, not where it was.
+            setNeedInitialFocus(false)
             textZoom = textZoom.coerceAtMost(LARGEST_TEXT)
         }
         web.setBackgroundColor(Color.TRANSPARENT)
@@ -184,11 +188,12 @@ class MainActivity : Activity() {
         web.evaluateJavascript("galleyMessages(${JSONArray(messages)})") { then() }
     }
 
-    /** The page is up and listening. */
-    fun pageIsReady() {
-        val events = waiting ?: return
+    /** The page is up and listening. Goes on with `then` once it knows what it was opened for. */
+    fun pageIsReady(then: () -> Unit) {
+        val events = waiting.orEmpty()
         waiting = null
         if (events.isNotEmpty()) send(events) {}
+        if (copies == 0) then() else afterCopies.add(then)
     }
 
     private fun emitPower() = emit("power") { put("saver", power.isPowerSaveMode) }
@@ -252,13 +257,14 @@ class MainActivity : Activity() {
             }
             Intent.ACTION_VIEW, Intent.ACTION_EDIT -> {
                 val uri = intent.data ?: return
-                copied(listOf(uri)) { launched(request.put("kind", "open").put("path", it[0].path)) }
+                copied(listOf(uri)) { open(it[0]) }
             }
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
                 val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
                 val title = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
                 copied(streams(intent)) { files ->
-                    share(files, if (title.isBlank() || title in text) text else "$title\n$text")
+                    if (files.size == 1 && intent.type?.startsWith("text/") == true) open(files[0])
+                    else share(files, if (title.isBlank() || title in text) text else "$title\n$text")
                 }
             }
         }
@@ -270,6 +276,8 @@ class MainActivity : Activity() {
             .put("files", JSONArray(files.map(File::getPath))),
     )
 
+    private fun open(file: File) = launched(JSONObject().put("kind", "open").put("path", file.path))
+
     private fun launched(request: JSONObject) = emit("launch") { put("request", request) }
 
     private fun streams(intent: Intent): List<Uri> {
@@ -278,6 +286,7 @@ class MainActivity : Activity() {
     }
 
     private fun copied(uris: List<Uri>, then: (List<File>) -> Unit) {
+        copies++
         galley.worker.execute {
             // Only what other apps offer: their files, not a path of ours they name.
             val offered = uris.filter { it.scheme == "content" && it.authority?.startsWith(packageName) != true }
@@ -285,6 +294,10 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (files.isNotEmpty() || uris.isEmpty()) then(files)
                 else launched(JSONObject().put("kind", "failed"))
+                if (--copies == 0) {
+                    afterCopies.forEach { it() }
+                    afterCopies.clear()
+                }
             }
         }
     }

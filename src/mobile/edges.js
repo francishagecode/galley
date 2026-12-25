@@ -43,6 +43,7 @@ export function followEdges(paint) {
   let queued = false;
   function look() {
     queued = false;
+    if (document.body.classList.contains("booting")) return; // nothing to go with yet
     const colors = { top: colorAt(1), bottom: colorAt(innerHeight - 2) };
     const next = colors.top + colors.bottom;
     if (next === last) return;

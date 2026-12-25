@@ -9,9 +9,14 @@
   display: none !important;
 }
 
-/* Until there's something to see: the window's own color, in the theme's. */
-.phone.booting {
+/* Until there's something to see: the window's own color, in the system's theme. */
+.phone.booting,
+body:not([class*="theme-"]) {
   background: none;
+}
+
+body:not([class*="theme-"]) {
+  visibility: hidden;
 }
 
 body.phone {

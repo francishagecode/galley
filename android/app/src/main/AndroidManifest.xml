@@ -40,11 +40,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Shared to Galley: a new note, or something for one. -->
+            <!-- Shared to Galley: a new note, something for one, or a document. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="text/x-typst" />
+                <data android:mimeType="text/markdown" />
                 <data android:mimeType="image/*" />
             </intent-filter>
             <intent-filter>
@@ -54,7 +56,8 @@
             </intent-filter>
 
             <!-- Opened with Galley: a Typst file or an archive of a project. Android has
-                 no type for the former, so it goes by the name when it's in the address. -->
+                 no type for the former, nor is its name always in the address, so this
+                 takes any file of an unknown type. The page says so if it's no use. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -63,16 +66,7 @@
                 <data android:mimeType="text/x-typst" />
                 <data android:mimeType="text/markdown" />
                 <data android:mimeType="application/zip" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" />
-                <data android:host="*" />
                 <data android:mimeType="application/octet-stream" />
-                <data android:pathPattern=".*\\.typ" />
-                <data android:pathPattern=".*\\..*\\.typ" />
-                <data android:pathPattern=".*\\..*\\..*\\.typ" />
             </intent-filter>
 
             <meta-data
