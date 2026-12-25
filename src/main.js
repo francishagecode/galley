@@ -297,13 +297,14 @@ const exportPanel = document.getElementById("export-panel");
 
 // A toolbar popover: opened by its button, closed by it, by a click outside or
 // by Escape.
-function makePopover(panel, btn, { onOpen } = {}) {
+function makePopover(panel, btn, { onOpen, onClose } = {}) {
   function toggle(force) {
     const isOpen = !panel.hidden;
     const next = force !== undefined ? force : !isOpen;
     panel.hidden = !next;
     btn.classList.toggle("is-active", next);
     if (next) onOpen?.();
+    else if (isOpen) onClose?.();
   }
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1129,10 +1130,7 @@ async function compile() {
   if (result.success) {
     previewedPath = target;
     arrange.invalidate();
-    requestAnimationFrame(() => {
-      renderPages(result.pages);
-      arrange.compiled();
-    });
+    drawPagesSoon(result.pages);
     noteUsedImages(result.sources);
     clearError();
     setDiagnostics(result.diagnostics);
@@ -1234,6 +1232,21 @@ function showLastPages(last) {
 
 /** The window the preview is in: this one, or its own. */
 const previewWindow = () => previewEl.ownerDocument.defaultView;
+
+let pagesToDraw = null; // from the last compile, in the next frame
+
+function drawPagesSoon(pages) {
+  if (!pagesToDraw) previewWindow().requestAnimationFrame(drawPages);
+  pagesToDraw = { pages, session };
+}
+
+function drawPages() {
+  const next = pagesToDraw;
+  pagesToDraw = null;
+  if (next?.session !== session) return;
+  renderPages(next.pages);
+  arrange.compiled();
+}
 
 // Pages are shown as PNGs rasterized by the engine (the `galley-page:`
 // protocol) at the exact device-pixel width they're displayed at. The browser
@@ -2682,11 +2695,13 @@ function setFocusMode(on) {
 const popOut = createPopOut({
   pane: previewPaneEl,
   moving() {
+    presenter.end();
     const place = previewPlace();
     cancelCursorSync();
     return (isOut) => {
       // Frames asked of the window before may never come.
       fitFrame = pageNumberFrame = null;
+      drawPages();
       observePages();
       observePreviewSize();
       watchPixelRatio();
@@ -3345,24 +3360,27 @@ async function sectionOf(item) {
   return index < 0 ? null : { key, doc, sections, index };
 }
 
-/** Moves a section to `at`, and the cursor with it if it's in there. */
+/** Moves a section to `at`, and the cursor with it if it's in there. Resolves to where it is. */
 async function moveSectionTo({ key, doc, sections, index }, at) {
   const moved = moveSection(doc, sections, index, at);
   const { from, to } = sections[index];
   const { head } = view.state.selection.main;
-  const inside = key === syncKey() && head >= from && head < Math.max(to, from + 1);
+  const inside = key === syncKey() && head >= from && (head < to || to === doc.length);
   const length = ChangeSet.of(moved.changes, doc.length).newLength;
   const selection = inside ? { anchor: Math.min(moved.from + head - from, length) } : null;
-  await changeFiles(new Map([[key, moved.changes]]), { userEvent: "move.section", selection });
+  const changes = new Map([[key, moved.changes]]);
+  const done = await changeFiles(changes, { userEvent: "move.section", selection });
+  return done ? moved.from : null;
 }
 
 const NO_SECTION = "The cursor isn't in a section.";
 
+/** Moves a section up or down by one; resolves to where it is then, or null if it stays. */
 async function moveSectionBy(section, by) {
-  if (!section) return flashStatus(NO_SECTION);
-  const at = placeBeside(section.sections, section.index, by);
-  if (at === null) return flashStatus(`There's no section to go ${by < 0 ? "before" : "after"}.`);
-  await moveSectionTo(section, at);
+  const at = section && placeBeside(section.sections, section.index, by);
+  if (at != null) return moveSectionTo(section, at);
+  flashStatus(section ? `There's no section to go ${by < 0 ? "before" : "after"}.` : NO_SECTION);
+  return null;
 }
 
 async function changeSectionLevel(section, by) {

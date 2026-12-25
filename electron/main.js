@@ -878,6 +878,7 @@ function watchPreviewWindow(preview, win) {
   preview.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   preview.webContents.on("will-navigate", (event) => event.preventDefault());
   const close = () => {
+    if (preview.isDestroyed()) return;
     saveWindowState(preview, PREVIEW_STATE); // which destroying it doesn't
     preview.destroy();
   };

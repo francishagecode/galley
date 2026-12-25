@@ -103,6 +103,8 @@ export function createExport({
   let last = null;
   let written = null; // the file to open, from an export made since it was opened
   let running = null;
+  // While the panel is about one page, what was chosen before that.
+  let before = null;
 
   function stored() {
     try {
@@ -156,7 +158,13 @@ export function createExport({
     if (e.key === "Enter") chooseAndExport();
   });
 
-  const toggle = popover({ onOpen: reflect });
+  const toggle = popover({
+    onOpen: reflect,
+    onClose() {
+      Object.assign(options, before);
+      before = null;
+    },
+  });
 
   // What the preview shows: the main file of a project.
   function defaultPath() {
@@ -171,18 +179,25 @@ export function createExport({
     const isSame = last?.format === options.format && isOf(last, from);
     const path = await save({
       // In the same place as last time, if that was the same kind of file.
-      defaultPath: isSame ? last.path : defaultPath(),
+      defaultPath: forPage(isSame ? last.path : defaultPath()),
       filters: ext ? [{ name: label, extensions: [ext] }] : [],
     }).catch((e) => failed(`Export failed: ${e}`));
     if (!path) return;
+    const chosen = { ...options, path, source: from };
+    const once = before !== null;
     toggle(false);
-    await run({ ...options, path, source: from });
+    await run(chosen, { once });
   }
+
+  /** `path` with the number of the page in it, if it's about one. */
+  const forPage = (path) =>
+    before ? path.replace(/(\.[^./\\]+)?$/, `-${options.pages.trim()}$1`) : path;
 
   /** Whether an export was made of the file `path`; older ones don't say. */
   const isOf = (exported, path) => exported.source === undefined || exported.source === path;
 
-  async function run(next, { quiet = false } = {}) {
+  /** `quiet` doesn't open it, and `once` isn't what's done again later. */
+  async function run(next, { quiet = false, once = false } = {}) {
     const started = session();
     // One at a time, and the last one asked for is the one that counts.
     while (running) await running;
@@ -200,10 +215,12 @@ export function createExport({
       const what = more ?? fileName(files[0] ?? next.path);
       status(old ? `Exported ${what} as it was before the error` : `Exported ${what}`);
       if (started !== session()) return;
-      last = next;
-      written = files[0] ?? null;
-      changed();
-      if (next.open && !quiet) await openWritten();
+      if (!once) {
+        last = next;
+        written = files[0] ?? null;
+        changed();
+      }
+      if (next.open && !quiet && files[0]) await openFile(next.format, files[0]);
     } catch (e) {
       failed(`Export failed: ${e.message ?? e}`);
     } finally {
@@ -213,11 +230,11 @@ export function createExport({
   }
 
   // A bundle is a folder of files, which can be anything.
-  const openWritten = () =>
-    last.format === "bundle"
-      ? reveal(written)
-      : invoke("open_exported", { path: written }).catch((e) =>
-          failed(`Couldn't open ${fileName(written)}: ${e.message ?? e}`),
+  const openFile = (format, path) =>
+    format === "bundle"
+      ? reveal(path)
+      : invoke("open_exported", { path }).catch((e) =>
+          failed(`Couldn't open ${fileName(path)}: ${e.message ?? e}`),
         );
 
   /** Does the project's last export over; the first time, asks for one. */
@@ -233,14 +250,15 @@ export function createExport({
     const { path, source: from } = last;
     run(options.format === last.format ? { ...options, path, source: from } : last);
   });
-  $("last-open").addEventListener("click", openWritten);
+  $("last-open").addEventListener("click", () => openFile(last.format, written));
   $("last-reveal").addEventListener("click", () => reveal(written));
 
   return {
     toggle,
     again,
-    /** Asks for an export of one page. */
+    /** Asks for an export of one page, which leaves the choices for the others alone. */
     page(number) {
+      before ??= { format: options.format, pages: options.pages };
       if (!FORMATS[options.format].pages) options.format = DEFAULTS.format;
       options.pages = String(number);
       toggle(true);

@@ -63,7 +63,7 @@ export function createOutline(listEl, emptyEl, { go, menu, grab, step: moveBy })
   let items = [];
   let drawn = null;
   let current = -1;
-  let moved = null; // the heading that was moved with the keyboard, which stays on it
+  let moving = false; // with the keyboard, one step at a time
 
   function element(item) {
     if (item.type === "pagebreak") {
@@ -159,22 +159,29 @@ export function createOutline(listEl, emptyEl, { go, menu, grab, step: moveBy })
     const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (e.altKey && by) {
       const item = itemOf(e.target);
-      if (item?.type === "heading" && item.offset != null) {
-        moved = item;
-        moveBy(item, by);
-      }
+      if (item?.type === "heading" && item.offset != null) step(item, by);
       return e.preventDefault();
     }
-    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-    if (step) {
+    if (by) {
       const at = [...listEl.children].indexOf(document.activeElement);
-      listEl.children[at + step]?.focus();
+      listEl.children[at + by]?.focus();
     } else if (e.key === "Enter" || e.key === " ") {
       const item = itemOf(e.target);
       if (item) go(item);
     } else return;
     e.preventDefault();
   });
+
+  async function step(item, by) {
+    if (moving) return;
+    moving = true;
+    try {
+      // It's known by where it is, also until the outline is made again.
+      item.offset = (await moveBy(item, by)) ?? item.offset;
+    } finally {
+      moving = false;
+    }
+  }
 
   function mark(index) {
     if (index === current) return;
@@ -189,21 +196,22 @@ export function createOutline(listEl, emptyEl, { go, menu, grab, step: moveBy })
   return {
     /** Shows `next`; only what's drawn differently makes it draw again. */
     show(next) {
+      // What has the focus keeps it wherever it's now.
+      const focused = [...listEl.children].indexOf(document.activeElement);
+      const { offset, path } = items[focused] ?? {};
+      const same = (item) => item.offset === offset && item.path === path;
+      const at = offset == null || !next.some(same) ? focused : next.findIndex(same);
+      const refocus = () => listEl.children[Math.min(at, next.length - 1)]?.focus();
       items = next;
       const now = JSON.stringify(
         next.map((i) => [i.type, i.level, i.number, i.text, i.page ?? null]),
       );
-      if (now === drawn) return;
+      if (now === drawn) return at !== focused && refocus();
       drawn = now;
-      let at = [...listEl.children].indexOf(document.activeElement);
-      if (at >= 0 && moved) {
-        at = next.findIndex(({ text, level }) => text === moved.text && level === moved.level);
-      }
-      moved = null;
       listEl.replaceChildren(...next.map(element));
       emptyEl.hidden = next.length > 0;
       current = -1;
-      if (at >= 0) listEl.children[Math.min(at, next.length - 1)]?.focus();
+      if (at >= 0) refocus();
     },
     /** Marks the heading the cursor is under. */
     follow: (path, offset) => mark(headingAt(items, path, offset)),

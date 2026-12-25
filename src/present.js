@@ -134,6 +134,8 @@ export function createPresenter({ pages, imageUrl, where = () => document }) {
 
   return {
     start,
+    /** Stops it, as its window is about to go. */
+    end: close,
     /** The document was compiled again. */
     refresh: () => showing && show(showing.index),
   };
