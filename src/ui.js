@@ -91,6 +91,10 @@ export function fuzzyScore(query, text) {
 }
 
 let closeOpenPick = null;
+let heldPick = false; // whether the open one goes on with Tab
+
+/** Whether a keydown is for the open palette, not a shortcut. */
+export const isForPick = (e) => heldPick && e.key === "Tab";
 
 /**
  * A palette: a search box over `items` (`{ label, detail, keys, value }`, `keys`
@@ -99,6 +103,8 @@ let closeOpenPick = null;
  * against (defaults to label + detail), or `score(query, item)` says how well it
  * does, like `fuzzyScore`. `selected` is the value to start on, and
  * `onSelect` gets each value as it's selected, to show what choosing it does.
+ * With `held`, it was opened with Tab and a modifier key: more of Tab goes on in
+ * the list, and letting go of the modifier (`e.key`, as in `held`) chooses.
  */
 export function quickPick({
   placeholder,
@@ -108,6 +114,7 @@ export function quickPick({
   score = (query, item) => fuzzyScore(query, match(item)),
   selected: start,
   onSelect,
+  held = null,
 }) {
   closeOpenPick?.();
   return new Promise((resolve) => {
@@ -127,6 +134,7 @@ export function quickPick({
     box.append(input, list);
     scrim.appendChild(box);
     document.body.appendChild(scrim);
+    heldPick = Boolean(held);
     const previousFocus = document.activeElement;
     input.focus();
 
@@ -197,6 +205,7 @@ export function quickPick({
     function finish(value) {
       scrim.remove();
       closeOpenPick = null;
+      heldPick = false;
       if (previousFocus instanceof HTMLElement) previousFocus.focus();
       resolve(value);
     }
@@ -208,10 +217,12 @@ export function quickPick({
     });
     input.addEventListener("keydown", (e) => {
       if (e.isComposing) return; // an input method's own Enter and arrows
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const by =
+        { ArrowDown: 1, ArrowUp: -1 }[e.key] ?? (held && e.key === "Tab" && (e.shiftKey ? -1 : 1));
+      if (by) {
         e.preventDefault();
         if (!shown.length) return;
-        selected = (selected + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length;
+        selected = (selected + by + shown.length) % shown.length;
         markSelected();
       } else if (e.key === "Enter") {
         e.preventDefault();
@@ -220,6 +231,9 @@ export function quickPick({
         e.preventDefault();
         finish(undefined);
       }
+    });
+    input.addEventListener("keyup", (e) => {
+      if (e.key === held && !input.value && shown[selected]) finish(shown[selected].value);
     });
     scrim.addEventListener("pointerdown", (e) => {
       if (e.target === scrim) finish(undefined);

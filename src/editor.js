@@ -427,6 +427,7 @@ const themedEditor = EditorView.theme(
 const OWN_KEYS = new Set([
   ...["Mod-f", "Mod-d", "Mod-/", "Mod-i", "Shift-Mod-k", "Mod-Alt-g"],
   ...["Alt-ArrowUp", "Alt-ArrowDown", "Shift-Alt-ArrowDown"],
+  ...["Mod-Shift-l", "Mod-Alt-ArrowUp", "Mod-Alt-ArrowDown"],
 ]);
 const notOurs = (bindings) => bindings.filter(({ key }) => !OWN_KEYS.has(key));
 
@@ -450,6 +451,9 @@ function buildExtensions(onChange, opts) {
     preferences.of(preferenceExtensions(opts.settings ?? {}, opts.plain)),
     drawSelection(),
     dropCursor(),
+    // Alt and a click adds a cursor, and Alt and a drag selects a column.
+    EditorState.allowMultipleSelections.of(true),
+    EditorView.clickAddsSelectionRange.of((e) => e.altKey && !e.shiftKey),
     rectangularSelection(),
     history(),
     bracketMatching(),
@@ -525,11 +529,11 @@ export function insertSnippet(view, snippet) {
   // `$|` marks the desired final cursor position. Optional.
   const cursorIdx = snippet.indexOf("$|");
   const text = cursorIdx === -1 ? snippet : snippet.replace("$|", "");
-  const { from, to } = view.state.selection.main;
-  view.dispatch({
+  const spec = view.state.changeByRange(({ from, to }) => ({
     changes: { from, to, insert: text },
-    selection: EditorSelection.cursor(from + (cursorIdx === -1 ? text.length : cursorIdx)),
-  });
+    range: EditorSelection.cursor(from + (cursorIdx === -1 ? text.length : cursorIdx)),
+  }));
+  view.dispatch(spec);
   view.focus();
 }
 

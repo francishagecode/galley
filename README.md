@@ -28,6 +28,8 @@ bundles.
 - **Rename** a label, a function or a variable everywhere with `F2`, in all of the
   project's files. It's refused if the new name would change what something else
   means.
+- **Move a section** by dragging its heading in the outline, or raise and lower it
+  a level with everything under it (right-click the heading).
 - **Your own snippets** complete by name, with places to fill in
   (_Settings > Snippets_).
 - **Format** a document with `Alt+Shift+F` (`⌃⇧F` on a Mac), or whenever you save it. This is
@@ -55,17 +57,20 @@ to a window of its own for a second screen, and present full screen (`F5`). **Ex
 `Ctrl+Shift+P` lists every command and its shortcut (`⌘` in place of `Ctrl` on a
 Mac). All of them can be changed under _Settings > Keyboard_. Some to know:
 
-| Shortcut                   | What it does                                                  |
-| -------------------------- | ------------------------------------------------------------- |
-| `Ctrl+P`                   | Go to a file                                                  |
-| `Ctrl+J`                   | Go to a heading                                               |
-| `Ctrl+Alt+G`, `Ctrl+Alt+P` | Go to a line, or a page                                       |
-| `F8`, `Shift+F8`           | Next and previous problem                                     |
-| `Alt+←`, `Alt+→`           | Back to where you were, and forward (`⌃-` and `⌃⇧-` on a Mac) |
-| `Ctrl+D`                   | Select the next occurrence as well                            |
-| `Alt+↑`, `Alt+↓`           | Move the line                                                 |
-| `Ctrl+Alt+1` to `3`        | Make the line a heading                                       |
-| `Ctrl+,`                   | Settings                                                      |
+| Shortcut                     | What it does                                                                           |
+| ---------------------------- | -------------------------------------------------------------------------------------- |
+| `Ctrl+P`                     | Go to a file                                                                           |
+| `Ctrl+J`                     | Go to a heading                                                                        |
+| `Ctrl+Alt+G`, `Ctrl+Alt+P`   | Go to a line, or a page                                                                |
+| `F8`, `Shift+F8`             | Next and previous problem                                                              |
+| `Alt+←`, `Alt+→`             | Back to where you were, and forward (`⌃-` and `⌃⇧-` on a Mac)                          |
+| `Ctrl+Tab`                   | Back to the file before, or hold `Ctrl` to choose                                      |
+| `Ctrl+D`, `Ctrl+Shift+L`     | Select the next occurrence as well, or all of them                                     |
+| `Ctrl+Alt+↑`, `Ctrl+Alt+↓`   | Add a cursor above or below (`Alt`+click: anywhere)                                    |
+| `Alt+Shift+→`, `Alt+Shift+←` | Grow the selection to what's around it, and shrink it again (`⌃⇧→` and `⌃⇧←` on a Mac) |
+| `Alt+↑`, `Alt+↓`             | Move the line                                                                          |
+| `Ctrl+Alt+1` to `3`          | Make the line a heading                                                                |
+| `Ctrl+,`                     | Settings                                                                               |
 
 ## Settings
 

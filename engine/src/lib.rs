@@ -24,6 +24,7 @@ mod format;
 mod ide;
 mod names;
 mod raster;
+mod select;
 mod typst_world;
 mod visual;
 
@@ -146,6 +147,7 @@ impl Engine {
                 return aside(args, reply, |a: ListArgs| list_project_files(&a.root))
             }
             "format_text" => return aside(args, reply, format::format),
+            "grow_selection" => return aside(args, reply, select::grow),
             "typst_version" => {
                 return aside(args, reply, |_: serde::de::IgnoredAny| {
                     Ok(typst::utils::version().raw())

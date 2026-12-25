@@ -25,9 +25,11 @@ import {
   misspelled,
   spellings,
 } from "./platform.js";
-import { Annotation, ChangeSet } from "@codemirror/state";
+import { Annotation, ChangeSet, EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import {
+  addCursorAbove,
+  addCursorBelow,
   copyLineDown,
   deleteLine,
   isolateHistory,
@@ -37,7 +39,7 @@ import {
   toggleComment,
   undo,
 } from "@codemirror/commands";
-import { selectNextOccurrence } from "@codemirror/search";
+import { selectNextOccurrence, selectSelectionMatches } from "@codemirror/search";
 import {
   createEditor,
   createEditorState,
@@ -87,7 +89,7 @@ import { createSearchPanel } from "./search-panel.js";
 import { createSettingsMenu, isLightTheme, setLanguages, THEMES } from "./settings.js";
 import { snippetSource } from "./snippets.js";
 import { createStatusLine } from "./status-line.js";
-import { quickPick, showContextMenu } from "./ui.js";
+import { isForPick, quickPick, showContextMenu } from "./ui.js";
 import {
   importPlace,
   packagesIn,
@@ -153,6 +155,7 @@ const UNTITLED = "<untitled>";
 
 let activePath = null; // path of file currently in the editor view
 let dirty = false; // dirty state of the active file
+let recentFiles = []; // the files that were in the editor view, the last first
 let compileTimer = null;
 let compiling = false;
 let needsRecompile = false;
@@ -778,6 +781,39 @@ const relativePath = (path) =>
   project.files.find((f) => f.path === path)?.rel_path ?? (path ? fileName(path) : "");
 
 /** Lists everywhere the name or label at the cursor is used, to go to one. */
+// The selections before they grew, to go back through.
+let grown = [];
+
+async function growSelection() {
+  const { state } = view;
+  const { selection } = state;
+  let ranges;
+  try {
+    ranges = await invoke("grow_selection", {
+      text: state.doc.toString(),
+      ranges: selection.ranges.map(({ from, to }) => [from, to]),
+    });
+  } catch {
+    return;
+  }
+  if (view.state.doc !== state.doc || !view.state.selection.eq(selection)) return;
+  const next = EditorSelection.create(
+    ranges.map(([from, to]) => EditorSelection.range(from, to)),
+    selection.mainIndex,
+  );
+  if (next.eq(selection)) return;
+  if (!grown.at(-1)?.after.eq(selection) || grown.at(-1).doc !== state.doc) grown = [];
+  grown.push({ doc: state.doc, before: selection, after: next });
+  view.dispatch({ selection: next, userEvent: "select" });
+}
+
+function shrinkSelection() {
+  const last = grown.pop();
+  if (last?.doc !== view.state.doc || !last.after.eq(view.state.selection))
+    return void (grown = []);
+  view.dispatch({ selection: last.before, userEvent: "select" });
+}
+
 async function findUses() {
   const found = await language.uses(view.state.selection.main.head);
   if (!found) return flashStatus("There's no name or label here.");
@@ -1560,6 +1596,7 @@ function resetWorkspace() {
   clearTimeout(pauseTimer);
   usedImages = new Set();
   places.clear();
+  recentFiles = [];
   searchPanel.clear();
   documentOutline = null;
   statusLine.problems(0, 0);
@@ -1899,6 +1936,7 @@ async function loadFileIntoView(path, opts = {}) {
   // Where it was, or else at the cursor: not where the file before it was.
   view.dispatch({ effects: buf.scroll ?? scrollToCursor(buf.state) });
   activePath = path;
+  recentFiles = [path, ...recentFiles.filter((other) => other !== path)].slice(0, 30);
   dirty = buf.dirty;
   refreshEditorDiagnostics();
   cursorMoved();
@@ -2386,6 +2424,27 @@ async function pickFile() {
     empty: "No file matches",
   });
   if (path) loadFileIntoView(path);
+}
+
+/** Goes back to a file from before; `held` is the modifier key held down, if any. */
+async function pickRecentFile(held) {
+  const byPath = new Map(project.files.map((f) => [f.path, f]));
+  const files = [...new Set([activePath, ...recentFiles])]
+    .map((path) => byPath.get(path))
+    .filter(Boolean);
+  if (files.length < 2) return flashStatus("No other file was open yet.");
+  const path = await quickPick({
+    placeholder: "Go to recent file…",
+    items: files.map((f) => ({
+      label: f.name,
+      detail: f.rel_path.includes("/") ? dirName(f.rel_path) : "",
+      value: f.path,
+    })),
+    selected: files[1].path,
+    empty: "No file matches",
+    held,
+  });
+  if (path && path !== activePath) loadFileIntoView(path);
 }
 
 async function pickProject() {
@@ -2958,6 +3017,7 @@ async function filesMoved(from, to) {
     trackSync(next, buf.state.doc.length);
   }
   activePath &&= now(activePath);
+  recentFiles = recentFiles.map(now);
   if (project.entry && now(project.entry) !== project.entry) {
     project.entry = now(project.entry);
     projects.update(project.id, { entry: project.entry });
@@ -3909,7 +3969,7 @@ const commands = createCommands({
   // A text field other than the editor has the keyboard.
   typing: () =>
     document.activeElement?.matches("input, textarea, select, .tree-row, .outline-item") ?? false,
-  taken: (event) => isForVim(event, view),
+  taken: (event) => isForPick(event) || isForVim(event, view),
 });
 
 // The commands run last, which the palette lists first.
@@ -4059,6 +4119,7 @@ commands.bind({
   "file.open": openFile,
   "file.openFolder": openFolder,
   "file.goTo": { run: pickFile, enabled: inFolder },
+  "file.recent": { run: () => pickRecentFile(heldModifier), enabled: inFolder },
   "file.new": { run: () => fileActions.create(folderOfActive()), enabled: inFolder },
   "file.rename": { run: () => fileActions.rename(activePath), enabled: inFolder },
   "file.duplicate": { run: () => fileActions.duplicate(activePath), enabled: inFolder },
@@ -4090,6 +4151,14 @@ commands.bind({
   "edit.forward": { run: () => places.forward(), enabled: () => places.canGoForward() },
   "edit.comment": () => toggleComment(view),
   "edit.nextMatch": () => selectNextOccurrence(view),
+  "edit.allMatches": () => {
+    if (view.state.selection.main.empty) selectNextOccurrence(view); // the word there
+    selectSelectionMatches(view);
+  },
+  "edit.cursorUp": () => addCursorAbove(view),
+  "edit.cursorDown": () => addCursorBelow(view),
+  "edit.grow": growSelection,
+  "edit.shrink": shrinkSelection,
   "edit.lineUp": () => moveLineUp(view),
   "edit.lineDown": () => moveLineDown(view),
   "edit.copyLine": () => copyLineDown(view),
@@ -4145,7 +4214,18 @@ commands.bind({
 });
 showShortcuts(commands);
 
-window.addEventListener("keydown", commands.onKeyDown, true);
+// The modifier key that's down while a command runs that was called with Tab.
+let heldModifier = null;
+window.addEventListener(
+  "keydown",
+  (e) => {
+    const down = e.ctrlKey ? "Control" : e.metaKey ? "Meta" : e.altKey ? "Alt" : null;
+    heldModifier = e.key === "Tab" ? down : null;
+    commands.onKeyDown(e);
+    heldModifier = null;
+  },
+  true,
+);
 function runCommandOf(e) {
   const button = e.target.closest?.("button[data-command]");
   if (button) commands.run(button.dataset.command);

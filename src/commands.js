@@ -26,6 +26,7 @@ const COMMAND_ROWS = [
   ["file.open", "Open File…", "File", "app", "Mod+O"],
   ["file.openFolder", "Open Folder…", "File", "app", "Mod+Shift+O"],
   ["file.goTo", "Go to File…", "File", "workspace", "Mod+P"],
+  ["file.recent", "Go to Recent File…", "File", "workspace", "Mod+Tab"],
   ["file.new", "New File…", "File", "workspace", "Mod+Alt+N"],
   ["file.rename", "Rename or Move File…", "File", "workspace"],
   ["file.duplicate", "Duplicate File", "File", "workspace"],
@@ -53,6 +54,11 @@ const COMMAND_ROWS = [
   ["edit.spelling", "Check Spelling…", "Edit", "workspace", "F7"],
   ["edit.comment", "Toggle Comment", "Edit", "text", "Mod+/"],
   ["edit.nextMatch", "Select Next Occurrence", "Edit", "text", "Mod+D"],
+  ["edit.allMatches", "Select All Occurrences", "Edit", "text", "Mod+Shift+L"],
+  ["edit.cursorUp", "Add Cursor Above", "Edit", "text", "Mod+Alt+ArrowUp"],
+  ["edit.cursorDown", "Add Cursor Below", "Edit", "text", "Mod+Alt+ArrowDown"],
+  ["edit.grow", "Grow Selection", "Edit", "text", "Alt+Shift+ArrowRight"],
+  ["edit.shrink", "Shrink Selection", "Edit", "text", "Alt+Shift+ArrowLeft"],
   ["edit.lineUp", "Move Line Up", "Edit", "text", "Alt+ArrowUp"],
   ["edit.lineDown", "Move Line Down", "Edit", "text", "Alt+ArrowDown"],
   ["edit.copyLine", "Duplicate Line", "Edit", "text", "Alt+Shift+ArrowDown"],
@@ -121,6 +127,9 @@ const MAC_KEYS = {
   "edit.back": ["Ctrl+-"],
   "edit.forward": ["Ctrl+_"],
   "edit.format": ["Ctrl+Shift+F"],
+  "edit.grow": ["Ctrl+Shift+ArrowRight"],
+  "edit.shrink": ["Ctrl+Shift+ArrowLeft"],
+  "file.recent": ["Ctrl+Tab"], // ⌘⇥ is for changing apps
 };
 
 const same = (a, b) => a.length === b.length && a.every((keys, i) => keys === b[i]);
@@ -227,6 +236,7 @@ export function createCommands({
 
 // Commands that go on while their key is held down.
 const REPEATS = new Set([
+  ...["edit.grow", "edit.shrink", "edit.cursorUp", "edit.cursorDown"],
   ...["edit.lineUp", "edit.lineDown", "edit.copyLine", "edit.deleteLine", "edit.nextMatch"],
   ...["view.zoomIn", "view.zoomOut"],
 ]);
