@@ -1,11 +1,6 @@
 name: Set up for Android
 description: What `npm run android` needs, with what's slow to build kept between runs
 
-inputs:
-  abi:
-    description: The kind of processor it's for
-    default: arm64-v8a
-
 runs:
   using: composite
   steps:
@@ -27,11 +22,11 @@ runs:
         targets: aarch64-linux-android,x86_64-linux-android
     - uses: swatinem/rust-cache@v2
       with:
-        shared-key: android-${{ inputs.abi }}
+        shared-key: android
     - uses: actions/cache@v4
       with:
         path: target/android-git/built
-        key: android-git-${{ inputs.abi }}-${{ hashFiles('scripts/android-tools.js', 'android/git/**') }}
+        key: android-git-both-${{ hashFiles('scripts/android-tools.js', 'android/git/**') }}
     - name: Install the NDK and Android's platform
       shell: bash
       run: |

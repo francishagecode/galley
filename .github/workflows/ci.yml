@@ -49,9 +49,16 @@ jobs:
           name: galley-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
           retention-days: 14
+      - run: npm run android -- --abi x86_64 --no-web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: galley-debug-apk-emulator
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 1
 
   # On the newest Android, and one that many phones still have.
   device:
+    needs: android
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -59,16 +66,24 @@ jobs:
         android: [34, 36]
     env:
       IMAGE: system-images;android-${{ matrix.android }};google_apis;x86_64
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/android
+      - uses: actions/setup-node@v4
         with:
-          abi: x86_64
-      - run: npm run android -- --abi x86_64
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: galley-debug-apk-emulator
+          path: android/app/build/outputs/apk/debug
       - name: Start an emulator
-        timeout-minutes: 10
+        timeout-minutes: 8
         run: |
           sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME" target/device-shots
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           (yes || true) | "$tools/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null
           echo no | "$tools/avdmanager" create avd -n galley -k "$IMAGE" -d pixel_7
@@ -79,11 +94,12 @@ jobs:
             'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
       - run: npm run test:device
         timeout-minutes: 15
-      - if: always()
+      - name: Keep what happened
+        if: always()
         run: |
           mkdir -p target/device-shots
-          timeout 60 adb logcat -d > target/device-shots/logcat.txt || true
-          cp "$RUNNER_TEMP/emulator.log" target/device-shots/ || true
+          cp "$RUNNER_TEMP/emulator.log" target/device-shots/
+          timeout 20 adb logcat -d > target/device-shots/logcat.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
