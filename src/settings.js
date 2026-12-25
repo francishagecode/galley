@@ -293,7 +293,7 @@ const PAGES = [
           {
             key: "continueLists",
             title: "Continue lists",
-            description: "Enter in a list starts the next item.",
+            description: "Enter starts the next item, and counts on in a numbered list.",
             control: "switch",
           },
         ],

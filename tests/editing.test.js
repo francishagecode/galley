@@ -7,6 +7,7 @@ import {
   changeCase,
   continueList,
   joinLines,
+  leaveItem,
   openBlock,
   sortLines,
   spaceEquation,
@@ -98,6 +99,24 @@ describe("lists", () => {
     assert.equal(run("- a\n- |", continueList), "- a\n|");
     assert.equal(run("- a\n  - |", continueList), "- a\n- |");
     assert.equal(run("1. a\n   - b\n   - |", continueList), "1. a\n   - b\n2. |");
+  });
+
+  it("count on", () => {
+    assert.equal(
+      run("1. a|\n   more\n   1. x\n2. b\n\n3. c\n5. d", continueList),
+      "1. a\n2. |\n   more\n   1. x\n3. b\n\n4. c\n5. d",
+    );
+    assert.equal(run("  8. a|\n  9. b\n9. c", continueList), "  8. a\n  9. |\n  10. b\n9. c");
+    assert.equal(run("1. a|\ntext\n2. b", continueList), "1. a\n2. |\ntext\n2. b");
+    assert.equal(run("1. a|\n1. b", continueList), "1. a\n2. |\n1. b");
+  });
+
+  it("end with Backspace too", () => {
+    assert.equal(run("- a\n  - |", leaveItem), "- a\n- |");
+    assert.equal(run("- |", leaveItem), "|");
+    for (const not of ["- a|", "-|", "|- ", "```\n- |\n```", "a |"]) {
+      assert.equal(run(not, leaveItem), null, not);
+    }
   });
 
   it("leave Enter alone elsewhere", () => {

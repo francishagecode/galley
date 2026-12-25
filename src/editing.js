@@ -121,11 +121,8 @@ export function toggleList(state, marker) {
   });
 }
 
-/**
- * Enter in a list: starts the next item, or, in an item that's still empty,
- * ends the list (in a nested one, goes back out a level). Null anywhere else.
- */
-export function continueList(state) {
+/** The list item that a lone cursor is in the line of, behind its marker, or null. */
+function itemHere(state) {
   const { main } = state.selection;
   if (!main.empty || state.selection.ranges.length > 1) return null;
   const line = state.doc.lineAt(main.head);
@@ -136,28 +133,66 @@ export function continueList(state) {
   // The same characters in code, or in a raw block, are no list.
   const node = syntaxTree(state).resolveInner(line.from + indent.length, 1);
   if (node.name !== "listMark") return null;
+  const isEmpty = line.text.slice(indent.length + mark.length).trim() === "";
+  return { line, indent, mark, number: number && Number(number), space, isEmpty };
+}
 
-  if (line.text.slice(indent.length + mark.length).trim() === "") {
-    const outer = indent.length ? outerItem(state, line, indent.length) : null;
-    const insert = outer ?? "";
-    return state.update({
-      changes: { from: line.from, to: line.to, insert },
-      selection: { anchor: line.from + insert.length },
-      userEvent: "input",
-      scrollIntoView: true,
-    });
-  }
-  const next = number ? `${Number(number) + 1}.` : mark;
-  const insert = `${state.lineBreak}${indent}${next}${space}`;
-  // Spaces after the cursor would come after the new item's own.
-  const rest = line.text.slice(main.head - line.from);
-  const to = main.head + /^\s*/.exec(rest)[0].length;
+/** Makes an empty item one of the list around it, or an empty line. */
+function endItem(state, { line, indent }) {
+  const insert = (indent.length && outerItem(state, line, indent.length)) || "";
   return state.update({
-    changes: { from: main.head, to, insert },
-    selection: { anchor: main.head + insert.length },
+    changes: { from: line.from, to: line.to, insert },
+    selection: { anchor: line.from + insert.length },
     userEvent: "input",
     scrollIntoView: true,
   });
+}
+
+/** One more for each of the numbered items after `line` that count on from its number. */
+function countOn(state, { line, indent, number }) {
+  const changes = [];
+  for (let n = line.number + 1, next = number + 1; n <= state.doc.lines; n++) {
+    const { from, text } = state.doc.line(n);
+    const depth = /^\s*/.exec(text)[0].length;
+    if (depth === text.length || depth > indent.length) continue; // it's in the item before
+    const digits = /^(\d+)\.(?:\s|$)/.exec(text.slice(depth))?.[1];
+    if (depth < indent.length || Number(digits) !== next) break;
+    next++;
+    const at = from + depth;
+    changes.push({ from: at, to: at + digits.length, insert: String(next) });
+  }
+  return changes;
+}
+
+/**
+ * Enter in a list: the next item, with the ones after it counting on, or the end of
+ * the list in an empty one. Null anywhere else.
+ */
+export function continueList(state) {
+  const item = itemHere(state);
+  if (!item) return null;
+  if (item.isEmpty) return endItem(state, item);
+  const { line, indent, mark, number, space } = item;
+  const { head } = state.selection.main;
+  const next = number === undefined ? mark : `${number + 1}.`;
+  const insert = `${state.lineBreak}${indent}${next}${space}`;
+  // Spaces after the cursor would come after the new item's own.
+  const rest = line.text.slice(head - line.from);
+  const to = head + /^\s*/.exec(rest)[0].length;
+  return state.update({
+    changes: [{ from: head, to, insert }, ...(number === undefined ? [] : countOn(state, item))],
+    selection: { anchor: head + insert.length },
+    userEvent: "input",
+    scrollIntoView: true,
+  });
+}
+
+/** Backspace in an item with nothing in it yet ends it, as Enter does. */
+export function leaveItem(state) {
+  const item = itemHere(state);
+  const { head } = state.selection.main;
+  if (!item?.isEmpty || !/\s/.test(state.sliceDoc(head - 1, head))) return null;
+  return endItem(state, item);
 }
 
 /** The start of a new item one level out from `line`, or null at the outermost. */

@@ -39,6 +39,7 @@ import {
   changeCase,
   continueList,
   joinLines,
+  leaveItem,
   openBlock,
   sortLines,
   spaceEquation,
@@ -158,7 +159,7 @@ function preferenceExtensions(settings, plain) {
       ? [closeBrackets(), keymap.of(closeBracketsKeymap), plain ? [] : [wrapOnType, blockKeys]]
       : [],
     // Before the default Enter, but after picking a completion with it.
-    s.continueLists && !plain ? keymap.of([{ key: "Enter", run: running(continueList) }]) : [],
+    s.continueLists && !plain ? listKeys : [],
     s.scrollPastEnd ? scrollPastEnd() : [],
     s.typewriter ? typewriter : [],
     cursorBlink(s.cursorBlink),
@@ -175,6 +176,11 @@ function preferenceExtensions(settings, plain) {
     }),
   ];
 }
+
+const listKeys = keymap.of([
+  { key: "Enter", run: running(continueList) },
+  { key: "Backspace", run: running(leaveItem) },
+]);
 
 // What has two ends is opened at both.
 const blockKeys = keymap.of([
