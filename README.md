@@ -29,7 +29,8 @@ bundles.
   show above it (`Ctrl+Shift+Space` brings them back).
 - **Problems** come with a fix where there's an obvious one: the name that was
   probably meant, an import that's missing, a unit, or `# Title` and `**bold**` from
-  Markdown. Click it by the message, or press `Ctrl+.`.
+  Markdown. Click it by the message, or press `Ctrl+.`. What's wrong can also be said
+  right after the line it's in (_Settings > Editor_).
 - **Rename** a label, a function or a variable everywhere with `F2`, in all of the
   project's files. It's refused if the new name would change what something else
   means.
@@ -42,8 +43,8 @@ bundles.
   list of commands): Galley looks it up at [doi.org](https://doi.org), writes it to
   the project's `.bib` file and cites it.
 - **Colors** show beside their `rgb(…)`; click one to pick another.
-- **Your own snippets** complete by name, with places to fill in
-  (_Settings > Snippets_).
+- **Your own snippets** complete by name, with places to fill in, or go around what's
+  selected with _Insert Snippet_ (_Settings > Snippets_).
 - **Format** a document with `Alt+Shift+F` (`⌃⇧F` on a Mac), or whenever you save it. This is
   [typstyle](https://typstyle-rs.github.io/typstyle/), built in.
 - **Tables**: the toolbar's button asks for a size, and `Tab` goes from cell to cell.
@@ -71,9 +72,9 @@ bundles.
 - **New projects** start from a few built-in templates, any on Typst Universe, or your
   own: _Save Project as Template_ makes one of the project that's open.
 
-The **preview** follows the cursor, and a click in it goes to the source. It's on the
-right of the text, on the left or below (_Settings > Preview_). It can
-show single pages or spreads, zoom with `Ctrl`+wheel, go dark with the theme, move
+The **preview** follows the cursor, and a click in it goes to the source. It can scroll
+along with the text too, and be on the right of it, on the left or below (_Settings >
+Preview_). It can show single pages or spreads, zoom with `Ctrl`+wheel, go dark with the theme, move
 to a window of its own for a second screen, and present full screen (`F5`).
 The sidebar's **Pages** tab has small pictures of them all to get around by.
 Right-click a page to copy it as an image or its text, export only that one or

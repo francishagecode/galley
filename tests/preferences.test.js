@@ -74,6 +74,14 @@ describe("snippets", () => {
     assert.equal(snippetTemplate("$ {a} $ ${b}"), "$ \\{a\\} $ ${b}");
   });
 
+  it("go around what's selected", () => {
+    assert.equal(snippetTemplate("#a(${x})[${selection}]", "it {}"), "#a(${x})[it \\{\\}]");
+    assert.equal(snippetTemplate("#a(${x})[${y}]", "it"), "#a(it)[${y}]");
+    assert.equal(snippetTemplate("#a[\n  ${selection}\n]", "b\n\n  c"), "#a[\n  b\n\n    c\n]");
+    assert.equal(snippetTemplate("#a[${selection}]"), "#a[${}]");
+    assert.equal(snippetTemplate("#a", "b"), "#a");
+  });
+
   it("are called by one word", () => {
     assert.ok(isSnippetName("thm-2") && isSnippetName("größe"));
     assert.ok(!isSnippetName("a b") && !isSnippetName(""));

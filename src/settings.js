@@ -262,6 +262,12 @@ const PAGES = [
             control: "switch",
           },
           {
+            key: "problemsBesideLines",
+            title: "Problems beside their lines",
+            description: "Say what's wrong right after the line, as well as when you point at it.",
+            control: "switch",
+          },
+          {
             key: "folding",
             title: "Folding arrows",
             description: "To fold sections and blocks away, beside the text.",

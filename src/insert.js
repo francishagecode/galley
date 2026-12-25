@@ -77,6 +77,19 @@ export function packageScore(query, { name, description, keywords }) {
   return words.every((word) => about.includes(word)) ? 1 : -1;
 }
 
+/** Offers the user's snippets; resolves to one's text. */
+export function pickSnippet(snippets) {
+  return quickPick({
+    placeholder: "Insert a snippet…",
+    items: snippets.map(({ name, text }) => ({
+      label: name,
+      detail: text.trim().split("\n")[0],
+      value: text,
+    })),
+    empty: "No snippet matches",
+  });
+}
+
 /** Offers the packages (as the main process lists them); resolves to one. */
 export function pickPackage(packages, placeholder = "Insert a package from Typst Universe…") {
   return quickPick({

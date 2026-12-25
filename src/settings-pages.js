@@ -31,7 +31,7 @@ export function buildSnippets({ settings, changed }) {
   );
   const el = section(
     "Snippets",
-    "Type a snippet's name in the editor and press Enter to put in its text. ${…} marks a place to fill in, which Tab goes on to.",
+    "Type a snippet's name in the editor and press Enter to put in its text. ${…} marks a place to fill in, which Tab goes on to. With Insert Snippet, what's selected goes to ${selection}.",
     list,
     h("div", { class: "settings-row is-compact" }, h("span"), add),
   );

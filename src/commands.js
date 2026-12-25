@@ -120,6 +120,7 @@ const COMMAND_ROWS = [
   ["insert.source", "Add Source by DOI…", "Insert", "workspace"],
   ["insert.symbol", "Insert Symbol…", "Insert", "workspace", "Mod+Alt+S"],
   ["insert.package", "Insert Package…", "Insert", "workspace"],
+  ["insert.snippet", "Insert Snippet…", "Insert", "workspace"],
   ["insert.updatePackages", "Update Packages…", "Insert", "workspace"],
 
   ["view.words", "Words by Section…", "View", "workspace"],

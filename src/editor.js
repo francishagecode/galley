@@ -65,6 +65,7 @@ import {
   typstWysiwygPlugin,
 } from "./typst-language.js";
 import { relativeLineNumbers } from "./line-numbers.js";
+import { problemsBesideLines } from "./line-problems.js";
 import { hideSignature } from "./signature.js";
 import { swatches } from "./swatches.js";
 import { isCommanding, vimKeys, vimLoaded } from "./vim.js";
@@ -116,6 +117,7 @@ const PREFERENCES = {
   cursorBlink: true,
   colorSwatches: true,
   dimOthers: false, // all but the paragraph at the cursor
+  problemsBesideLines: false,
 };
 
 function keyOf(settings) {
@@ -200,6 +202,7 @@ function preferenceExtensions(settings, plain) {
     cursorBlink(s.cursorBlink),
     s.colorSwatches && !plain ? swatches : [],
     s.dimOthers ? paragraphFocus : [],
+    s.problemsBesideLines ? problemsBesideLines : [],
     autocompletion({
       activateOnTyping: s.suggestWhileTyping,
       // Asked before the preview compiles (see scheduleCompile in main.js),

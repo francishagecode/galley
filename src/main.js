@@ -100,7 +100,7 @@ import { createPresenter } from "./present.js";
 import { createSearchPanel } from "./search-panel.js";
 import { createScrollAlong } from "./scroll-along.js";
 import { createSettingsMenu, THEMES } from "./settings.js";
-import { snippetSource } from "./snippets.js";
+import { insertOwnSnippet, snippetSource } from "./snippets.js";
 import { createTables } from "./tables.js";
 import { createStatusLine, pickSection } from "./status-line.js";
 import { isForPick, quickPick, showContextMenu, timeAgo } from "./ui.js";
@@ -109,6 +109,7 @@ import {
   packagesIn,
   packageUpdates,
   pickPackage,
+  pickSnippet,
   pickSymbol,
   symbolMarkup,
 } from "./insert.js";
@@ -4829,6 +4830,14 @@ async function insertSymbol() {
   insertSnippet(view, joined ? ` ${text}` : text);
 }
 
+/** Puts one of the user's snippets in, around what's selected if it has a place for that. */
+async function chooseSnippet() {
+  const snippets = settings.snippets.filter(({ name, text }) => name && text);
+  if (!snippets.length) return settingsMenu.open("snippets");
+  const text = await pickSnippet(snippets);
+  if (text) insertOwnSnippet(view, text);
+}
+
 /** The packages in Typst Universe, or null (having said why) if they can't be had. */
 async function listPackages() {
   flashStatus("Getting the list of packages…");
@@ -5188,6 +5197,7 @@ commands.bind({
   "insert.source": addSource,
   "insert.symbol": insertSymbol,
   "insert.package": insertPackage,
+  "insert.snippet": chooseSnippet,
   "insert.updatePackages": updatePackages,
 
   "view.sidebar": () => toggleSidebar(),

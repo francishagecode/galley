@@ -31,6 +31,7 @@ export const DEFAULT_SETTINGS = {
   activeLine: true, // the cursor's is marked
   cursorBlink: true,
   colorSwatches: true, // a square of each color beside it, to pick another
+  problemsBesideLines: false, // what's wrong, after the line it's in
   folding: true,
   scrollPastEnd: true,
   typewriter: false, // keep the cursor's line in the middle
