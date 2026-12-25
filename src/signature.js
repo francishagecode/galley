@@ -1,9 +1,10 @@
 // What a function takes, above the line while its call is written (see
 // engine/src/signature.rs).
 
-import { StateEffect, StateField } from "@codemirror/state";
+import { Facet, StateEffect, StateField } from "@codemirror/state";
 import { EditorView, ViewPlugin, showTooltip } from "@codemirror/view";
 import { h } from "./dom.js";
+import { hasVim } from "./vim.js";
 
 // With more parameters than this, only the ones that matter now are shown.
 const ALL_UP_TO = 7;
@@ -77,45 +78,78 @@ const shown = StateField.define({
     }),
 });
 
+// Where signatures come from: `{ ask, wanted }`, see `signatureHints`.
+const source = Facet.define({ combine: (values) => values[0] });
+
+const RETRY = 400; // ms
+
+const plugin = ViewPlugin.fromClass(
+  class {
+    constructor(view) {
+      this.view = view;
+      this.turn = 0;
+      this.asking = false; // it's asked for, and may show in a moment
+    }
+    update({ state, docChanged, selectionSet, transactions }) {
+      if (!docChanged && !selectionSet) return;
+      const open = state.field(shown) !== null || this.asking;
+      const { wanted } = state.facet(source);
+      if (open || (docChanged && wanted() && transactions.some(startsCall))) this.look();
+    }
+    async look() {
+      const turn = ++this.turn;
+      this.asking = true;
+      await null; // until everyone knows of the edit that this is about
+      if (turn !== this.turn) return;
+      const { doc, selection } = this.view.state;
+      const { ask } = this.view.state.facet(source);
+      const { head, empty } = selection.main;
+      let found = empty ? await ask(head) : null;
+      // The engine is busy with a long document: what's there stays meanwhile.
+      while (found === undefined && turn === this.turn) {
+        await new Promise((resolve) => setTimeout(resolve, RETRY));
+        if (turn === this.turn) found = await ask(head);
+      }
+      if (turn !== this.turn) return;
+      this.asking = false;
+      if (this.view.state.doc !== doc) return;
+      if (!found && !this.view.state.field(shown)) return;
+      this.view.dispatch({ effects: show.of(found) });
+    }
+    /** Whatever was asked for isn't wanted any more. */
+    stop() {
+      this.turn++;
+      this.asking = false;
+    }
+    destroy() {
+      this.stop();
+    }
+  },
+  {
+    eventObservers: {
+      blur() {
+        this.stop();
+      },
+      // Vim takes this key before any keymap.
+      keydown(e, view) {
+        const leaves = e.key === "Escape" || (e.ctrlKey && e.key === "[");
+        if (leaves && hasVim(view)) hideSignature(view);
+      },
+    },
+  },
+);
+
 /**
- * `ask(offset)` resolves to the signature there, or null, and `wanted()` says
- * whether to show it while typing.
+ * `ask(offset)` resolves to the signature there, to null if there's none, or to
+ * undefined if that can't be told yet. `wanted()` says whether to show it while
+ * typing.
  */
 export function signatureHints({ ask, wanted }) {
-  const plugin = ViewPlugin.fromClass(
-    class {
-      constructor(view) {
-        this.view = view;
-        this.turn = 0;
-        this.asking = false; // it's asked for, and may show in a moment
-      }
-      update(update) {
-        const { state, docChanged, selectionSet, transactions } = update;
-        if (!docChanged && !selectionSet) return;
-        const open = state.field(shown) !== null || this.asking;
-        if (open || (docChanged && wanted() && transactions.some(startsCall))) this.look();
-      }
-      async look() {
-        const turn = ++this.turn;
-        this.asking = true;
-        await null; // until everyone knows of the edit that this is about
-        if (turn !== this.turn) return;
-        const { doc, selection } = this.view.state;
-        const { head, empty } = selection.main;
-        const found = empty ? await ask(head) : null;
-        if (turn !== this.turn) return;
-        this.asking = false;
-        if (this.view.state.doc !== doc) return;
-        if (!found && !this.view.state.field(shown)) return;
-        this.view.dispatch({ effects: show.of(found) });
-      }
-      destroy() {
-        this.turn++;
-      }
-    },
-  );
   return {
-    extension: [shown, plugin, theme],
+    extension: [
+      ...[shown, plugin, theme, source.of({ ask, wanted })],
+      EditorView.focusChangeEffect.of((_state, focusing) => (focusing ? null : show.of(null))),
+    ],
     /** Shows it for the call at the cursor; resolves to nothing. */
     show: (view) => view.plugin(plugin)?.look(),
   };
@@ -141,6 +175,7 @@ function startsCall(tr) {
 
 /** Puts it away; whether there was one. */
 export function hideSignature(view) {
+  view.plugin(plugin)?.stop();
   if (!view.state.field(shown, false)) return false;
   view.dispatch({ effects: show.of(null) });
   return true;

@@ -43,7 +43,14 @@ pub fn signature(world: &EditorWorld, source: &Source, offset: u32) -> Option<Si
     let lines = source.lines();
     let cursor = lines.utf16_to_byte(offset as usize)?;
     let root = LinkedNode::new(source.root());
-    let (args, at) = arguments_around(root.leaf_at(cursor, Side::Before)?, cursor)?;
+    let leaf = root.leaf_at(cursor, Side::Before)?;
+    // Without a closing parenthesis, the space at the end isn't in the call.
+    let before = || {
+        leaf.prev_leaf()
+            .filter(|_| leaf.kind() == SyntaxKind::Space)
+    };
+    let (args, at) =
+        arguments_around(leaf.clone(), cursor).or_else(|| arguments_around(before()?, cursor))?;
     let call = args.parent()?;
     let is_set = call.kind() == SyntaxKind::SetRule;
     let callee = call.children().find(|child| {
@@ -113,20 +120,21 @@ fn arguments_around(leaf: LinkedNode<'_>, cursor: usize) -> Option<(LinkedNode<'
 }
 
 fn place_in(args: &LinkedNode, cursor: usize) -> Option<At> {
-    let open = args
-        .children()
-        .find(|child| child.kind() == SyntaxKind::LeftParen)?
-        .range();
-    let close = args
+    // One that isn't closed yet is an error to the parser.
+    let is_open = |child: &LinkedNode| match child.kind() {
+        SyntaxKind::LeftParen => true,
+        SyntaxKind::Error => child.leaf_text() == "(",
+        _ => false,
+    };
+    let open = args.children().find(is_open)?.range();
+    let closing = args
         .children()
         .find(|child| child.kind() == SyntaxKind::RightParen)
-        .map_or(args.range().end, |child| child.range().end);
-    let closed = args
-        .children()
-        .any(|child| child.kind() == SyntaxKind::RightParen);
-    if cursor < open.end || cursor > close || (closed && cursor == close) {
+        .map(|child| child.range().end);
+    if cursor < open.end || closing.is_some_and(|close| cursor >= close) {
         return None;
     }
+    let close = closing.unwrap_or(args.range().end.max(cursor));
     let mut at = At {
         open: open.start,
         close,
@@ -153,7 +161,7 @@ fn place_in(args: &LinkedNode, cursor: usize) -> Option<At> {
                 let name = child.children().next();
                 at.name = name.map(|name| text_of(&name));
             }
-            _ if kind.is_trivia() || kind == SyntaxKind::LeftParen => {}
+            _ if kind.is_trivia() || is_open(&child) => {}
             _ => given = true,
         }
     }

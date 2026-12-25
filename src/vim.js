@@ -42,9 +42,17 @@ export const vimKeys = () => (loaded ? [loaded.vim({ status: true }), forgetJump
 const NORMAL = new Set("abdefiortuvxy[");
 const INSERT = new Set("[");
 
+const stateOf = (view) => loaded?.getCM(view)?.state.vim;
+
+/** Whether the editor has Vim's keys. */
+export const hasVim = (view) => Boolean(stateOf(view));
+
+/** Whether it has them, and isn't in insert mode, where typing writes. */
+export const isCommanding = (view) => hasVim(view) && !stateOf(view).insertMode;
+
 /** Whether a keydown event in the editor is for Vim rather than a command. */
 export function isForVim(event, view) {
-  const state = loaded?.getCM(view)?.state.vim;
+  const state = stateOf(view);
   if (!state || !view.hasFocus) return false;
   if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false;
   return (state.insertMode ? INSERT : NORMAL).has(event.key.toLowerCase());

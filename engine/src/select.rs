@@ -87,7 +87,10 @@ fn visit(
             return
         }
         SyntaxKind::Markup => {
-            for run in paragraphs(node) {
+            // Only the one paragraph that's meant: finding sentences takes a while.
+            let around =
+                |run: &Range<usize>| run.start <= selected.start && selected.end <= run.end;
+            for run in paragraphs(node).into_iter().filter(around) {
                 for sentence in sentences(node, text, &run) {
                     add(trimmed(text, sentence));
                 }
@@ -271,6 +274,17 @@ mod tests {
             steps("#let f(a, b) = { a| + b }")[..3],
             ["a", "a + b", "{ a + b }"]
         );
+    }
+
+    #[test]
+    fn long_documents() {
+        let text = "One two. Three four.\n\n".repeat(40_000);
+        let at = text.len() as u32 / 2 + 1;
+        let start = std::time::Instant::now();
+        let ranges = vec![Span(at, at)];
+        assert_ne!(grow(GrowArgs { text, ranges }).unwrap()[0], Span(at, at));
+        // Far less, unless each paragraph looks at all the others.
+        assert!(start.elapsed().as_secs() < 5);
     }
 
     #[test]

@@ -1481,6 +1481,7 @@ fn says_what_a_call_takes() {
         "#rect()|",
         "#unknown(|)",
         "#(1, 2).map(|x => x)",
+        "#note(1, note([a], [b], |",
     ];
     let head = "// Größe\n#import \"lib.typ\": note, big\n#let mine(x, (y, z), size: 2pt) = none\n";
     let text = format!("{head}{}\n", calls.join("\n\n"));
@@ -1540,6 +1541,7 @@ fn says_what_a_call_takes() {
             "- 0 -",
             "- 0 -",
             "- 0 -",
+            "note 3 ..rest",
         ]
     );
 }

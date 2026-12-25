@@ -41,7 +41,7 @@ import {
 } from "./typst-language.js";
 import { hideSignature } from "./signature.js";
 import { swatches } from "./swatches.js";
-import { vimKeys, vimLoaded } from "./vim.js";
+import { isCommanding, vimKeys, vimLoaded } from "./vim.js";
 
 // What the settings change. It's in a compartment, so it can be swapped at
 // runtime without rebuilding the whole state.
@@ -493,9 +493,9 @@ function buildExtensions(onChange, opts) {
     Prec.highest(
       keymap.of([
         ...completionKeymap,
-        { key: "Tab", run: acceptCompletion },
-        // Escape is still for Vim after that.
-        { key: "Escape", run: (view) => hideSignature(view) && !vimLoaded() },
+        // Outside of insert mode, Vim's Tab writes nothing.
+        { key: "Tab", run: (view) => acceptCompletion(view) || isCommanding(view) },
+        { key: "Escape", run: hideSignature },
       ]),
     ),
     isPlain.of(Boolean(opts.plain)),

@@ -157,7 +157,13 @@ export function createCommands({
   let recorder = null;
 
   const defaultKeys = (id) => (mac && MAC_KEYS[id]) || (BY_ID.get(id)?.keys ?? []);
-  const keysFor = (id) => overrides[id] ?? defaultKeys(id);
+
+  /** The shortcuts of a command. What the user chose for another isn't its own any more. */
+  function keysFor(id) {
+    if (overrides[id]) return overrides[id];
+    const chosen = Object.values(overrides).flat();
+    return defaultKeys(id).filter((keys) => !chosen.includes(keys));
+  }
 
   /** The command for `keys`. */
   function find(keys) {

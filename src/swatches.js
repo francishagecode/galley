@@ -1,8 +1,9 @@
 // A small square of the color before each `rgb(…)` and `luma(…)` in the text; a
 // click on it picks another one.
 
+import { isolateHistory } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
-import { RangeSetBuilder } from "@codemirror/state";
+import { RangeSetBuilder, Transaction } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import { modeAt } from "./typst-language.js";
 import { h } from "./dom.js";
@@ -52,12 +53,31 @@ class Swatch extends WidgetType {
   toDOM(view) {
     const input = h("input", { type: "color", tabIndex: -1, "aria-label": "Pick a color" });
     const el = h("span", { class: "cm-swatch" }, input);
+    let before = null; // what was written, while a color is being picked
+    const write = (insert, annotations) => {
+      const from = view.posAtDOM(el);
+      const changes = { from, to: from + el.swatch.length, insert };
+      view.dispatch({ changes, annotations, userEvent: "input.color" });
+    };
     input.addEventListener("input", () => {
       const from = view.posAtDOM(el);
-      const { hex, length } = el.swatch;
-      const insert = `rgb("${input.value}${hex.slice(6)}")`;
-      view.dispatch({ changes: { from, to: from + length, insert }, userEvent: "input.color" });
+      before ??= view.state.sliceDoc(from, from + el.swatch.length);
+      write(`rgb("${input.value}${el.swatch.hex.slice(6)}")`, Transaction.addToHistory.of(false));
     });
+    // All the colors on the way there are one step to undo.
+    const finish = () => {
+      if (before === null) return;
+      const from = view.posAtDOM(el);
+      const picked = view.state.sliceDoc(from, from + el.swatch.length);
+      write(before, Transaction.addToHistory.of(false));
+      write(picked, isolateHistory.of("full"));
+      before = null;
+    };
+    input.addEventListener("change", () => {
+      finish();
+      view.focus();
+    });
+    input.addEventListener("blur", finish);
     this.updateDOM(el);
     return el;
   }
@@ -77,10 +97,12 @@ class Swatch extends WidgetType {
 
 function mark(view) {
   const builder = new RangeSetBuilder();
+  let done = 0; // several ranges can be of one long line
   for (const { from, to } of view.visibleRanges) {
     const { doc } = view.state;
-    const start = doc.lineAt(from).from;
-    const text = doc.sliceString(start, doc.lineAt(to).to);
+    const start = Math.max(done, doc.lineAt(from).from);
+    done = Math.max(done, doc.lineAt(to).to);
+    const text = doc.sliceString(start, done);
     for (const color of colorsIn(text)) {
       const at = start + color.from;
       const mode = modeAt(view.state, at + 1);

@@ -789,7 +789,8 @@ function renderErrorBox(list) {
 /** Goes to where the name at `pos` is defined. */
 async function goToDefinition(pos = view.state.selection.main.head) {
   const found = await language.definition(pos);
-  if (!found) flashStatus("There's no definition to go to here.");
+  if (found === undefined) flashStatus(STILL_READING);
+  else if (!found) flashStatus("There's no definition to go to here.");
   else if (found.kind === "builtin") flashStatus("That's part of Typst itself.");
   else if (found.kind === "package") flashStatus(`That's defined in ${found.name}.`);
   else
@@ -811,7 +812,11 @@ const relativePath = (path) =>
 // The selections before they grew, to go back through.
 let grown = [];
 
+let growing = false; // one at a time, however long the key is held
+
 async function growSelection() {
+  if (growing) return;
+  growing = true;
   const { state } = view;
   const { selection } = state;
   let ranges;
@@ -822,6 +827,8 @@ async function growSelection() {
     });
   } catch {
     return;
+  } finally {
+    growing = false;
   }
   if (view.state.doc !== state.doc || !view.state.selection.eq(selection)) return;
   const next = EditorSelection.create(
@@ -841,9 +848,11 @@ function shrinkSelection() {
   view.dispatch({ selection: last.before, userEvent: "select" });
 }
 
+const STILL_READING = "The document is still being compiled. Try again in a moment.";
+
 async function findUses() {
   const found = await language.uses(view.state.selection.main.head);
-  if (!found) return flashStatus("There's no name or label here.");
+  if (!found) return flashStatus(found === null ? "There's no name or label here." : STILL_READING);
   if (!found.uses.length) return flashStatus(`Nothing in the project defines “${found.name}”.`);
   const use = await pickUse(found, relativePath);
   if (use) goToPlace({ path: use.path, offset: fromEngine(use.path ?? UNTITLED, use.from) });
@@ -853,7 +862,7 @@ async function findUses() {
 async function renameUses() {
   const at = view.state.selection.main.head;
   const found = await language.uses(at);
-  if (!found) return flashStatus("There's no name or label here.");
+  if (!found) return flashStatus(found === null ? "There's no name or label here." : STILL_READING);
   if (found.fixed) {
     const message = `“${found.name}” can't be renamed.`;
     return ask({ message, detail: found.fixed, buttons: ["OK"] });

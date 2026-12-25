@@ -20,9 +20,10 @@ const PATIENCE = 250;
  * under the pointer, and `hints()` what a function takes while it's written.
  */
 export function createLanguage({ invoke, caughtUp, path, hovers, hints }) {
+  /** The engine's answer about `offset`; undefined if it doesn't have the text in time. */
   async function ask(command, offset, args = {}, patience = 5000) {
     const file = path();
-    if (!(await caughtUp(patience)) || file !== path()) return null;
+    if (!(await caughtUp(patience)) || file !== path()) return undefined;
     try {
       return await invoke(command, { path: file, offsetUtf16: offset, ...args });
     } catch {

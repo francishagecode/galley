@@ -94,6 +94,16 @@ describe("commands", () => {
     return { commands, ran };
   };
 
+  it("leave a shortcut the user gave to another command alone", () => {
+    const { commands, ran } = make({ "format.list": ["Mod+Shift+L"] });
+    assert.equal(commands.find("Mod+Shift+L"), "format.list");
+    assert.deepEqual(commands.keysFor("edit.allMatches"), []);
+    commands.onKeyDown(press("L", "cs", "KeyL"));
+    assert.deepEqual(ran, ["format.list"]);
+    commands.reset("format.list");
+    assert.equal(commands.find("Mod+Shift+L"), "edit.allMatches");
+  });
+
   it("have ids and default shortcuts of their own", () => {
     const ids = COMMANDS.map((c) => c.id);
     assert.equal(new Set(ids).size, ids.length);
