@@ -31,6 +31,7 @@ bundles.
   means.
 - **Move a section** by dragging its heading in the outline, or raise and lower it
   a level with everything under it (right-click the heading).
+- **Colors** show beside their `rgb(…)`; click one to pick another.
 - **Your own snippets** complete by name, with places to fill in
   (_Settings > Snippets_).
 - **Format** a document with `Alt+Shift+F` (`⌃⇧F` on a Mac), or whenever you save it. This is

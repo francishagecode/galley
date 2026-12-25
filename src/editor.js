@@ -40,6 +40,7 @@ import {
   typstWysiwygPlugin,
 } from "./typst-language.js";
 import { hideSignature } from "./signature.js";
+import { swatches } from "./swatches.js";
 import { vimKeys, vimLoaded } from "./vim.js";
 
 // What the settings change. It's in a compartment, so it can be swapped at
@@ -67,6 +68,7 @@ const PREFERENCES = {
   scrollPastEnd: true,
   typewriter: false,
   cursorBlink: true,
+  colorSwatches: true,
   dimOthers: false, // all but the paragraph at the cursor
 };
 
@@ -145,6 +147,7 @@ function preferenceExtensions(settings, plain) {
     s.scrollPastEnd ? scrollPastEnd() : [],
     s.typewriter ? typewriter : [],
     cursorBlink(s.cursorBlink),
+    s.colorSwatches && !plain ? swatches : [],
     s.dimOthers ? paragraphFocus : [],
     autocompletion({
       activateOnTyping: s.suggestWhileTyping,

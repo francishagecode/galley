@@ -23,6 +23,7 @@ export const DEFAULT_SETTINGS = {
   lineNumbers: true,
   activeLine: true, // the cursor's is marked
   cursorBlink: true,
+  colorSwatches: true, // a square of each color beside it, to pick another
   folding: true,
   scrollPastEnd: true,
   typewriter: false, // keep the cursor's line in the middle

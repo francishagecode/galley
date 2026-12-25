@@ -204,6 +204,12 @@ const PAGES = [
             control: "switch",
           },
           {
+            key: "colorSwatches",
+            title: "Show colors",
+            description: "A square beside each rgb(…) and luma(…), to pick another color with.",
+            control: "switch",
+          },
+          {
             key: "folding",
             title: "Folding arrows",
             description: "To fold sections and blocks away, beside the text.",
