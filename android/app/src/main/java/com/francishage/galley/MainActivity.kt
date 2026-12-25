@@ -216,9 +216,16 @@ class MainActivity : Activity() {
         send(listOf(JSONObject().put("type", "pause"))) { if (!hasWindowFocus()) web.onPause() }
     }
 
+    override fun onStop() {
+        super.onStop()
+        // Reading aloud goes on in a pocket, but not into another app.
+        if (::bridge.isInitialized && power.isInteractive) bridge.voice.lose()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         if (!::web.isInitialized) return
+        bridge.voice.close()
         unregisterReceiver(powerChanges)
         galley.page = null
         root.removeAllViews()

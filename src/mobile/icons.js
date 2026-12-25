@@ -69,6 +69,11 @@ const ICONS = {
   case: '<path d="m3 15 4-8 4 8M4 13h6"/><circle cx="18" cy="12" r="3"/><path d="M21 9v6"/>',
   align: '<path d="M4 6h16M7 12h10M4 18h16"/>',
   book: '<path d="M4 19.5V5a2.5 2.5 0 0 1 2.5-2.5H20v19H6.5A2.5 2.5 0 0 1 4 19a2.5 2.5 0 0 1 2.5-2.5H20"/>',
+  listen: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
+  play: '<path d="M7 4.5v15l12-7.5Z" fill="currentColor"/>',
+  pause: '<path d="M8 5v14M16 5v14" stroke-width="3.4"/>',
+  previous: '<path d="M18 5v14L8 12ZM5 5v14"/>',
+  next: '<path d="M6 5v14l10-7ZM19 5v14"/>',
   type: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
 }; // prettier-ignore
 

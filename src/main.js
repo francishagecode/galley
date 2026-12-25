@@ -3283,6 +3283,7 @@ export const workspace = {
   closeProject,
   trashImage,
   showImageUses,
+  showSource,
   newProjectFile,
   chooseImages,
   goHome,

@@ -253,6 +253,59 @@ body.phone {
   display: none;
 }
 
+/* Reading aloud has the whole bar: it's for a thumb that isn't looking. */
+.listen-bar {
+  position: relative;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  height: 76px;
+  padding: 0 12px;
+  background: var(--bg);
+  border-top: 1px solid var(--line-soft);
+}
+
+.phone.listening:not(.keyboard-open) .listen-bar {
+  display: flex;
+}
+
+.phone.listening .phone-bottom {
+  display: none;
+}
+
+.phone .listen-bar .icon-btn {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+}
+
+.phone .listen-bar .listen-play {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.phone .listen-bar .listen-speed {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.listen-progress {
+  position: absolute;
+  inset: -1px 0 auto;
+  height: 2px;
+  background: var(--accent-text);
+  transform-origin: 0 0;
+  transition: scale 0.3s var(--ease);
+}
+
+.phone .cm-spoken {
+  border-radius: 4px;
+  background: var(--accent-3);
+  box-decoration-break: clone;
+}
+
 /* With the keyboard up every line counts: the title makes way for the text. */
 .phone.writing .phone-top {
   height: 46px;

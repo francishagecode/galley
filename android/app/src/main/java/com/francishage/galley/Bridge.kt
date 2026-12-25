@@ -42,6 +42,9 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
     private val waiting = mutableMapOf<Int, (Intent?) -> Unit>() // by request code
     private var lastRequest = 0
     private var photo: File? = null // which the camera is writing to
+    val voice = Voice(activity) { run, at, state ->
+        activity.emit("speech") { put("run", run).put("at", at).put("state", state) }
+    }
 
     // --- From the page, on a thread of the web view's ----------------------------
 
@@ -113,6 +116,14 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
             }
             "app.share" -> share(args.getJSONArray("paths").strings(), args.optString("title"))
             "app.print" -> print(File(args.getString("path")), args.optString("title"))
+            "app.speak" -> return voice.speak(
+                args.getInt("run"),
+                args.getInt("first"),
+                args.getJSONArray("sentences").strings(),
+                args.getDouble("speed").toFloat(),
+                args.optString("language").ifEmpty { null },
+            ) { problem -> if (problem == null) reply.done() else reply.fail(problem) }
+            "app.hush" -> voice.hush()
             "app.clipboard" -> return reply.done(clipboard())
             "app.openUrl" -> activity.openUrl(Uri.parse(args.getString("url")))
             "app.keyboard" -> keyboard(args.optBoolean("show"))

@@ -96,6 +96,7 @@ export function createFlow({ workspace, scroller, preview, canShow, onChange }) 
   }
 
   return {
+    firstText,
     get width() {
       return width;
     },

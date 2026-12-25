@@ -356,6 +356,14 @@ window.galley = {
     takePhoto: () => only(call("app.photo")),
     share: (paths, title) => call("app.share", { paths, title }),
     saveCopy: (file) => call("app.saveCopy", { path: file }),
+    /**
+     * Says `sentences`, instead of anything it's saying, and tells how it's going
+     * with "speech" events: `{ run, at, state }`, where `at` counts from `first` and
+     * `state` is "start", "end" after the last, "lost" when something else needs to
+     * be heard, or "failed".
+     */
+    speak: (what) => call("app.speak", what),
+    hush: () => call("app.hush"),
     print: (file, title) => call("app.print", { path: file, title }),
     zip: (dir, to) => call("app.zip", { path: dir, to }),
     clipboard: () => call("app.clipboard"),

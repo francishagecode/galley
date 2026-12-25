@@ -20,6 +20,7 @@ import { applyFocus, focusExtension, isFocused, setFocus } from "./focus.js";
 import { hints } from "./hints.js";
 import { icon } from "./icons.js";
 import { createInsert } from "./insert.js";
+import { createListen, spokenField } from "./listen.js";
 import { createNotes } from "./notes.js";
 import { pasteExtension } from "./paste.js";
 import { createProjects } from "./projects.js";
@@ -166,8 +167,9 @@ export function createPhone(workspace) {
     button("share", "Share", () => share.open()),
   );
   const errorChip = h("button", { type: "button", class: "error-chip", hidden: true });
+  const listen = createListen({ workspace, haptic, onChange: () => layoutChanged() });
   mainEl.prepend(top);
-  mainEl.append(errorChip, bar.el, bottom);
+  mainEl.append(errorChip, bar.el, listen.el, bottom);
 
   function showTitle() {
     const path = workspace.activePath;
@@ -333,6 +335,7 @@ export function createPhone(workspace) {
     contextField,
     phoneSearch(),
     focusExtension(),
+    spokenField,
     pasteExtension(),
     hints(),
     Prec.high(
@@ -680,6 +683,7 @@ export function createPhone(workspace) {
       items: [
         { icon: "search", label: "Find and replace", action: find },
         { icon: "focus", label: "Focus", detail: "Just the paragraph you're on", action: () => focusMode(true) }, // prettier-ignore
+        { icon: "listen", label: "Listen", detail: "Read aloud, from where you are", action: readAloud }, // prettier-ignore
         { icon: "flame", label: "Words", detail: `${stats.words.toLocaleString()} here, ${stats.today.toLocaleString()} today`, action: () => stats.show() }, // prettier-ignore
         "-",
         git.ready && {
@@ -716,6 +720,16 @@ export function createPhone(workspace) {
     view.focus();
     phone.keyboard(true);
   }
+  /** From the cursor, or what's on screen while reading. */
+  async function readAloud() {
+    if (isFocused()) focusMode(false);
+    if (workspace.viewMode === "preview") {
+      const place = await reader.flow.firstText();
+      setMode("editor");
+      if (place?.path) await workspace.showSource({ path: place.path, from: place.offset }, { focus: false }); // prettier-ignore
+    }
+    listen.start();
+  }
   const leaveFocus = button("close", "Leave focus", () => focusMode(false));
   leaveFocus.classList.add("leave-focus");
   mainEl.append(leaveFocus);
@@ -732,6 +746,7 @@ export function createPhone(workspace) {
     const typed = !reload && update.transactions.some((tr) => tr.isUserEvent("input") || tr.isUserEvent("delete")); // prettier-ignore
     const pasted = update.transactions.some((tr) => tr.isUserEvent("input.paste"));
     stats.edited({ typed: typed && !pasted });
+    listen.edited(update);
   };
 
   // Half a line is often an error, so while someone's typing it can wait.
@@ -813,6 +828,7 @@ export function createPhone(workspace) {
   };
   hooks.shown = (what) => {
     if (what === "home") {
+      listen.stop();
       view.contentDOM.blur();
       screen.reflect();
       screen.nameNew().catch(failed);
@@ -869,6 +885,7 @@ export function createPhone(workspace) {
     } else if (document.querySelector(".modal-scrim")) escape(document);
     else if (home.visible) phone.leave();
     else if (searchPanelOpen(view.state)) closeSearchPanel(view);
+    else if (listen.on) listen.stop();
     else if (isFocused()) focusMode(false);
     else if (workspace.viewMode === "preview") setMode("editor");
     else workspace.goHome();

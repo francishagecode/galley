@@ -180,6 +180,16 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     await page.locator(".cm-line", { hasText: "The water" }).waitFor();
   });
 
+  step("it's read aloud", async () => {
+    if (!/tts/i.test(shell("cmd package query-services -a android.intent.action.TTS_SERVICE")))
+      return;
+    await button("More").click();
+    await inSheet("Listen").click();
+    // Past the title: what the voice said has come back to the page.
+    await page.locator(".cm-spoken", { hasText: "The water" }).waitFor({ timeout: 60_000 });
+    await page.locator("body:not(.listening)").waitFor({ timeout: 60_000 });
+  });
+
   step("it's typeset, and shared as a PDF", async () => {
     await page.getByRole("tab", { name: "Read" }).click();
     const paper = page.locator(".page img").first();

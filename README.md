@@ -35,6 +35,8 @@ thumb. It shares its code with the desktop app, so both get better together.
 - **Blank pages** that need no name: they take their title's.
 - **Pasted Markdown becomes Typst**, LaTeX math and all, whether from a chat, a notes
   app or a README. Markdown files open the same way.
+- **Listen** to what you wrote, in the phone's own voice: what the eye skips, the ear
+  hears. Tap where something's wrong to put it right, and go on from there.
 - **Quick notes** from a widget, the quick settings, a long press on the icon or
   another app's share menu. They land in a Typst document of their own.
 - **Tables as a grid**, photos straight from the camera (sized for a page), links,

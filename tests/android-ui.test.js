@@ -218,6 +218,35 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     await page.getByRole("tab", { name: "Write" }).tap();
   });
 
+  step("it's read aloud, until something's to be put right", async () => {
+    const said = async (text) =>
+      eventually(async () => assert.equal((await page.locator(".cm-spoken").allTextContents()).join(""), text)); // prettier-ignore
+    await page.evaluate(() => globalThis.galleyDev.keyboard(false));
+    const before = await page.locator(".cm-content").innerText();
+    await button("More").tap();
+    await inSheet("Listen").tap();
+    const [{ args }] = await page.evaluate(() =>
+      globalThis.galleyDev.log.filter((entry) => entry.command === "app.speak").slice(-1),
+    );
+    assert.ok(args.sentences.length > 1);
+    assert.doesNotMatch(args.sentences.join(" "), /[#*_$]/);
+    await page.locator(".cm-spoken").first().waitFor();
+    await button("Pause").tap();
+    const first = (await page.locator(".cm-spoken").allTextContents()).join("");
+    await button("On a sentence").tap();
+    await eventually(async () => assert.notEqual((await page.locator(".cm-spoken").allTextContents()).join(""), first)); // prettier-ignore
+    await button("Back a sentence").tap();
+    await said(first);
+    await button("Go on").tap();
+    await page.locator(".cm-spoken").first().tap();
+    await page.locator("body.writing").waitFor();
+    await page.evaluate(() => globalThis.galleyDev.keyboard(false));
+    await button("Go on").waitFor();
+    await back();
+    await page.locator("body:not(.listening)").waitFor();
+    assert.equal(await page.locator(".cm-content").innerText(), before);
+  });
+
   step("a version is saved with Git in one go", async () => {
     await button("More").tap();
     await inSheet("Save this version").tap();

@@ -18,6 +18,7 @@ function createDevApp() {
   const log = []; // what the app was asked for, for tests
   let clipboard = "";
   let count = 0;
+  let speaking = null;
 
   // One at a time, in order: Rust gets the engine's commands in the order they
   // were made, as it does in the app.
@@ -72,6 +73,20 @@ function createDevApp() {
     "app.pick": pick,
     "app.photo": () => pick({ kind: "images" }),
     "app.clipboard": () => clipboard,
+    // A voice nobody hears, which takes a moment for each letter (?pace=60, in ms).
+    "app.speak"({ run, first, sentences }) {
+      clearTimeout(speaking);
+      const pace = Number(new URLSearchParams(location.search).get("pace") ?? 60);
+      const say = (i) => {
+        emit({ type: "speech", run, at: first + i, state: "start" });
+        speaking = setTimeout(() => {
+          if (i + 1 < sentences.length) say(i + 1);
+          else emit({ type: "speech", run, at: first + i, state: "end" });
+        }, sentences[i].length * pace);
+      };
+      say(0);
+    },
+    "app.hush": () => clearTimeout(speaking),
     "app.colors": (colors) => void Object.assign(window.galleyDev, { colors }),
     // As if the app was opened for something: ?launch={"kind":"page"}
     "app.ready"() {

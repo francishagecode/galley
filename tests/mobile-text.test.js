@@ -11,6 +11,7 @@ const { countWords, streakOf } = await import("../src/mobile/stats.js");
 const { addNote, tidyNote } = await import("../src/mobile/notes.js");
 const { nameFrom } = await import("../src/mobile/names.js");
 const { slug } = await import("../src/mobile/insert.js");
+const { languageOf, sentencesOf } = await import("../src/mobile/spoken.js");
 
 describe("reading calls", () => {
   test("a bracket closes past strings, comments and raw text", () => {
@@ -182,5 +183,65 @@ describe("naming a page", () => {
     for (const text of ["", "= \n", "=\n\n", "- \n", "#set text(11pt)\n"]) {
       assert.equal(nameFrom(text), "", JSON.stringify(text));
     }
+  });
+});
+
+describe("reading aloud", () => {
+  const said = (source) => sentencesOf(source, "en").map(({ text }) => text);
+
+  test("says the text and not the markup", () => {
+    assert.deepEqual(
+      said(`#set page(paper: "a5")
+#let tide(x) = {
+  x + 1
+}
+
+= The *tide* <intro>
+
+It rises _twice_ a day, un*believ*ably. See @fig-moon
+for why -- or #link("https://example.org/a.b")[this page]. // check
+Costs \\$5.
+
+- First, the moon.
+- Then the sun!
+
+\`\`\`py
+print("no")
+\`\`\`
+#figure(image("moon.png", width: 50%), caption: [The moon (full)]) <fig-moon>`),
+      [
+        "The tide",
+        "It rises twice a day, unbelievably.",
+        "See fig moon for why – or this page.",
+        "Costs $5.",
+        "First, the moon.",
+        "Then the sun!",
+      ],
+    );
+  });
+
+  test("keeps what's one sentence together", () => {
+    assert.deepEqual(
+      said('Dr. Smith said "go!" and left. Mrs. Low stayed.\n1. One. Two.\n#for i in range(3) [ #i ]'),
+      ['Dr. Smith said "go!" and left.', "Mrs. Low stayed.", "1. One.", "Two."],
+    ); // prettier-ignore
+  });
+
+  test("says short formulas, and that there's a long one", () => {
+    assert.deepEqual(said("The height $h = a sin(omega t)$ is known. $ sum_(i=0)^n x_i dot integral_0^1 f(x) dif x $"), [
+      "The height h = a sin omega t is known.",
+      "equation",
+    ]); // prettier-ignore
+  });
+
+  test("knows where each sentence is", () => {
+    const source = "= One\n\nTwo is *here*. Three\nis there.\n";
+    const places = sentencesOf(source, "en").map(({ from, to }) => source.slice(from, to));
+    assert.deepEqual(places, ["One", "Two is *here*.", "Three\nis there."]);
+  });
+
+  test("finds the language", () => {
+    assert.equal(languageOf('#set page("a4")\n#set text(11pt, lang: "fr")'), "fr");
+    assert.equal(languageOf("lang"), null);
   });
 });
