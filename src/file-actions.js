@@ -38,6 +38,9 @@ export function markupFor(path) {
   }
 }
 
+// Folders the engine's listing leaves out (see walk_project in engine/src/lib.rs).
+const UNLISTED = new Set(["node_modules", "target", "dist", "build", "__pycache__"]);
+
 /**
  * What's wrong with `rel` as the path of a file in the project, or null. `files`
  * are the project's (as the engine lists them), and `self` the one being renamed.
@@ -50,6 +53,9 @@ export function pathProblem(rel, files, self) {
   if (parts.some((part) => part.startsWith("."))) {
     return "Names that begin with a dot are hidden, so it wouldn't show here.";
   }
+  const unlisted = parts.find((part) => UNLISTED.has(part));
+  if (unlisted)
+    return `What's called “${unlisted}” isn't shown here: it's usually made by a program.`;
   if (/[<>:"|?*\\]/.test(rel)) return "Names can't have any of < > : \" | ? * \\ in them.";
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
   if (files.some((f) => same(f.rel_path, rel) && !(self && same(f.rel_path, self)))) {
@@ -156,7 +162,7 @@ export function createFileActions({
           await hold(async () => {
             // Worked out before anything moves, from what was just saved.
             for (const file of all.filter((f) => isTypst(f.name))) {
-              const text = await read(file.path);
+              const text = await read(file.path).catch(() => "");
               const changes = updateReferences(text, file.rel_path, { from, to, files: names });
               if (changes.length) edits.set(file.path, changes);
             }
@@ -214,7 +220,8 @@ export function createFileActions({
       try {
         await action(...args);
       } catch (e) {
-        ask({ type: "warning", message: "That didn't work.", detail: e.message, buttons: ["OK"] });
+        const detail = e.message ?? String(e);
+        ask({ type: "warning", message: "That didn't work.", detail, buttons: ["OK"] });
       }
     };
   return Object.fromEntries(Object.entries(actions).map(([name, fn]) => [name, told(fn)]));

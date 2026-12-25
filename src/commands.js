@@ -12,7 +12,8 @@ import { eventKeys } from "./keys.js";
 //   anywhere   even over a dialog
 //   app        whenever no dialog is open, the projects screen included
 //   workspace  with a project showing
-//   text       likewise, but the keyboard belongs to a text field that has it
+//   text       likewise, but the keyboard belongs to a text field or the list of
+//              files when they have it
 const COMMAND_ROWS = [
   ["app.commands", "Show All Commands", "General", "app", "Mod+Shift+P"],
   ["app.settings", "Settings", "General", "anywhere", "Mod+,"],
@@ -38,6 +39,7 @@ const COMMAND_ROWS = [
   ["edit.find", "Find and Replace", "Edit", "workspace", "Mod+F"],
   ["edit.findInFiles", "Find in All Files", "Edit", "workspace", "Mod+Shift+F"],
   ["edit.definition", "Go to Definition", "Go", "workspace", "F12"],
+  ["edit.uses", "Find Uses of Name or Label…", "Go", "workspace", "Shift+F12"],
   ["edit.goToHeading", "Go to Heading…", "Go", "workspace", "Mod+J"],
   ["edit.goToLine", "Go to Line…", "Go", "workspace", "Mod+Alt+G"],
   ["view.goToPage", "Go to Page…", "Go", "workspace", "Mod+Alt+P"],
@@ -46,6 +48,7 @@ const COMMAND_ROWS = [
   ["edit.previousProblem", "Previous Problem", "Go", "workspace", "Shift+F8"],
   ["edit.back", "Go Back", "Go", "workspace", "Alt+ArrowLeft"],
   ["edit.forward", "Go Forward", "Go", "workspace", "Alt+ArrowRight"],
+  ["edit.rename", "Rename Everywhere…", "Edit", "text", "F2"],
   ["edit.format", "Format Document", "Edit", "workspace", "Alt+Shift+F"],
   ["edit.spelling", "Check Spelling…", "Edit", "workspace", "F7"],
   ["edit.comment", "Toggle Comment", "Edit", "text", "Mod+/"],
@@ -106,8 +109,13 @@ export const COMMANDS = COMMAND_ROWS.map(([id, title, group, where, ...keys]) =>
 
 const BY_ID = new Map(COMMANDS.map((command) => [command.id, command]));
 
-// On a Mac, Option with an arrow moves the cursor by a word.
-const MAC_KEYS = { "edit.back": ["Ctrl+-"], "edit.forward": ["Ctrl+_"] };
+// On a Mac, Option with an arrow moves the cursor by a word, and with other keys
+// it types characters.
+const MAC_KEYS = {
+  "edit.back": ["Ctrl+-"],
+  "edit.forward": ["Ctrl+_"],
+  "edit.format": ["Ctrl+Shift+F"],
+};
 
 const same = (a, b) => a.length === b.length && a.every((keys, i) => keys === b[i]);
 
@@ -115,7 +123,7 @@ const same = (a, b) => a.length === b.length && a.every((keys, i) => keys === b[
  * Runs commands and keeps their shortcuts. `overrides` (`{ id: [keys] }`)
  * holds the shortcuts that were changed, and is edited in place; `changed` is
  * called after. `available(where)` says whether commands of that kind can run
- * now, and `typing()` whether a text field other than the editor has the keyboard.
+ * now, and `typing()` whether something other than the editor has the keyboard.
  */
 export function createCommands({ overrides, changed, available, typing, mac = false }) {
   const actions = new Map();
@@ -182,15 +190,16 @@ export function createCommands({ overrides, changed, available, typing, mac = fa
     /** Runs the command a keydown event is the shortcut of, if there's one. */
     onKeyDown(e) {
       if (e.defaultPrevented || e.isComposing) return;
-      const keys = eventKeys(e, { mac });
+      const all = eventKeys(e, { mac });
+      const keys = all.find((it) => actions.has(find(it)));
       if (recorder) {
         e.preventDefault();
         e.stopPropagation();
-        if (keys) recorder(keys);
+        if (all.length) recorder(keys ?? all.at(-1));
         return;
       }
-      const id = keys && find(keys);
-      if (!id || !actions.has(id)) return;
+      if (!keys) return;
+      const id = find(keys);
       const { where } = BY_ID.get(id);
       if (!available(where) || (where === "text" && typing())) return;
       // Ours even when there's nothing to do just now, so it never falls

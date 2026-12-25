@@ -1,10 +1,21 @@
-// Making, renaming and copying files (electron/files.js), and the package list.
+// Saving, making, renaming and copying files (electron/files.js), and the package list.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  link,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { createFile, duplicateFile, renamePath } from "../electron/files.js";
+import { createFile, duplicateFile, readText, renamePath, writeText } from "../electron/files.js";
 import { compareVersions, newestPackages, PackageIndex } from "../electron/packages.js";
 
 describe("a project's files", () => {
@@ -35,6 +46,44 @@ describe("a project's files", () => {
     assert.equal(copy, at("parts", "two copy.typ"));
     assert.equal(await duplicateFile(copy), at("parts", "two copy 2.typ"));
     assert.equal(await text("parts", "two copy 2.typ"), "two");
+  });
+
+  it("are saved whole, one save after the other, and leave nothing behind", async () => {
+    await writeText(at("save.typ"), "new");
+    assert.equal(await text("save.typ"), "new");
+    await chmod(at("save.typ"), 0o640);
+    const long = "x".repeat(300_000);
+    await Promise.all(["one", long, "three"].map((it) => writeText(at("save.typ"), it)));
+    assert.equal(await text("save.typ"), "three");
+    if (process.platform !== "win32") {
+      assert.equal((await stat(at("save.typ"))).mode & 0o777, 0o640);
+    }
+    const names = await readdir(dir);
+    assert.deepEqual(
+      names.filter((name) => name.includes("save")),
+      ["save.typ"],
+    );
+  });
+
+  const links = process.platform !== "win32"; // making them needs a permission there
+  it("stay links when they're saved", { skip: !links }, async () => {
+    await writeFile(at("real.typ"), "old");
+    await symlink(at("real.typ"), at("link.typ"));
+    await link(at("real.typ"), at("hard.typ"));
+    await writeText(at("link.typ"), "new");
+    assert.equal(await text("real.typ"), "new");
+    assert.equal(await text("hard.typ"), "new");
+    await rm(at("hard.typ"));
+    await writeText(at("link.typ"), "newer");
+    assert.equal(await text("real.typ"), "newer");
+    assert.equal(await readFile(at("link.typ"), "utf8"), "newer");
+  });
+
+  it("are only read as text if they're UTF-8", async () => {
+    await writeFile(at("latin.csv"), Buffer.from("José", "latin1"));
+    await assert.rejects(readText(at("latin.csv")), /latin\.csv isn't UTF-8/);
+    await writeFile(at("bom.csv"), "\ufeffJosé 😀\r\n");
+    assert.equal(await readText(at("bom.csv")), "\ufeffJosé 😀\r\n");
   });
 
   it("can't have names other systems don't allow", async () => {

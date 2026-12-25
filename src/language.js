@@ -69,5 +69,13 @@ export function createLanguage({ invoke, caughtUp, path, hovers }) {
     hover,
     /** Where the thing at `pos` is defined (see `definition` in engine/src/ide.rs). */
     definition: (pos) => ask("find_definition", pos),
+    /** Everywhere the name or label at `pos` is used (see engine/src/names.rs). */
+    uses: (pos) => ask("find_uses", pos),
+    /** The edits that give it the name `to`; throws if it can't have that. */
+    async rename(pos, to) {
+      const file = path();
+      if (!(await caughtUp(5000)) || file !== path()) throw new Error("Try again in a moment.");
+      return invoke("rename_uses", { path: file, offsetUtf16: pos, to });
+    },
   };
 }

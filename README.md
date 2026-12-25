@@ -23,10 +23,14 @@ bundles.
 
 - **Suggestions** come from Typst itself: functions and their arguments, labels,
   citations, files, fonts, packages and your own definitions. Rest the pointer
-  on a name to see what it is; `F12` or `Ctrl`+click goes to where it's defined.
+  on a name to see what it is; `F12` or `Ctrl`+click goes to where it's defined,
+  and `Shift+F12` lists where it's used.
+- **Rename** a label, a function or a variable everywhere with `F2`, in all of the
+  project's files. It's refused if the new name would change what something else
+  means.
 - **Your own snippets** complete by name, with places to fill in
   (_Settings > Snippets_).
-- **Format** a document with `Alt+Shift+F`, or whenever you save it. This is
+- **Format** a document with `Alt+Shift+F` (`⌃⇧F` on a Mac), or whenever you save it. This is
   [typstyle](https://typstyle-rs.github.io/typstyle/), built in.
 - **Paste** tables from a spreadsheet, or formatted text from a web page or a
   word processor, and it becomes Typst. `Ctrl+Shift+V` pastes only the text.

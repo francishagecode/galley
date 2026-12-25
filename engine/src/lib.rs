@@ -22,6 +22,7 @@ mod compiler;
 mod export;
 mod format;
 mod ide;
+mod names;
 mod raster;
 mod typst_world;
 mod visual;
@@ -330,7 +331,7 @@ fn walk_project(
             .strip_prefix(root)
             .unwrap_or(&path)
             .to_string_lossy()
-            .into_owned();
+            .replace('\\', "/"); // as paths are written in Typst, on Windows too
         out.push(DirEntryInfo {
             path: path.to_string_lossy().into_owned(),
             rel_path: rel,

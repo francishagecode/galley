@@ -60,7 +60,16 @@ describe("naming a file", () => {
   });
 
   it("refuses paths that leave the project or can't be made", () => {
-    for (const rel of ["", "a//b.typ", "../x.typ", "/x.typ", "x/", ".hidden.typ", "a:b.typ"]) {
+    for (const rel of [
+      "",
+      "a//b.typ",
+      "../x.typ",
+      "/x.typ",
+      "x/",
+      ".hidden.typ",
+      "a:b.typ",
+      "build/x",
+    ]) {
       assert.ok(problem(rel), rel);
     }
   });

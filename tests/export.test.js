@@ -8,7 +8,8 @@ const options = { format: "pdf", ppi: 200, pdfStandard: "a-2a,ua-1", pages: " 1-
 
 describe("exporting", () => {
   it("asks only for what the format has", () => {
-    assert.deepEqual(exportRequest(options, "/x.pdf"), {
+    assert.deepEqual(exportRequest({ ...options, source: "/x.typ" }, "/x.pdf"), {
+      entry: "/x.typ",
       format: "pdf",
       path: "/x.pdf",
       ppi: null,

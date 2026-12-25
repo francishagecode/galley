@@ -93,7 +93,9 @@ function preferenceExtensions(settings, plain) {
     EditorState.tabSize.of(s.tabSize),
     indentUnit.of(" ".repeat(s.tabSize)),
     s.wordWrap ? EditorView.lineWrapping : [],
-    s.closeBrackets ? [closeBrackets(), plain ? [] : wrapOnType] : [],
+    s.closeBrackets
+      ? [closeBrackets(), keymap.of(closeBracketsKeymap), plain ? [] : wrapOnType]
+      : [],
     // Before the default Enter, but after picking a completion with it.
     s.continueLists && !plain ? keymap.of([{ key: "Enter", run: running(continueList) }]) : [],
     s.scrollPastEnd ? scrollPastEnd() : [],
@@ -113,6 +115,8 @@ function preferenceExtensions(settings, plain) {
 // Typing one of these with text selected puts it around the text.
 const WRAPS = new Set(["*", "_", "`", "$"]);
 const wrapOnType = EditorView.inputHandler.of((view, _from, _to, text) => {
+  // A dead key shows its accent before the letter: that's no "`" yet.
+  if (view.composing || view.compositionStarted) return false;
   if (!WRAPS.has(text) || view.state.selection.ranges.some((range) => range.empty)) return false;
   view.dispatch(
     view.state.changeByRange((range) => ({
@@ -428,7 +432,6 @@ function buildExtensions(onChange, opts) {
     opts.plain ? [] : typstExtensions(opts),
     search({ top: true }),
     keymap.of([
-      ...closeBracketsKeymap,
       ...notOurs(searchKeymap),
       ...notOurs(defaultKeymap),
       ...historyKeymap,

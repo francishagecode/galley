@@ -22,7 +22,7 @@ use typst_layout::PagedDocument;
 
 use crate::typst_world::{untitled_id, EditorWorld, Package, ProjectOptions, SharedAssets};
 use crate::visual::{self, ImageOp, Target};
-use crate::{export, ide, Shared};
+use crate::{export, ide, names, Shared};
 
 /// Work the compile thread hands off to another thread, so a long export
 /// doesn't hold up the live preview.
@@ -178,10 +178,15 @@ pub struct Compiler {
     world: Option<EditorWorld>,
     world_root: Option<PathBuf>,
     document: Option<Arc<PagedDocument>>,
+    /// The file `document` was made from.
+    document_main: Option<FileId>,
+    /// How long that took.
+    compile_ms: u64,
     /// The project files `document` was made from.
     sources: Vec<FileId>,
-    /// How many compiles in a row have failed.
-    failures: usize,
+    /// How long the compiles that failed took since old results were last
+    /// forgotten.
+    failed_ms: u64,
     /// Typst Universe's packages, once the frontend sent the list of them.
     package_index: Vec<Package>,
     /// Those and the ones on this machine; listed when first needed.
@@ -208,8 +213,10 @@ impl Compiler {
             world: None,
             world_root: None,
             document: None,
+            document_main: None,
+            compile_ms: 0,
             sources: vec![],
-            failures: 0,
+            failed_ms: 0,
             package_index: vec![],
             packages: None,
         }
@@ -295,7 +302,16 @@ impl Compiler {
         }
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
+        struct RenameArgs {
+            path: Option<String>,
+            offset_utf16: u32,
+            to: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct ExportArgs {
+            /// The file to export; what was compiled last if it's `None`.
+            entry: Option<String>,
             format: String,
             path: String,
             ppi: Option<f32>,
@@ -341,6 +357,22 @@ impl Compiler {
                 let (world, source) = self.source(a.path.as_deref())?;
                 let doc = self.document.as_deref();
                 json(ide::definition(world, doc, &source, a.offset_utf16))
+            }),
+            "find_uses" => parse(args).and_then(|a: CursorArgs| {
+                json(
+                    self.with_uses(a.path.as_deref(), a.offset_utf16, |world, _, _, found| {
+                        Ok(names::describe(world, found))
+                    })?,
+                )
+            }),
+            "rename_uses" => parse(args).and_then(|a: RenameArgs| {
+                let files = |world: &EditorWorld, files: &[FileId], source: &Source, found: &_| {
+                    names::rename(world, files, &self.sources, source, found, a.to.trim())
+                };
+                match self.with_uses(a.path.as_deref(), a.offset_utf16, files)? {
+                    Some(edits) => json(edits),
+                    None => Err("There's no name here.".into()),
+                }
             }),
             "document_outline" => self
                 .compiled()
@@ -394,16 +426,19 @@ impl Compiler {
                 json(visual::edit_image(world, &a.target, a.edit)?)
             }),
             "export_document" => {
-                let request = parse::<ExportArgs>(args).map(|a| export::Request {
-                    format: a.format.to_lowercase(),
-                    path: a.path,
-                    ppi: a.ppi,
-                    pdf_standards: a.pdf_standards,
-                    pdf_tagged: a.pdf_tagged.unwrap_or(true),
-                    pretty: a.pretty,
-                    pages: a.pages.filter(|p| !p.trim().is_empty()),
+                let work = parse::<ExportArgs>(args).and_then(|a| {
+                    let request = export::Request {
+                        format: a.format.to_lowercase(),
+                        path: a.path,
+                        ppi: a.ppi,
+                        pdf_standards: a.pdf_standards,
+                        pdf_tagged: a.pdf_tagged.unwrap_or(true),
+                        pretty: a.pretty,
+                        pages: a.pages.filter(|p| !p.trim().is_empty()),
+                    };
+                    self.export(a.entry.as_deref(), request)
                 });
-                return match request.and_then(|r| self.export(r)) {
+                return match work {
                     Ok(work) => Outcome::Detach(work),
                     Err(e) => Outcome::Done(Err(e)),
                 };
@@ -421,6 +456,9 @@ impl Compiler {
             self.session = Some(args.session);
             self.files.clear();
             self.packages = None;
+            // Another project's, perhaps: nothing may be asked of it, or exported.
+            self.document = None;
+            self.sources.clear();
             if let Some(world) = &mut self.world {
                 world.clear_overlays();
             }
@@ -550,6 +588,8 @@ impl Compiler {
                 self.sources = read;
                 pages_ms = t_pages.elapsed().as_millis() as u64;
                 self.document = Some(Arc::new(doc));
+                self.document_main = Some(main);
+                self.compile_ms = compile_ms;
                 result.success = true;
             }
             Err(errors) => {
@@ -560,7 +600,7 @@ impl Compiler {
                 diagnostics = all;
             }
         }
-        self.forget_unused(result.success.then_some(result.pages.len()));
+        self.forget_unused(result.success, compile_ms);
         result.diagnostics = diagnostics;
         result.timing = CompileTiming {
             apply_ms,
@@ -573,22 +613,22 @@ impl Compiler {
 
     /// Has Typst forget results that the last few compiles didn't use. It keeps
     /// all of them otherwise, and in a long document each keystroke makes a
-    /// hundred megabytes of new ones. `pages` is how many the last compile made,
-    /// or `None` if it failed.
-    fn forget_unused(&mut self, pages: Option<usize>) {
-        // A failed compile stops before it gets to most of them. They'd be gone by
-        // the time the error is, and the document would be laid out from scratch.
-        self.failures = if pages.is_some() {
-            0
-        } else {
-            self.failures + 1
-        };
-        if self.failures % 10 != 0 {
-            return;
-        }
+    /// hundred megabytes of new ones.
+    fn forget_unused(&mut self, success: bool, compile_ms: u64) {
+        let pages = self.document.as_ref().map_or(1, |doc| doc.pages().len());
         // Shorter documents can keep more, for going back and forth between two.
-        let pages = pages.unwrap_or_else(|| self.document.as_ref().map_or(1, |d| d.pages().len()));
-        let compiles = (300 / pages.max(1)).clamp(1, 30);
+        let mut compiles = (300 / pages.max(1)).clamp(1, 30);
+        if !success {
+            // A compile that stops at an error doesn't get to most of them, and
+            // they're needed once it's fixed. Usually it stops early and leaves
+            // little behind; what there is grows with the time it took.
+            self.failed_ms += compile_ms;
+            if self.failed_ms < 5 * self.compile_ms.max(200) {
+                return;
+            }
+            compiles += 2;
+        }
+        self.failed_ms = 0;
         // Through `typst`, so it's the same version of comemo, and the same cache.
         typst::comemo::evict(compiles);
     }
@@ -610,6 +650,31 @@ impl Compiler {
             .ok_or("the file is outside the project folder")?;
         let source = world.source(id).map_err(|e| e.to_string())?;
         Ok((world, source))
+    }
+
+    /// Finds the label or name at an offset of a file everywhere in the project,
+    /// and gives it to `with`, along with the project's files. `None` if there's
+    /// nothing of the kind there.
+    fn with_uses<T>(
+        &self,
+        path: Option<&str>,
+        offset: u32,
+        with: impl Fn(&EditorWorld, &[FileId], &Source, &names::Found) -> Result<T, String>,
+    ) -> Result<Option<T>, String> {
+        let (world, source) = self.source(path)?;
+        let cursor = source.lines().utf16_to_byte(offset as usize);
+        let cursor = cursor.ok_or("that's past the end of the file")?;
+        let mut files = vec![source.id()];
+        if path.is_some() {
+            let all = crate::list_project_files(&world.root().to_string_lossy())?;
+            let typst = all.iter().filter(|f| !f.is_dir && f.name.ends_with(".typ"));
+            files.extend(typst.filter_map(|f| world.id_for_path(Path::new(&f.path))));
+            files.sort_by_key(|id| world.path_for_id(*id));
+            files.dedup();
+        }
+        names::find(world, &files, &self.sources, &source, cursor)
+            .map(|found| with(world, &files, &source, &found))
+            .transpose()
     }
 
     fn count_words(
@@ -717,35 +782,43 @@ impl Compiler {
         Ok(cursor_positions(doc, &source, cursor))
     }
 
-    /// Prepares an export to run on its own thread. PDF, SVG and PNG use the
-    /// last compiled document; HTML and bundles compile again, in a fork of
-    /// the world.
-    fn export(&self, request: export::Request) -> Result<Detached, String> {
-        if matches!(request.format.as_str(), "html" | "bundle") {
-            let world = self.world.as_ref().ok_or("nothing compiled yet")?.fork();
-            return Ok(Box::new(move || {
-                let mut world = world;
-                world.reset();
-                let result = if request.format == "html" {
-                    let doc = typst::compile::<HtmlDocument>(&world)
-                        .output
+    /// Prepares an export of `entry`, or else of what was compiled last, to run
+    /// on its own thread. PDF, SVG and PNG use the last compiled document if
+    /// that's the one; HTML and bundles compile again, in a fork of the world.
+    fn export(&self, entry: Option<&str>, request: export::Request) -> Result<Detached, String> {
+        let mut world = self.world.as_ref().ok_or("nothing compiled yet")?.fork();
+        let main = match entry {
+            Some(path) => world
+                .id_for_path(Path::new(path))
+                .ok_or("that file is outside the project folder")?,
+            None => world.main(),
+        };
+        let is_paged = !matches!(request.format.as_str(), "html" | "bundle");
+        if let (true, Some(doc)) = (is_paged, &self.document) {
+            if self.document_main == Some(main) {
+                let doc = doc.clone();
+                return Ok(Box::new(move || {
+                    let result = export::paged(&doc, &request)
                         .map_err(|diags| export::format_diags(&world, &diags))?;
-                    export::html(&doc, &request)
-                } else {
-                    let bundle = typst::compile::<Bundle>(&world)
-                        .output
-                        .map_err(|diags| export::format_diags(&world, &diags))?;
-                    export::bundle(&bundle, &request)
-                };
-                let result = result.map_err(|diags| export::format_diags(&world, &diags))?;
-                serde_json::to_string(&result).map_err(|e| e.to_string())
-            }));
+                    serde_json::to_string(&result).map_err(|e| e.to_string())
+                }));
+            }
         }
-        let world = self.world.as_ref().ok_or("nothing compiled yet")?.fork();
-        let doc = self.document.clone().ok_or("nothing compiled yet")?;
         Ok(Box::new(move || {
-            let result = export::paged(&doc, &request)
-                .map_err(|diags| export::format_diags(&world, &diags))?;
+            world.set_main(main);
+            world.reset();
+            let result = match request.format.as_str() {
+                "html" => typst::compile::<HtmlDocument>(&world)
+                    .output
+                    .and_then(|doc| export::html(&doc, &request)),
+                "bundle" => typst::compile::<Bundle>(&world)
+                    .output
+                    .and_then(|bundle| export::bundle(&bundle, &request)),
+                _ => typst::compile::<PagedDocument>(&world)
+                    .output
+                    .and_then(|doc| export::paged(&doc, &request)),
+            };
+            let result = result.map_err(|diags| export::format_diags(&world, &diags))?;
             serde_json::to_string(&result).map_err(|e| e.to_string())
         }))
     }

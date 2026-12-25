@@ -41,7 +41,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { GitService } from "./git.js";
 import { AccountStore } from "./git-accounts.js";
 import { GitError } from "./git-run.js";
-import { createFile, duplicateFile, renamePath } from "./files.js";
+import { createFile, duplicateFile, readText, renamePath, writeText } from "./files.js";
 import { PackageIndex } from "./packages.js";
 import { Dictionaries } from "./dictionaries.js";
 import { LastPages } from "./last-pages.js";
@@ -120,8 +120,8 @@ ipcMain.handle("galley:take-launch-target", () => {
 let dictionaries; // once the app is ready
 
 const nodeCommands = {
-  read_file_text: ({ path }) => readFile(path, "utf8"),
-  write_file_text: ({ path, content }) => writeFile(path, content),
+  read_file_text: ({ path }) => readText(path),
+  write_file_text: ({ path, content }) => writeText(path, content),
   import_assets: ({ root, folder, paths }) => importAssets(root, folder, paths),
   write_asset: ({ root, folder, name, data }) => writeAsset(root, folder, name, data),
   trash_file: async ({ path: file }) => {
@@ -136,10 +136,12 @@ const nodeCommands = {
     for (const file of result.files) exported.add(file);
     return result;
   },
-  // Opens an exported file in the program for it. Only those, so nothing else
-  // on the machine can be started from here.
+  // Opens an exported document in the program for it. Only those, so nothing else
+  // on the machine can be started from here: a bundle can have files of any kind,
+  // with whatever the project puts in them.
   open_exported: async ({ path: file }) => {
     if (!exported.has(file)) throw new Error("That file wasn't exported from here.");
+    if (!/\.(pdf|png|svg|html)$/i.test(file)) throw new Error("It isn't a document.");
     const problem = await shell.openPath(file);
     if (problem) throw new Error(problem);
   },

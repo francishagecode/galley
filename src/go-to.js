@@ -90,6 +90,39 @@ export function pickProblem(problems) {
 }
 
 /**
+ * Offers the places a name or label is used (`found`, as the engine describes
+ * it); resolves to the chosen one. `fileName(path)` is what a file is shown as.
+ */
+export function pickUse({ name, uses }, fileName) {
+  return quickPick({
+    placeholder: `${uses.length} ${uses.length === 1 ? "use" : "uses"} of ${name}`,
+    items: uses.map((use) => ({
+      label: use.text,
+      detail: `${use.path ? `${fileName(use.path)}:` : "line "}${use.line}${use.defines ? " · defined here" : ""}`,
+      value: use,
+    })),
+    empty: "No use matches",
+  });
+}
+
+/** Asks for another name for `found`; `rename(name)` makes the change, or throws why not. */
+export function askNewName({ name, kind, uses }, rename) {
+  const files = new Set(uses.map(({ path }) => path)).size;
+  const input = field("New name", { value: name });
+  return showDialog({
+    title: `Rename ${kind === "label" ? "label" : ""} “${name}”`.replace("  ", " "),
+    intro: `It's written in ${uses.length} ${uses.length === 1 ? "place" : "places"}${files > 1 ? ` in ${files} files` : ""}, which all change. You can undo it in each file.`,
+    body: [input],
+    submit: "Rename",
+    async onSubmit() {
+      const to = input.input.value.trim();
+      if (!to) throw new Error("Give it a name.");
+      return to === name || rename(to);
+    },
+  });
+}
+
+/**
  * The problem after (`step` 1) or before (-1) `offset` in the file `key`, going
  * round through the other files. `problems` are `{ key, from, … }`.
  */

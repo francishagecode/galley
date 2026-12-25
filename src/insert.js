@@ -58,7 +58,7 @@ export function packageUpdates(texts, newest) {
       .filter(({ name, version }) => newest.has(name) && isOlder(version, newest.get(name)))
       .map(({ name, version, from, to }) => {
         packages.set(`${name}:${version}`, { name, from: version, to: newest.get(name) });
-        return { from, to, insert: newest.get(name) };
+        return { from, to, insert: newest.get(name), expect: version };
       });
     if (edits.length) changes.set(path, edits);
   }

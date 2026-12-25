@@ -23,31 +23,39 @@ function press(key, modifiers = "", code = "") {
 
 describe("reading shortcuts from events", () => {
   it("names letters, digits and named keys, with Shift", () => {
-    assert.equal(eventKeys(press("s", "c")), "Mod+S");
-    assert.equal(eventKeys(press("P", "cs", "KeyP")), "Mod+Shift+P");
-    assert.equal(eventKeys(press("!", "cs", "Digit1")), "Mod+Shift+1");
-    assert.equal(eventKeys(press("ArrowUp", "a")), "Alt+ArrowUp");
-    assert.equal(eventKeys(press("F5")), "F5");
+    assert.deepEqual(eventKeys(press("s", "c")), ["Mod+S"]);
+    assert.deepEqual(eventKeys(press("P", "cs", "KeyP")), ["Mod+Shift+P"]);
+    assert.equal(eventKeys(press("!", "cs", "Digit1")).at(-1), "Mod+Shift+1");
+    assert.deepEqual(eventKeys(press("ArrowUp", "a")), ["Alt+ArrowUp"]);
+    assert.deepEqual(eventKeys(press("F5")), ["F5"]);
   });
 
   it("takes other characters as what they type", () => {
-    assert.equal(eventKeys(press("+", "cs", "Equal")), "Mod++");
-    assert.equal(eventKeys(press("=", "c", "Equal")), "Mod+=");
-    assert.equal(eventKeys(press("\\", "c")), "Mod+\\");
+    assert.deepEqual(eventKeys(press("+", "cs", "Equal")), ["Mod++"]);
+    assert.deepEqual(eventKeys(press("=", "c", "Equal")), ["Mod+="]);
+    assert.deepEqual(eventKeys(press("\\", "c")), ["Mod+\\"]);
+  });
+
+  it("knows a key with a digit by both things on it", () => {
+    // German, where "/" is above the 7; and French, where the digits need Shift.
+    assert.deepEqual(eventKeys(press("/", "cs", "Digit7")), ["Mod+/", "Mod+Shift+7"]);
+    assert.deepEqual(eventKeys(press("-", "c", "Digit6")), ["Mod+-", "Mod+6"]);
+    assert.deepEqual(eventKeys(press("&", "ca", "Digit1")), ["Mod+Alt+&", "Mod+Alt+1"]);
+    assert.deepEqual(eventKeys(press("1", "c", "Digit1")), ["Mod+1"]);
   });
 
   it("finds Latin letters in other layouts", () => {
-    assert.equal(eventKeys(press("ы", "c", "KeyS")), "Mod+S");
+    assert.deepEqual(eventKeys(press("ы", "c", "KeyS")), ["Mod+S"]);
   });
 
   it("ignores modifiers on their own, and AltGr typing a character", () => {
-    assert.equal(eventKeys(press("Control", "c")), null);
-    assert.equal(eventKeys(press("@", "cag", "KeyQ")), null);
+    assert.deepEqual(eventKeys(press("Control", "c")), []);
+    assert.deepEqual(eventKeys(press("@", "cag", "KeyQ")), []);
   });
 
   it("tells ⌘ from Ctrl on a Mac", () => {
-    assert.equal(eventKeys(press("s", "m"), { mac: true }), "Mod+S");
-    assert.equal(eventKeys(press("s", "c"), { mac: true }), "Ctrl+S");
+    assert.deepEqual(eventKeys(press("s", "m"), { mac: true }), ["Mod+S"]);
+    assert.deepEqual(eventKeys(press("s", "c"), { mac: true }), ["Ctrl+S"]);
   });
 });
 
@@ -128,6 +136,30 @@ describe("commands", () => {
     commands.reset("file.save");
     assert.deepEqual(overrides, {});
     assert.equal(commands.find("Mod+S"), "file.save");
+  });
+
+  it("run from the character typed before the digit on its key", () => {
+    const { commands, ran } = make();
+    commands.onKeyDown(press("/", "cs", "Digit7")); // German
+    commands.onKeyDown(press("-", "c", "Digit6")); // French, as the next two
+    commands.onKeyDown(press("&", "ca", "Digit1"));
+    commands.onKeyDown(press("à", "c", "Digit0"));
+    assert.deepEqual(ran, ["edit.comment", "view.zoomOut", "format.h1", "view.zoomReset"]);
+    // What's recorded is what pressing it does.
+    const recorded = [];
+    commands.record((keys) => recorded.push(keys));
+    commands.onKeyDown(press("/", "cs", "Digit7"));
+    commands.onKeyDown(press("(", "cs", "Digit8"));
+    assert.deepEqual(recorded, ["Mod+/", "Mod+Shift+8"]);
+  });
+
+  it("leave Option to type characters on a Mac", () => {
+    const { commands } = make({}, { mac: true });
+    const typed = COMMANDS.flatMap(({ id }) => commands.keysFor(id)).filter((keys) => {
+      const { modifiers, key } = splitKeys(keys);
+      return key.length === 1 && modifiers.includes("Alt") && !/Mod|Ctrl/.test(modifiers.join());
+    });
+    assert.deepEqual(typed, []);
   });
 
   it("leave the keys of text commands to the field being typed in", () => {

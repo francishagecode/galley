@@ -197,7 +197,7 @@ export function quickPick({
     function finish(value) {
       scrim.remove();
       closeOpenPick = null;
-      if (value === undefined && previousFocus instanceof HTMLElement) previousFocus.focus();
+      if (previousFocus instanceof HTMLElement) previousFocus.focus();
       resolve(value);
     }
 
@@ -207,6 +207,7 @@ export function quickPick({
       if (shown.length) onSelect?.(shown[0].value);
     });
     input.addEventListener("keydown", (e) => {
+      if (e.isComposing) return; // an input method's own Enter and arrows
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         if (!shown.length) return;

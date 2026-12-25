@@ -32,7 +32,7 @@ export function movedPath(file, from, to) {
 }
 
 /**
- * The edits (`{ from, to, insert }`) that keep `text`, of the project file
+ * The edits (`{ from, to, insert, expect }`) that keep `text`, of the project file
  * `file`, naming the same files after `from` was moved to `to`. `files` are all
  * of the project's files before the move: text in quotes that isn't one of
  * them is no path, and stays.
@@ -51,7 +51,7 @@ export function updateReferences(text, file, { from, to, files }) {
     const insert = writePath(moved, now, written.startsWith("/"));
     if (insert !== written) {
       const start = match.index + 1;
-      edits.push({ from: start, to: start + written.length, insert });
+      edits.push({ from: start, to: start + written.length, insert, expect: written });
     }
   }
   return edits;

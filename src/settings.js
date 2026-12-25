@@ -530,6 +530,13 @@ const CONTROLS = {
   language(row, commit) {
     const { el, ...control } = CONTROLS.select({ ...row, options: {} }, commit);
     const names = new Intl.DisplayNames(undefined, { type: "language" });
+    const nameOf = (code) => {
+      try {
+        return names.of(code);
+      } catch {
+        return code; // not a language's, from a file of settings that was edited
+      }
+    };
     let shown = "";
     return {
       ...control,
@@ -537,7 +544,7 @@ const CONTROLS = {
       reflect(value) {
         shown = value;
         const codes = languages.includes(value) || !value ? languages : [value, ...languages];
-        const options = codes.map((code) => new Option(names.of(code), code));
+        const options = codes.map((code) => new Option(nameOf(code), code));
         options.sort((a, b) => a.text.localeCompare(b.text));
         el.replaceChildren(new Option("The system's", ""), ...options);
         el.value = shown;

@@ -7,29 +7,33 @@ const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph", "C
 const NAMES = { " ": "Space", Esc: "Escape", Del: "Delete" };
 
 /**
- * The key of a keydown event, without its modifiers. Letters are uppercase
- * and digits are digits even with Shift held; other characters are what they
- * type ("?", not Shift+/), so a shortcut works wherever the key is.
+ * What the key of a keydown event can be called, without its modifiers. Letters
+ * are uppercase; other characters are what they type ("?", not Shift+/), so a
+ * shortcut works wherever the key is. One with a digit on it is that digit too:
+ * "/" is Shift+7 on a German keyboard, and "&" is 1 on a French one.
  */
-function baseKey(e) {
-  if (e.key.length !== 1) return NAMES[e.key] ?? e.key;
-  if (e.key === " ") return "Space";
-  const digit = /^Digit(\d)$/.exec(e.code ?? "");
-  if (digit && (e.shiftKey || !/\d/.test(e.key))) return digit[1];
+function baseKeys(e) {
+  if (e.key.length !== 1) return [NAMES[e.key] ?? e.key];
+  if (e.key === " ") return ["Space"];
+  const digit = /^Digit(\d)$/.exec(e.code ?? "")?.[1];
+  if (digit && e.key !== digit) return [e.key.toUpperCase(), digit];
   // In a layout without Latin letters, the key that has the letter on it.
   const letter = /^Key([A-Z])$/.exec(e.code ?? "");
-  if (letter && e.key.charCodeAt(0) > 127) return letter[1];
-  return e.key.toUpperCase();
+  if (letter && e.key.charCodeAt(0) > 127) return [letter[1]];
+  return [e.key.toUpperCase()];
 }
 
 /**
- * The shortcut a keydown event stands for, or null for one that's no shortcut:
- * a modifier on its own, or AltGr typing a character.
+ * The shortcuts a keydown event can stand for, the likeliest first. None for
+ * one that's no shortcut: a modifier on its own, or AltGr typing a character.
  */
-export function eventKeys(e, { mac = false } = {}) {
-  if (!e.key || MODIFIER_KEYS.has(e.key) || e.key === "Dead" || e.key === "Process") return null;
-  if (e.getModifierState?.("AltGraph")) return null;
-  const key = baseKey(e);
+export function eventKeys(e, options) {
+  if (!e.key || MODIFIER_KEYS.has(e.key) || e.key === "Dead" || e.key === "Process") return [];
+  if (e.getModifierState?.("AltGraph")) return [];
+  return baseKeys(e).map((key) => withModifiers(e, key, options));
+}
+
+function withModifiers(e, key, { mac = false } = {}) {
   const parts = [];
   if (mac ? e.metaKey : e.ctrlKey) parts.push("Mod");
   if (mac && e.ctrlKey) parts.push("Ctrl");

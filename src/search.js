@@ -40,7 +40,9 @@ export function findMatches(text, pattern, limit = Infinity) {
   pattern.lastIndex = 0;
   for (let match; found.length < limit && (match = pattern.exec(text)); ) {
     if (!match[0]) {
-      pattern.lastIndex++; // it matches nothing here, over and over
+      // It matches nothing here, over and over, so on to the next character,
+      // which can be two of the string's.
+      pattern.lastIndex += text.codePointAt(match.index) > 0xffff ? 2 : 1;
       continue;
     }
     const from = match.index;

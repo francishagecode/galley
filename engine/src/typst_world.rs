@@ -197,6 +197,25 @@ const MAX_IDLE: u8 = 20;
 /// every time until then.
 const SETTLED: StdDuration = StdDuration::from_secs(3);
 
+/// The editor's text has a single character between lines, whatever the file
+/// has, so positions only mean the same in both if the engine's has too.
+fn with_line_feeds(data: Vec<u8>) -> Vec<u8> {
+    if !data.contains(&b'\r') {
+        return data;
+    }
+    let mut out = Vec::with_capacity(data.len());
+    let mut bytes = data.into_iter().peekable();
+    while let Some(byte) = bytes.next() {
+        if byte == b'\r' {
+            bytes.next_if_eq(&b'\n');
+            out.push(b'\n');
+        } else {
+            out.push(byte);
+        }
+    }
+    out
+}
+
 impl Loader {
     fn read(&self, id: FileId, path: &Path) -> FileResult<Bytes> {
         let error = |e| FileError::from_io(e, path);
@@ -213,7 +232,11 @@ impl Loader {
             }
         }
 
-        let data = Bytes::new(std::fs::read(path).map_err(error)?);
+        let mut data = std::fs::read(path).map_err(error)?;
+        if matches!(id.root(), VirtualRoot::Project) && id.vpath().extension() == Some("typ") {
+            data = with_line_feeds(data);
+        }
+        let data = Bytes::new(data);
         let settled = modified.filter(|m| m.elapsed().is_ok_and(|age| age > SETTLED));
         let mut disk = self.disk.lock();
         match settled {

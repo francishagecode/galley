@@ -6,11 +6,14 @@ import { expandReplacement, findMatches, searchPattern } from "./search.js";
 
 const MAX_MATCHES = 5000; // counted, and replaced at once
 const MAX_ROWS = 400; // drawn
+const MAX_SIZE = 5_000_000; // bytes: larger files are data nobody edits by hand
+const MAX_HELD = 50_000_000; // characters of files that aren't open to remember
+const AT_ONCE = 50; // files read together
 
 const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 /**
- * `files()` lists the files to look in (`{ path, rel }`), and `text(path)` gives
+ * `files()` lists the files to look in (`{ path, rel, size }`), and `text(path)` gives
  * one's text as the editor has it, or null when it isn't open. `read(path)`
  * reads one from disk. `open(path, from, to)` shows a match, and
  * `replace(byPath)` makes edits in files. `leave()` goes back to the editor.
@@ -20,6 +23,7 @@ export function createSearchPanel(el, { files, text, read, open, replace, leave 
   // What's on disk of the files that aren't open. The watcher tells of changes.
   const disk = new Map();
   let results = []; // { file, matches } for each file that has any
+  let skipped = 0; // files too large to look in
   let run = 0;
   let timer = null;
   let picked = -1;
@@ -79,8 +83,11 @@ export function createSearchPanel(el, { files, text, read, open, replace, leave 
   async function textOf(path) {
     const now = text(path);
     if (now !== null) return now;
-    if (!disk.has(path)) disk.set(path, await read(path).catch(() => ""));
-    return disk.get(path);
+    if (disk.has(path)) return disk.get(path);
+    const found = await read(path).catch(() => "");
+    const held = [...disk.values()].reduce((n, it) => n + it.length, 0);
+    if (held + found.length < MAX_HELD) disk.set(path, found);
+    return found;
   }
 
   const total = () => results.reduce((n, { matches }) => n + matches.length, 0);
@@ -98,17 +105,21 @@ export function createSearchPanel(el, { files, text, read, open, replace, leave 
       return;
     }
     if (!pattern) return show([], "");
-    const listed = files();
-    const texts = await Promise.all(listed.map((file) => textOf(file.path)));
-    if (mine !== run) return; // something else was typed meanwhile
+    const all = files();
+    const listed = all.filter(({ path, size = 0 }) => size <= MAX_SIZE || text(path) !== null);
     const found = [];
     let left = MAX_MATCHES;
-    listed.forEach((file, i) => {
-      if (left <= 0) return;
-      const matches = findMatches(texts[i], pattern, left);
-      left -= matches.length;
-      if (matches.length) found.push({ file, matches });
-    });
+    for (let i = 0; i < listed.length && left > 0; i += AT_ONCE) {
+      const some = listed.slice(i, i + AT_ONCE);
+      const texts = await Promise.all(some.map((file) => textOf(file.path)));
+      if (mine !== run) return; // something else was typed meanwhile
+      some.forEach((file, j) => {
+        const matches = left > 0 ? findMatches(texts[j], pattern, left) : [];
+        left -= matches.length;
+        if (matches.length) found.push({ file, matches });
+      });
+    }
+    skipped = all.length - listed.length;
     show(found);
   }
 
@@ -121,7 +132,7 @@ export function createSearchPanel(el, { files, text, read, open, replace, leave 
       message ??
       (n
         ? `${plural(n, "match", "matches")} in ${plural(found.length, "file")}${more}`
-        : "Nothing found");
+        : "Nothing found") + (skipped ? `, without ${plural(skipped, "very large file")}` : "");
     replaceButton.disabled = n === 0;
 
     const frag = document.createDocumentFragment();
@@ -180,6 +191,7 @@ export function createSearchPanel(el, { files, text, read, open, replace, leave 
   }
 
   async function replaceAll() {
+    disk.clear();
     await search(); // so what's replaced is what's there now
     const n = total();
     if (!n) return;
@@ -199,11 +211,13 @@ export function createSearchPanel(el, { files, text, read, open, replace, leave 
         matches.map(({ from, to, match }) => ({
           from,
           to,
+          expect: match[0],
           insert: options.regex ? expandReplacement(match, replacement.value) : replacement.value,
         })),
       ]),
     );
-    if (await replace(byPath)) summary.textContent = `Replaced ${plural(n, "match", "matches")}`;
+    if (!(await replace(byPath))) return search();
+    summary.textContent = `Replaced ${plural(n, "match", "matches")}`;
     list.replaceChildren();
     results = [];
     replaceButton.disabled = true;
@@ -221,6 +235,7 @@ export function createSearchPanel(el, { files, text, read, open, replace, leave 
     timer = setTimeout(search, 120);
   });
   input.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
     if (e.key === "Enter") step(e.shiftKey ? -1 : 1);
     else if (e.key === "ArrowDown") rowsOf()[0]?.focus();
     else if (e.key === "Escape") leave();
@@ -228,6 +243,7 @@ export function createSearchPanel(el, { files, text, read, open, replace, leave 
     e.preventDefault();
   });
   replacement.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
     if (e.key === "Enter") replaceAll();
     else if (e.key === "Escape") leave();
     else return;

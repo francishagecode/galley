@@ -138,7 +138,7 @@ export function showDialog({
       progress.textContent = text;
     }
     function showError(e) {
-      error.textContent = e.message;
+      error.textContent = e.message ?? String(e); // the main process's are text
       if (e.code === "failed" && e.detail && e.detail !== e.message) {
         error.append(h("pre", {}, e.detail));
       }

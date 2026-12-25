@@ -17,6 +17,14 @@ describe("search", () => {
     assert.deepEqual(hits(text, "(b)", { matchCase: true }), [[1, "(b)"]]);
   });
 
+  it("gets past places where an expression matches nothing", () => {
+    assert.deepEqual(hits("a 😀 foo", "foo|", { regex: true }), [[1, "foo"]]);
+    assert.deepEqual(hits("😀x😀xx", "x*", { regex: true }), [
+      [1, "x"],
+      [1, "xx"],
+    ]);
+  });
+
   it("finds whole words, accents and all", () => {
     assert.deepEqual(hits("Größe Größen große", "größe", { wholeWord: true }), [[1, "Größe"]]);
   });

@@ -35,6 +35,7 @@ const pick = (from) =>
 export function exportRequest(options, path) {
   const format = FORMATS[options.format];
   return {
+    entry: options.source ?? null,
     format: options.format,
     path,
     ppi: format.resolution ? options.ppi : null,
@@ -71,10 +72,22 @@ const fileName = (path) => path.split(/[\\/]/).pop();
 /**
  * `popover(options)` makes the panel's (see main.js), `pageCount()` is of the
  * document showing, and `source()` the file it's from. `ready()` resolves once
- * the engine has what's been typed. `status(text, { working })` and
- * `failed(message)` say how it goes, and `changed()` that `last` did.
+ * the engine has what's been typed; if there's an error in that, `isBehind()`
+ * says the document is an older one. `session()` changes with the project.
+ * `status(text, { working })` and `failed(message)` say how it goes, and
+ * `changed()` that `last` did.
  */
-export function createExport({ popover, pageCount, source, ready, status, failed, changed }) {
+export function createExport({
+  popover,
+  pageCount,
+  source,
+  session,
+  ready,
+  isBehind,
+  status,
+  failed,
+  changed,
+}) {
   const $ = (id) => document.getElementById(`export-${id}`);
   const fields = {
     format: $("format"),
@@ -85,7 +98,8 @@ export function createExport({ popover, pageCount, source, ready, status, failed
     onSave: $("on-save"),
   };
   const options = { ...DEFAULTS, ...stored() };
-  // The open project's last export: `{ path, …options }`, to do it again.
+  // The open project's last export, to do it again: `{ path, source, …options }`,
+  // the file written and the one it was made from.
   let last = null;
   let written = null; // the file to open, from an export made since it was opened
   let running = null;
@@ -153,17 +167,23 @@ export function createExport({ popover, pageCount, source, ready, status, failed
 
   async function chooseAndExport() {
     const { ext, label } = FORMATS[options.format];
+    const from = source();
+    const isSame = last?.format === options.format && isOf(last, from);
     const path = await save({
       // In the same place as last time, if that was the same kind of file.
-      defaultPath: last?.format === options.format ? last.path : defaultPath(),
+      defaultPath: isSame ? last.path : defaultPath(),
       filters: ext ? [{ name: label, extensions: [ext] }] : [],
     }).catch((e) => failed(`Export failed: ${e}`));
     if (!path) return;
     toggle(false);
-    await run({ ...options, path });
+    await run({ ...options, path, source: from });
   }
 
+  /** Whether an export was made of the file `path`; older ones don't say. */
+  const isOf = (exported, path) => exported.source === undefined || exported.source === path;
+
   async function run(next, { quiet = false } = {}) {
+    const started = session();
     // One at a time, and the last one asked for is the one that counts.
     while (running) await running;
     let finish;
@@ -172,12 +192,17 @@ export function createExport({ popover, pageCount, source, ready, status, failed
     status(`Exporting ${label}…`, { working: true });
     try {
       await ready();
+      // Another project is open by now: this one's document is gone.
+      if (started !== session()) return status(`${fileName(next.path)} wasn't exported`);
+      const old = isBehind() && FORMATS[next.format].pages && isOf(next, source());
       const { files } = await invoke("export_document", exportRequest(next, next.path));
+      const more = files.length > 1 ? `${files.length} files (${fileName(files[0])} …)` : null;
+      const what = more ?? fileName(files[0] ?? next.path);
+      status(old ? `Exported ${what} as it was before the error` : `Exported ${what}`);
+      if (started !== session()) return;
       last = next;
       written = files[0] ?? null;
       changed();
-      const more = files.length > 1 ? `${files.length} files (${fileName(files[0])} …)` : null;
-      status(`Exported ${more ?? fileName(files[0] ?? next.path)}`);
       if (next.open && !quiet) await openWritten();
     } catch (e) {
       failed(`Export failed: ${e.message ?? e}`);
@@ -187,10 +212,13 @@ export function createExport({ popover, pageCount, source, ready, status, failed
     }
   }
 
+  // A bundle is a folder of files, which can be anything.
   const openWritten = () =>
-    invoke("open_exported", { path: written }).catch((e) =>
-      failed(`Couldn't open ${fileName(written)}: ${e.message ?? e}`),
-    );
+    last.format === "bundle"
+      ? reveal(written)
+      : invoke("open_exported", { path: written }).catch((e) =>
+          failed(`Couldn't open ${fileName(written)}: ${e.message ?? e}`),
+        );
 
   /** Does the project's last export over; the first time, asks for one. */
   function again() {
@@ -202,7 +230,8 @@ export function createExport({ popover, pageCount, source, ready, status, failed
   $("again").addEventListener("click", () => {
     toggle(false);
     // With what's chosen in the panel now, if it's still the same kind of file.
-    run(options.format === last.format ? { ...options, path: last.path } : last);
+    const { path, source: from } = last;
+    run(options.format === last.format ? { ...options, path, source: from } : last);
   });
   $("last-open").addEventListener("click", openWritten);
   $("last-reveal").addEventListener("click", () => reveal(written));
@@ -212,7 +241,7 @@ export function createExport({ popover, pageCount, source, ready, status, failed
     again,
     /** The user saved: exports again, if that's wanted. */
     saved() {
-      if (last?.onSave) return run(last, { quiet: true });
+      if (last?.onSave && isOf(last, source())) return run(last, { quiet: true });
     },
     get last() {
       return last;
@@ -220,7 +249,8 @@ export function createExport({ popover, pageCount, source, ready, status, failed
     /** A project was opened, with the export it did last (or null). */
     restore(exported) {
       const usable = typeof exported?.path === "string" && FORMATS[exported.format];
-      last = usable ? { ...DEFAULTS, ...pick(exported), path: exported.path } : null;
+      const { path, source: from } = exported ?? {};
+      last = usable ? { ...DEFAULTS, ...pick(exported), path, source: from } : null;
       written = null;
       Object.assign(options, { pages: "", onSave: false }, last && pick(last));
     },

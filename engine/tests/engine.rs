@@ -1104,3 +1104,292 @@ fn formats_a_document_or_a_part_of_it() {
         .unwrap_err();
     assert!(error.contains("syntax errors"), "{error}");
 }
+
+/// Renames what's at the "|" in one of `files` to `to`; gives the files' text
+/// after that, or why it can't be done.
+fn rename(files: &[(&str, &str)], to: &str) -> Result<Vec<String>, String> {
+    let mut cursor = None;
+    let files: Vec<_> = files
+        .iter()
+        .map(|(name, text)| {
+            if let Some(at) = text.find('|') {
+                cursor = Some((*name, text[..at].encode_utf16().count()));
+            }
+            (*name, text.replacen('|', "", 1))
+        })
+        .collect();
+    let borrowed: Vec<_> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
+    let p = Project::new(&borrowed);
+    let engine = Engine::new("galley-test");
+    let r = compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], true, "{r}");
+    let (name, offset) = cursor.expect("a | in one of the files");
+    let args = json!({ "path": p.path(name), "offsetUtf16": offset, "to": to });
+    let out = engine.invoke_blocking("rename_uses", &args.to_string())?;
+    let changes: Vec<Value> = serde_json::from_str(&out).unwrap();
+
+    let mut texts = vec![];
+    for (name, text) in &files {
+        let mut units: Vec<u16> = text.encode_utf16().collect();
+        for change in changes.iter().rev().filter(|c| c["path"] == p.path(name)) {
+            let range =
+                change["from"].as_u64().unwrap() as usize..change["to"].as_u64().unwrap() as usize;
+            let was = String::from_utf16(&units[range.clone()]).unwrap();
+            assert_eq!(was, change["expect"].as_str().unwrap());
+            units.splice(range, change["insert"].as_str().unwrap().encode_utf16());
+        }
+        texts.push(String::from_utf16(&units).unwrap());
+    }
+    // It means the same afterwards.
+    for (name, text) in files.iter().map(|(n, _)| *n).zip(&texts) {
+        std::fs::write(p.path(name), text).unwrap();
+    }
+    let again = Engine::new("galley-test");
+    let r = compile(&again, 1, &p.root(), &p.path("main.typ"), json!([]));
+    assert_eq!(r["success"], true, "{r} in {texts:?}");
+    Ok(texts)
+}
+
+/// The same for a single file.
+fn rename_in(text: &str, to: &str) -> Result<String, String> {
+    rename(&[("main.typ", text)], to).map(|mut texts| texts.remove(0))
+}
+
+#[test]
+fn renames_a_name_where_it_means_the_same() {
+    // Not in strings, comments, text, dictionaries' keys or fields.
+    assert_eq!(
+        rename_in(
+            "// Größe 𝒳 size\n#let |size = 1pt\nsize #size #(size: 2).size \"size\" #text(size: size)[size]",
+            "wide",
+        )
+        .unwrap(),
+        "// Größe 𝒳 size\n#let wide = 1pt\nsize #wide #(size: 2).size \"size\" #text(size: wide)[size]"
+    );
+    // The value it's given is computed before it has the name.
+    assert_eq!(
+        rename_in("#let x = 1\n#let |x = x + 1\n#x #{ let x = x; x } #x", "y").unwrap(),
+        "#let x = 1\n#let y = x + 1\n#y #{ let x = y; x } #y"
+    );
+    // Parameters, also where they're given by name.
+    assert_eq!(
+        rename_in(
+            "#let f(|title: none, ..rest) = [#title #rest.pos()]\n#let title = 2\n#f(title: title) #let g = f.with(title: 3)\n#g(title: 4)",
+            "name",
+        )
+        .unwrap(),
+        "#let f(name: none, ..rest) = [#name #rest.pos()]\n#let title = 2\n#f(name: title) #let g = f.with(name: 3)\n#g(name: 4)"
+    );
+    // Functions that call themselves, loops, patterns and math.
+    assert_eq!(
+        rename_in(
+            "#let fac(n) = if n < 2 { 1 } else { n * |fac(n - 1) }\n#fac(3) $fac(#3)$",
+            "prod2"
+        )
+        .unwrap(),
+        "#let prod2(n) = if n < 2 { 1 } else { n * prod2(n - 1) }\n#prod2(3) $prod2(#3)$"
+    );
+    assert_eq!(
+        rename_in(
+            "#for (key, val) in (a: 1) { [#key #|val] }\n#let val = 1",
+            "it"
+        )
+        .unwrap(),
+        "#for (key, it) in (a: 1) { [#key #it] }\n#let val = 1"
+    );
+    // Taken out of a dictionary by its key.
+    assert_eq!(
+        rename_in("#let (one, two) = (one: 1, two: 2)\n#|one", "first").unwrap(),
+        "#let (one: first, two) = (one: 1, two: 2)\n#first"
+    );
+    assert_eq!(
+        rename_in(
+            "#let (one, (two: x, ..)) = (1, (two: 2, three: 3))\n#|one #x",
+            "a"
+        )
+        .unwrap(),
+        "#let (a, (two: x, ..)) = (1, (two: 2, three: 3))\n#a #x"
+    );
+}
+
+#[test]
+fn renames_a_name_in_every_file_that_uses_it() {
+    let lib = "#let |note(body, color: red) = text(color, body)\n#let other = note[x]";
+    let renamed = rename(
+        &[
+            ("main.typ", "#import \"parts/all.typ\": *\n#import \"lib.typ\"\n#import \"lib.typ\": note as n\n#note[a] #lib.note(color: blue)[b] #n[c]\n#include \"ch.typ\""),
+            ("lib.typ", lib),
+            ("parts/all.typ", "#import \"../lib.typ\": note, other"),
+            ("ch.typ", "#let note = 1\n#note"),
+        ],
+        "remark",
+    );
+    assert_eq!(
+        renamed.unwrap(),
+        [
+            "#import \"parts/all.typ\": *\n#import \"lib.typ\"\n#import \"lib.typ\": remark as n\n#remark[a] #lib.remark(color: blue)[b] #n[c]\n#include \"ch.typ\"",
+            "#let remark(body, color: red) = text(color, body)\n#let other = remark[x]",
+            "#import \"../lib.typ\": remark, other",
+            "#let note = 1\n#note",
+        ]
+    );
+    // A parameter, from where it's given in another file.
+    let renamed = rename(
+        &[
+            (
+                "main.typ",
+                "#import \"lib.typ\" as l\n#show: l.paper.with(|title: [A])\nHi",
+            ),
+            ("lib.typ", "#let paper(title: none, body) = [#title #body]"),
+        ],
+        "heading",
+    );
+    assert_eq!(
+        renamed.unwrap(),
+        [
+            "#import \"lib.typ\" as l\n#show: l.paper.with(heading: [A])\nHi",
+            "#let paper(heading: none, body) = [#heading #body]",
+        ]
+    );
+}
+
+#[test]
+fn refuses_names_that_would_change_what_others_mean() {
+    let err = |text: &str, to: &str| rename_in(text, to).unwrap_err();
+    // Hidden by the new name, and hiding it.
+    assert!(err("#let |a = 1\n#let b = 2\n#a", "b").contains("already means"));
+    assert!(err("#let |a = 1\n#{ let b = 2; a }", "b").contains("already means"));
+    assert!(err("#let |a(x) = x\n#a(1) #text[x]", "text").contains("already means"));
+    // Not names, or not in math.
+    assert!(err("#let |a = 1", "let").contains("can't be a name"));
+    assert!(err("#let |a = 1", "a b").contains("can't be a name"));
+    assert!(err("#let |ab = 1\n$ab$", "a-b").contains("math"));
+    // Not the project's.
+    assert!(err("#|text[a]", "b").contains("isn't defined in this project"));
+    assert!(err("A |word", "b").contains("no name here"));
+    let by_file = rename(
+        &[
+            ("main.typ", "#import \"lib.typ\"\n#|lib.a"),
+            ("lib.typ", "#let a = 1"),
+        ],
+        "b",
+    );
+    assert!(by_file.unwrap_err().contains("named after its file"));
+}
+
+#[test]
+fn renames_labels_in_the_documents_they_are_part_of() {
+    let bib = "@book{src, title={T}, author={A}, year={2000}}";
+    let files = [
+        ("main.typ", "#set heading(numbering: \"1\")\n#include \"one.typ\"\nSee @sec:|one. #link(<sec:one>)[x] #ref(label(\"sec:one\")) @src\n#bibliography(\"b.bib\")"),
+        ("one.typ", "= One <sec:one>\n`@sec:one` <sec:one2>"),
+        // Another paper in the same folder.
+        ("other.typ", "= Other <sec:one>\n@sec:one"),
+        ("b.bib", bib),
+    ];
+    assert_eq!(
+        rename(&files, "sec:first").unwrap()[..3],
+        [
+            "#set heading(numbering: \"1\")\n#include \"one.typ\"\nSee @sec:first. #link(<sec:first>)[x] #ref(label(\"sec:first\")) @src\n#bibliography(\"b.bib\")",
+            "= One <sec:first>\n`@sec:one` <sec:one2>",
+            "= Other <sec:one>\n@sec:one",
+        ]
+    );
+    assert!(rename(&files, "sec:one2").unwrap_err().contains("already"));
+    assert!(rename(&files, "src").unwrap_err().contains("already"));
+    assert!(rename(&files, "sec one").unwrap_err().contains("made of"));
+    assert!(rename(&files, "one.").unwrap_err().contains("made of"));
+    let source = [
+        ("main.typ", "@|src #bibliography(\"b.bib\")"),
+        ("b.bib", bib),
+    ];
+    assert!(rename(&source, "x").unwrap_err().contains("bibliography"));
+}
+
+#[test]
+fn lists_where_a_name_is_used() {
+    let main = "#import \"lib.typ\": note\n\n  Größe: #note[a]\n";
+    let p = Project::new(&[("main.typ", main), ("lib.typ", "#let note(x) = x")]);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    let r = call(&engine, "find_uses", at(&p, "main.typ", main, "note[a]", 0));
+    assert_eq!(r["name"], "note");
+    assert_eq!(r["fixed"], Value::Null, "{r}");
+    let uses = r["uses"].as_array().unwrap();
+    assert_eq!(uses.len(), 3, "{r}");
+    assert_eq!(uses[0]["defines"], true);
+    assert_eq!(uses[0]["path"], p.path("lib.typ"));
+    assert_eq!(uses[2]["line"], 3);
+    assert_eq!(uses[2]["text"], "Größe: #note[a]");
+    assert_eq!(uses[2]["from"], utf16_offset(main, "note[a]"));
+}
+
+#[test]
+fn files_that_import_each_other_do_not_take_forever() {
+    let names: Vec<_> = (0..12).map(|i| format!("m{i}.typ")).collect();
+    let all: String = names
+        .iter()
+        .map(|n| format!("#import \"{n}\": *\n"))
+        .collect();
+    let mut files: Vec<_> = names.iter().map(|n| (n.as_str(), all.as_str())).collect();
+    let main = format!("{all}#let mine = 1\n#mine #missing");
+    files.push(("main.typ", &main));
+    let p = Project::new(&files);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    let r = call(
+        &engine,
+        "find_uses",
+        at(&p, "main.typ", &main, "missing", 1),
+    );
+    assert_eq!(r["uses"], json!([]));
+    let r = call(&engine, "find_uses", at(&p, "main.typ", &main, "#mine", 1));
+    assert_eq!(r["uses"].as_array().unwrap().len(), 2, "{r}");
+}
+
+#[test]
+fn positions_in_files_with_windows_line_ends_are_the_editors() {
+    let main = "#include \"ch.typ\"\n#import \"ch.typ\": there\n#there\n";
+    let p = Project::new(&[
+        ("main.typ", main),
+        ("ch.typ", "= One\r\n\r\nText\r\n#let there = 1\r\n"),
+    ]);
+    let engine = Engine::new("galley-test");
+    compile(&engine, 1, &p.root(), &p.path("main.typ"), json!([]));
+    let r = call(
+        &engine,
+        "find_definition",
+        at(&p, "main.typ", main, "#there", 2),
+    );
+    assert_eq!(
+        r["offset"],
+        utf16_offset("= One\n\nText\n#let there = 1\n", "there")
+    );
+}
+
+#[test]
+fn exports_the_file_asked_for_and_nothing_of_another_project() {
+    let a = Project::new(&[
+        ("main.typ", "= A"),
+        ("notes.typ", "= Notes\n#pagebreak()\nTwo"),
+    ]);
+    let engine = Engine::new("galley-test");
+    let export = |p: &Project, entry: &str, name: &str| {
+        let args = json!({ "entry": p.path(entry), "format": "svg", "path": p.path(name) });
+        engine.invoke_blocking("export_document", &args.to_string())
+    };
+    let pages = |out: String| {
+        let out: Value = serde_json::from_str(&out).unwrap();
+        out["files"].as_array().unwrap().len()
+    };
+    // The notes are what was compiled last.
+    compile(&engine, 1, &a.root(), &a.path("notes.typ"), json!([]));
+    assert_eq!(pages(export(&a, "notes.typ", "n.svg").unwrap()), 2);
+    assert_eq!(pages(export(&a, "main.typ", "m.svg").unwrap()), 1);
+
+    let b = Project::new(&[("main.typ", "#nothing")]);
+    let r = compile(&engine, 2, &b.root(), &b.path("main.typ"), json!([]));
+    assert_eq!(r["success"], false);
+    assert!(export(&b, "main.typ", "b.svg").is_err());
+    assert!(!Path::new(&b.path("b.svg")).exists());
+}

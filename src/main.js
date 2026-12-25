@@ -60,7 +60,15 @@ import { askClone, askIdentity } from "./git-dialogs.js";
 import { createFileActions, isText, isTypst, markupFor } from "./file-actions.js";
 import { createExport } from "./export.js";
 import { createFileTree, treeRows } from "./file-tree.js";
-import { askLine, askPage, nextProblem, pickHeading, pickProblem } from "./go-to.js";
+import {
+  askLine,
+  askNewName,
+  askPage,
+  nextProblem,
+  pickHeading,
+  pickProblem,
+  pickUse,
+} from "./go-to.js";
 import { createHome } from "./home.js";
 import { createLanguage } from "./language.js";
 import {
@@ -193,6 +201,60 @@ function getSyncState() {
   return syncByFile.get(k);
 }
 
+const mapThrough = (edits, pos) => (edits ? edits.mapPos(Math.min(pos, edits.length), 1) : pos);
+
+// What's being waited for with a position in hand: the edits made meanwhile, by file.
+const editTrackers = new Set();
+
+/**
+ * Follows the edits from now on (after those in `edits`, by file), until `stop`
+ * is called. `at(key, pos)` is where a position from before them is.
+ */
+function trackEdits(edits = new Map()) {
+  editTrackers.add(edits);
+  return {
+    at: (key, pos) => mapThrough(edits.get(key), pos),
+    stop: () => editTrackers.delete(edits),
+  };
+}
+
+/** The same for positions in the text the engine has. */
+const trackFromEngine = () =>
+  trackEdits(new Map([...syncByFile].map(([key, { pending }]) => [key, pending])));
+
+/** Notes an edit of an open file: for the engine, and wherever positions in it are kept. */
+function noteEdit(key, changes) {
+  const sync = syncByFile.get(key);
+  if (sync) sync.pending = sync.pending.compose(changes);
+  for (const edits of editTrackers) {
+    edits.set(key, edits.get(key)?.compose(changes) ?? changes);
+  }
+  for (const d of diagnosticsByKey.get(key) ?? []) {
+    d.from = mapThrough(changes, d.from);
+    if (d.to != null) d.to = mapThrough(changes, d.to);
+  }
+  for (const item of documentOutline ?? []) {
+    if (item.offset != null && (item.path ?? UNTITLED) === key) {
+      item.offset = mapThrough(changes, item.offset);
+    }
+  }
+  arrange.mapChanges(key === UNTITLED ? null : key, changes);
+}
+
+/**
+ * Keeps `pos` of the file that's showing while something else is done. The
+ * function it gives says where that is now, or null if another file shows.
+ */
+function keepPlace(pos) {
+  const key = syncKey();
+  const started = session;
+  const edits = trackEdits();
+  return () => {
+    edits.stop();
+    return started === session && key === syncKey() ? edits.at(key, pos) : null;
+  };
+}
+
 /** Sends every open file in full with the next compile, under a new session. */
 function restartSync() {
   session++;
@@ -256,9 +318,8 @@ function handleEdit(update) {
     if (buf) buf.dirty = true;
   }
   if (update.changes) {
-    const s = getSyncState();
-    s.pending = s.pending.compose(update.changes);
-    arrange.mapChanges(activePath, update.changes);
+    getSyncState(); // so there is one
+    noteEdit(syncKey(), update.changes);
   }
   updateStatus();
   if (reload) scheduleCompile();
@@ -574,7 +635,8 @@ function updateStatus(extra) {
   if (crumbProjectEl) crumbProjectEl.textContent = projectName();
   if (crumbFileEl) crumbFileEl.textContent = project.kind ? fileName(activePath) : "";
   crumbsEl?.classList.toggle("is-dirty", dirty);
-  statusEl.textContent = extra ?? lastCompileStatus;
+  // A passing message stays for its moment, and then this shows.
+  if (extra != null || !flashStatus.timer) statusEl.textContent = extra ?? lastCompileStatus;
 }
 
 function setError(message) {
@@ -594,19 +656,15 @@ function alertError(message, detail) {
    Diagnostics
    --------------------------------------------------------------------- */
 
-// The last compile's errors and warnings, by file. Each points into the text
-// the engine compiled; the active file's are mapped through the edits made
-// since, so squiggles stay on the right words while typing.
+// The last compile's errors and warnings, by file. Where they point to moves
+// along with the edits made since (see noteEdit), so squiggles stay on the right
+// words while typing.
 let diagnosticsByKey = new Map();
 
 const diagKey = (d) => (d.untitled ? UNTITLED : d.path);
 
 /** Maps an offset in the engine's text of `key` to the buffer's text now. */
-function fromEngine(key, offset) {
-  const sync = syncByFile.get(key);
-  if (!sync || sync.pending.empty) return offset;
-  return sync.pending.mapPos(Math.min(offset, sync.pending.length), 1);
-}
+const fromEngine = (key, offset) => mapThrough(syncByFile.get(key)?.pending, offset);
 
 function setDiagnostics(list) {
   diagnosticsByKey = new Map();
@@ -633,20 +691,17 @@ async function chooseProblem() {
 }
 
 function stepProblem(step) {
-  const key = syncKey();
-  const here = problems().map((d) => (d.key === key ? { ...d, from: fromEngine(key, d.from) } : d));
-  const problem = nextProblem(here, key, view.state.selection.main.head, step);
+  const problem = nextProblem(problems(), syncKey(), view.state.selection.main.head, step);
   if (!problem) return flashStatus("There are no problems.");
-  // Back to the engine's own offsets, which goToDiagnostic takes.
-  goToDiagnostic(problems()[here.indexOf(problem)] ?? problem);
+  goToDiagnostic(problem);
 }
 
 function refreshEditorDiagnostics() {
   const key = syncKey();
   const length = view.state.doc.length;
   const list = (diagnosticsByKey.get(key) ?? []).map((d) => {
-    const from = Math.min(fromEngine(key, d.from), length);
-    const to = Math.max(from, Math.min(fromEngine(key, d.to ?? d.from), length));
+    const from = Math.min(d.from, length);
+    const to = Math.max(from, Math.min(d.to ?? d.from, length));
     const hints = d.hints.map((h) => `\nHint: ${h}`).join("");
     return { from, to, severity: d.severity, message: d.message + hints };
   });
@@ -690,14 +745,46 @@ async function goToDefinition(pos = view.state.selection.main.head) {
   if (!found) flashStatus("There's no definition to go to here.");
   else if (found.kind === "builtin") flashStatus("That's part of Typst itself.");
   else if (found.kind === "package") flashStatus(`That's defined in ${found.name}.`);
-  else await goToPlace(found);
+  else
+    await goToPlace({ path: found.path, offset: fromEngine(found.path ?? UNTITLED, found.offset) });
 }
 
-/** Goes to a place the engine gave: `{ path, untitled, offset }`. */
-async function goToPlace({ path, untitled, offset }) {
+/** Goes to `offset` of the file at `path` (null for the untitled document). */
+async function goToPlace({ path, offset }) {
   places.leave();
-  if (!untitled && path && path !== activePath && !(await loadFileIntoView(path))) return;
-  gotoOffset(view, fromEngine(syncKey(), offset));
+  if (path && path !== activePath && !(await loadFileIntoView(path))) return;
+  gotoOffset(view, offset);
+}
+
+/** The project file at `path` as it's named in the project. */
+const relativePath = (path) =>
+  project.files.find((f) => f.path === path)?.rel_path ?? (path ? fileName(path) : "");
+
+/** Lists everywhere the name or label at the cursor is used, to go to one. */
+async function findUses() {
+  const found = await language.uses(view.state.selection.main.head);
+  if (!found) return flashStatus("There's no name or label here.");
+  if (!found.uses.length) return flashStatus(`Nothing in the project defines “${found.name}”.`);
+  const use = await pickUse(found, relativePath);
+  if (use) goToPlace({ path: use.path, offset: fromEngine(use.path ?? UNTITLED, use.from) });
+}
+
+/** Gives the name or label at the cursor another name, in every file that uses it. */
+async function renameUses() {
+  const at = view.state.selection.main.head;
+  const found = await language.uses(at);
+  if (!found) return flashStatus("There's no name or label here.");
+  if (found.fixed) {
+    const message = `“${found.name}” can't be renamed.`;
+    return ask({ message, detail: found.fixed, buttons: ["OK"] });
+  }
+  const done = await askNewName(found, async (to) => {
+    const changes = await language.rename(at, to);
+    return changeFiles(Map.groupBy(changes, ({ path }) => path ?? UNTITLED));
+  });
+  view.focus();
+  const n = new Set(found.uses.map(({ path }) => path)).size;
+  if (done) flashStatus(`Renamed ${found.name}${n > 1 ? ` in ${n} files` : ""}`);
 }
 
 // Where jumps set off from, to go back to.
@@ -723,7 +810,7 @@ async function goToDiagnostic(d) {
   if (!d.untitled && d.path !== activePath) {
     if (!(await loadFileIntoView(d.path))) return;
   }
-  gotoOffset(view, fromEngine(syncKey(), d.from));
+  gotoOffset(view, d.from);
 }
 
 // Live compiling hits half-typed markup constantly, so only surface a compile
@@ -906,15 +993,25 @@ async function exchange({ textOnly = false } = {}) {
   let result;
   // A second time in full, if patches turned out not to fit.
   for (let attempt = 0; attempt < 2; attempt++) {
-    result = await invoke("compile_typst", {
-      session,
-      root: compileRoot(),
-      entry: previewTarget(),
-      files: collectFileUpdates(),
-      options: compileOptions(),
-      textOnly,
-    });
+    const files = collectFileUpdates();
+    const edits = trackEdits();
+    try {
+      result = await invoke("compile_typst", {
+        session,
+        root: compileRoot(),
+        entry: previewTarget(),
+        files,
+        options: compileOptions(),
+        textOnly,
+      });
+    } finally {
+      edits.stop();
+    }
     if (started !== session) return null;
+    for (const d of result.diagnostics) {
+      if (d.from != null) d.from = edits.at(diagKey(d), d.from);
+      if (d.to != null) d.to = edits.at(diagKey(d), d.to);
+    }
     applyHashes(result);
     if (!result.resync.length) break;
   }
@@ -968,7 +1065,6 @@ async function compile() {
     lastCompileStatus =
       `${n} page${n === 1 ? "" : "s"} · ${t ? t.total_ms : "?"} ms` +
       (warnings ? ` · ${warnings} warning${warnings === 1 ? "" : "s"}` : "");
-    // A passing message stays for its moment, and then this shows.
     if (!flashStatus.timer) statusEl.textContent = lastCompileStatus;
     updatePreviewTarget();
     if (entryCompiled || project.kind === "file") noteThumbnail(result.pages);
@@ -1693,11 +1789,8 @@ async function settleUnsaved() {
     if (choice === 0) return saveFileAs();
     return choice === 1;
   }
-  if (activePath && buffers.has(activePath)) buffers.get(activePath).state = view.state;
-  const unsaved = [...buffers.keys()].filter((p) =>
-    p === activePath ? dirty : buffers.get(p).dirty,
-  );
   if (!settings.autosave) {
+    const unsaved = unsavedFiles();
     const choice = await ask({
       message:
         unsaved.length === 1
@@ -1708,15 +1801,10 @@ async function settleUnsaved() {
     });
     if (choice !== 0) return choice === 1;
   }
-  cancelAutosave();
-  const saved = await Promise.all(unsaved.map((p) => saveBuffer(p)));
-  if (saved.every(Boolean)) return true;
+  if (await saveAll()) return true;
   return ask({
     message: "Some files couldn't be saved.",
-    detail: unsaved
-      .filter((_, i) => !saved[i])
-      .map(fileName)
-      .join(", "),
+    detail: unsavedFiles().map(fileName).join(", "),
     confirm: "Close Anyway",
     cancel: "Cancel",
   });
@@ -1729,7 +1817,7 @@ function addBuffer(path, content) {
   if (cursor) {
     state = state.update({ selection: { anchor: Math.min(cursor, state.doc.length) } }).state;
   }
-  const buf = { state, dirty: false, diskText: content };
+  const buf = { state, dirty: false, diskText: content, crlf: hasCrlf(content) };
   buffers.set(path, buf);
   trackSync(path, buf.state.doc.length);
   return buf;
@@ -1873,9 +1961,10 @@ async function writeCurrent(path) {
   // Recorded before writing, so the watcher never takes this save for an
   // outside edit.
   const previousDiskText = buf?.diskText;
-  if (buf) buf.diskText = content;
+  const written = asOnDisk(buf, content);
+  if (buf) buf.diskText = written;
   try {
-    await invoke("write_file_text", { path, content });
+    await invoke("write_file_text", { path, content: written });
   } catch (e) {
     if (buf) buf.diskText = previousDiskText;
     setError("Save failed: " + e);
@@ -1942,9 +2031,16 @@ function cancelAutosave() {
   }
 }
 
-function autosaveBuffer(path) {
-  if (!settings.autosave) return Promise.resolve(true);
-  return saveBuffer(path);
+async function autosaveBuffer(path) {
+  if (!settings.autosave || (await saveBuffer(path))) return true;
+  // Said once, and not again until it was saved in between.
+  const buf = buffers.get(path);
+  if (buf && !buf.toldUnsaved) {
+    buf.toldUnsaved = true;
+    const detail = `${buf.saveError}\n\nGalley tries again whenever you type or save.`;
+    alertError(`${fileName(path)} couldn't be saved.`, detail);
+  }
+  return false;
 }
 
 // Saves `path`'s buffer to disk; resolves to whether it's saved. Reads
@@ -1967,12 +2063,14 @@ async function saveBuffer(path) {
   }
   autosaveInFlight.add(path);
   const previousDiskText = buf.diskText;
-  buf.diskText = content; // before writing; see writeCurrent
+  buf.diskText = asOnDisk(buf, content); // before writing; see writeCurrent
   try {
-    await invoke("write_file_text", { path, content });
+    await invoke("write_file_text", { path, content: buf.diskText });
+    buf.saveError = null;
     const buf2 = buffers.get(path);
     if (!buf2) return true;
     const nowActive = path === activePath;
+    buf2.toldUnsaved = false;
     if (nowActive) {
       if (getDocText(view) === content) {
         dirty = false;
@@ -1987,7 +2085,7 @@ async function saveBuffer(path) {
     return true;
   } catch (e) {
     buf.diskText = previousDiskText;
-    console.warn("saving failed:", e);
+    buf.saveError = e;
     return false;
   } finally {
     autosaveInFlight.delete(path);
@@ -2035,6 +2133,10 @@ async function readText(path) {
 
 const withLineFeeds = (text) => text.replace(/\r\n?/g, "\n");
 
+// A file with Windows' line ends throughout keeps them when it's saved.
+const hasCrlf = (text) => text.includes("\r\n") && !/(^|[^\r])\n/.test(text);
+const asOnDisk = (buf, text) => (buf?.crlf ? text.replaceAll("\n", "\r\n") : text);
+
 async function reloadBuffer(path) {
   const buf = buffers.get(path);
   if (!buf) return;
@@ -2047,6 +2149,7 @@ async function reloadBuffer(path) {
   // Our own save, or a touch that changed nothing.
   if (disk === buf.diskText || buffers.get(path) !== buf) return;
   buf.diskText = disk;
+  buf.crlf = hasCrlf(disk);
   const text = withLineFeeds(disk);
   const docText = () => (path === activePath ? getDocText(view) : buf.state.doc.toString());
   if (docText() === text) return;
@@ -2075,10 +2178,10 @@ async function reloadBuffer(path) {
   } else {
     const tr = buf.state.update({ changes, annotations: fromDisk.of(true) });
     buf.state = tr.state;
-    // The engine has this file's previous text; hand it the edit with the
-    // next compile, as if it had been typed.
-    const sync = syncByFile.get(path);
-    if (sync) sync.pending = sync.pending.compose(tr.changes);
+    // The engine has this file's previous text; hand it the edit, as if it had
+    // been typed.
+    noteEdit(path, tr.changes);
+    scheduleCompile();
   }
   buf.dirty = false;
   updateStatus();
@@ -2104,19 +2207,25 @@ onFilesChanged((change) => {
     .catch((e) => console.warn("applying outside changes failed:", e));
 });
 
+const unsavedFiles = () =>
+  [...buffers].filter(([path, buf]) => (path === activePath ? dirty : buf.dirty)).map(([p]) => p);
+
 /** Saves every open file with unsaved edits; resolves to whether all are saved. */
 async function saveAll() {
   if (activePath && buffers.has(activePath)) buffers.get(activePath).state = view.state;
   cancelAutosave();
-  const isDirty = (path) => (path === activePath ? dirty : buffers.get(path)?.dirty);
+  const until = performance.now() + 15_000; // a network folder may never answer
   for (let attempt = 0; attempt < 3; attempt++) {
     // One that's being written already is written again after that if it needs it.
-    while (autosaveInFlight.size) await new Promise((resolve) => setTimeout(resolve, 10));
-    const unsaved = [...buffers.keys()].filter(isDirty);
+    while (autosaveInFlight.size) {
+      if (performance.now() > until) return false;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const unsaved = unsavedFiles();
     if (!unsaved.length) return true;
     await Promise.all(unsaved.map((path) => saveBuffer(path)));
   }
-  return ![...buffers.keys()].some(isDirty);
+  return !unsavedFiles().length;
 }
 
 /**
@@ -2282,6 +2391,9 @@ const exporting = createExport({
   popover: (options) => makePopover(exportPanel, exportBtn, options),
   pageCount: () => pageHashByIndex.length,
   source: () => previewedPath ?? activePath,
+  session: () => session,
+  // What's exported then is what the preview shows, from before the error.
+  isBehind: () => !previewCurrent,
   ready: exportReady,
   status(text, { working = false } = {}) {
     if (!working) return flashStatus(text);
@@ -2832,14 +2944,16 @@ function scheduleOutline() {
 
 /** The document's headings, as items like those of `fileOutline`. */
 async function readDocumentOutline() {
+  const edits = trackFromEngine();
   const headings = await invoke("document_outline").catch(() => null);
+  edits.stop();
   return headings?.map(({ level, number, text, page, place }) => ({
     type: "heading",
     level,
     number,
     text,
     page,
-    ...(place && { path: place.untitled ? null : place.path, offset: place.offset }),
+    ...(place && { path: place.path, offset: edits.at(place.path ?? UNTITLED, place.offset) }),
   }));
 }
 
@@ -2866,7 +2980,7 @@ async function goToHeading(item) {
     places.leave();
     gotoOffset(view, item.offset);
   } else {
-    await goToPlace({ path: item.path, untitled: item.path === null, offset: item.offset });
+    await goToPlace(item);
   }
 }
 
@@ -3236,9 +3350,10 @@ function onEditorDrop(e, editor) {
     editor.posAtCoords({ x: e.clientX, y: e.clientY }) ?? editor.state.selection.main.head;
   const dragged = e.dataTransfer.getData(ASSET_MIME);
   const files = [...e.dataTransfer.files];
+  const place = keepPlace(pos);
   (async () => {
     const paths = dragged ? [dragged] : await addImageFiles(files);
-    if (paths.length) insertImagesInEditor(paths, "inline", pos);
+    insertAt(place(), paths);
   })();
   return true;
 }
@@ -3265,9 +3380,16 @@ function onEditorPaste(e) {
   const file = [...data.files].find((f) => IMAGE_TYPE.test(f.type));
   if (!file) return false;
   e.preventDefault();
-  const pos = view.state.selection.main.head;
-  savePastedImage(file).then((path) => path && insertImagesInEditor([path], "inline", pos));
+  const place = keepPlace(view.state.selection.main.head);
+  savePastedImage(file).then((path) => insertAt(place(), path ? [path] : []));
   return true;
+}
+
+/** Puts images that took a while to get at `pos`, unless another file shows by now. */
+function insertAt(pos, paths) {
+  if (!paths.length) return;
+  if (pos !== null) return insertImagesInEditor(paths, "inline", pos);
+  flashStatus("The image is in the project, but not in the text: another file is open now.");
 }
 
 /* ----- Edits from the engine ----- */
@@ -3334,6 +3456,16 @@ async function changeFiles(byFile, { userEvent = "input.replace", selection } = 
     alertError("Couldn't open the file to change it.", e);
     return false;
   }
+  // Where they go was worked out before now, perhaps from what's on disk.
+  for (const [key, changes] of byFile) {
+    const doc = key === syncKey() ? view.state.doc : buffers.get(key)?.state.doc;
+    const fits = ({ from, to = from, expect }) =>
+      to <= doc.length && (expect === undefined || doc.sliceString(from, to) === expect);
+    if (!doc || !changes.every(fits)) {
+      flashStatus("The text changed meanwhile. Try again.");
+      return false;
+    }
+  }
   for (const [key, changes] of byFile) {
     const annotations = isolateHistory.of("full");
     if (key === syncKey()) {
@@ -3346,9 +3478,7 @@ async function changeFiles(byFile, { userEvent = "input.replace", selection } = 
     const tr = buf.state.update({ changes, annotations, userEvent });
     buf.state = tr.state;
     buf.dirty = true;
-    const sync = syncByFile.get(key);
-    if (sync) sync.pending = sync.pending.compose(tr.changes);
-    arrange.mapChanges(key, tr.changes);
+    noteEdit(key, tr.changes);
     autosaveBuffer(key);
   }
   renderFileTree();
@@ -3365,12 +3495,7 @@ async function changeFiles(byFile, { userEvent = "input.replace", selection } = 
 async function applyEngineEdits(edits, select) {
   if (!edits.length) return true;
   const keyOf = (path) => path ?? UNTITLED;
-  const byFile = new Map();
-  for (const edit of edits) {
-    const key = keyOf(edit.path);
-    if (!byFile.has(key)) byFile.set(key, []);
-    byFile.get(key).push(edit);
-  }
+  const byFile = Map.groupBy(edits, ({ path }) => keyOf(path));
   try {
     for (const key of byFile.keys()) if (key !== UNTITLED) await ensureBuffer(key);
   } catch (e) {
@@ -3379,30 +3504,10 @@ async function applyEngineEdits(edits, select) {
   }
   const focus = keyOf(select ? select.path : edits[0].path);
   if (focus !== syncKey() && !(await loadFileIntoView(focus))) return false;
-
-  const docOf = (key) => (key === syncKey() ? view.state.doc : buffers.get(key)?.state.doc);
-  for (const [key, list] of byFile) {
-    const doc = docOf(key);
-    const changed = list.some(
-      (e) => !doc || e.to > doc.length || doc.sliceString(e.from, e.to) !== e.expect,
-    );
-    if (changed) {
-      flashStatus("The text changed meanwhile. Try again.");
-      return false;
-    }
-  }
-  const made = await changeFiles(
-    new Map(
-      [...byFile].map(([key, list]) => [
-        key,
-        list.map(({ from, to, insert }) => ({ from, to, insert })),
-      ]),
-    ),
-    {
-      userEvent: "input.preview",
-      selection: select && keyOf(select.path) === syncKey() ? { anchor: select.from } : null,
-    },
-  );
+  const made = await changeFiles(byFile, {
+    userEvent: "input.preview",
+    selection: select && keyOf(select.path) === syncKey() ? { anchor: select.from } : null,
+  });
   // The preview is where the edit was made; it shouldn't scroll to the cursor.
   cancelCursorSync();
   return made;
@@ -3548,7 +3653,7 @@ const searchPanel = createSearchPanel(searchPanelEl, {
   files() {
     if (project.kind === "file") return [{ path: activePath, rel: fileName(activePath) }];
     const listed = project.files.filter((f) => !f.is_dir && isVisibleFile(f.name));
-    return listed.map((f) => ({ path: f.path, rel: f.rel_path }));
+    return listed.map((f) => ({ path: f.path, rel: f.rel_path, size: f.size }));
   },
   text(path) {
     if (path === activePath) return getDocText(view);
@@ -3611,7 +3716,7 @@ const commands = createCommands({
     return where === "app" || Boolean(project.kind && !home.visible);
   },
   // A text field other than the editor has the keyboard.
-  typing: () => document.activeElement?.matches("input, textarea, select") ?? false,
+  typing: () => document.activeElement?.matches("input, textarea, select, .tree-file") ?? false,
 });
 
 // The commands run last, which the palette lists first.
@@ -3716,7 +3821,7 @@ async function projectTexts() {
     paths.map((path) =>
       path === activePath
         ? getDocText(view)
-        : (buffers.get(path)?.state.doc.toString() ?? readText(path)),
+        : (buffers.get(path)?.state.doc.toString() ?? readText(path).catch(() => "")),
     ),
   );
   return new Map(paths.map((path, i) => [path, texts[i]]));
@@ -3774,6 +3879,8 @@ commands.bind({
   "edit.find": () => openFind(view),
   "edit.findInFiles": { run: findInFiles, enabled: () => project.kind !== "scratch" },
   "edit.definition": () => goToDefinition(),
+  "edit.uses": findUses,
+  "edit.rename": renameUses,
   "edit.goToHeading": chooseHeading,
   "edit.goToLine": goToLine,
   "edit.problems": chooseProblem,
