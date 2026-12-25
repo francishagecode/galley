@@ -757,8 +757,16 @@ export function createPhone(workspace) {
   // Half a line is often an error, so while someone's typing it can wait.
   let firstError = null;
   let errorTimer = null;
+  // A package that couldn't be had without a network: once there's one, it can.
+  let offline = false;
+  let retryTimer = null;
+  phone.listen("resume", () => offline && workspace.compileNow());
   hooks.diagnosticsChanged = (list) => {
     const errors = list.filter((d) => d.severity === "error");
+    offline = errors.some((d) => d.message.startsWith("failed to download"));
+    clearTimeout(retryTimer);
+    const retry = () => document.visibilityState === "visible" && workspace.compileNow();
+    if (offline) retryTimer = setTimeout(retry, 10_000);
     firstError = errors[0] ?? null;
     clearTimeout(errorTimer);
     const show = (on) => {
