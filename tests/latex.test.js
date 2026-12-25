@@ -202,3 +202,44 @@ test("calls end where they did, and rows are as long as the others", () => {
   const figure = typst(`\\begin{figure}${parts}${parts}\\caption{Both}\\end{figure}`);
   assert.match(figure, /columns: 2,[^]*caption: \[A\],\n +\) <f:a>[^]*caption: \[Both\],\n\)$/);
 });
+
+test("formulas have the names that Typst has now, and nothing that it takes for a call", () => {
+  assert.equal(typst("$a \\otimes b \\odot c$ $\\aleph$"), "$a times.o b dot.o c$ $aleph$");
+  assert.equal(typst("k$_{u}$ and $^{2}$, ${}_{a}b$"), 'k$""_u$ and $""^2$, $""_a b$');
+  assert.equal(typst("$t \\in(a, b]$"), "$t in (a, b]$");
+  assert.equal(typst("${\\cal A} + {\\bf x}$"), "$cal(A) + upright(bold(x))$");
+});
+
+test("bold beside a slash, which would begin or end a comment", () => {
+  assert.equal(
+    typst("and/\\textbf{or}, \\textbf{\\foo a}"),
+    "and/#strong[or], #strong[/* \\foo */ a]",
+  );
+});
+
+test("theorems, algorithms, and labels where people put them", () => {
+  const paper =
+    "\\newtheorem{thm}{Theorem}\\section{A}\n\\label{s}\n" +
+    "\\begin{thm}[Euler]\\label{t}So $a$.\\end{thm}\n\\begin{proof}Yes.\\end{proof}\n" +
+    "\\begin{algorithm}\\caption{\\label{g}Steps}x\\end{algorithm}\nThm~\\ref{t}, \\ref{g}, \\ref{s}";
+  const text = typst(paper);
+  assert.match(text, /^#set heading\(numbering: "1\.1"\)/);
+  assert.match(text, /\*Theorem\* \(Euler\)\*\.\* So \$a\$\.[^]*supplement: \[Theorem\][^]*\) <t>/);
+  assert.match(text, /\n\*Proof\.\* Yes\.\n/);
+  assert.match(text, /supplement: \[Algorithm\],\n {2}caption: \[Steps\],\n\) <g>/);
+  assert.match(text, /Thm~@t\[\], @g, @s$/);
+});
+
+test("a paper's own list of sources, and cells over several rows", () => {
+  assert.equal(
+    typst(
+      "As \\cite[p.~2]{b}.\n\\begin{thebibliography}{9}\\bibitem{a} A, \\emph{B}.\n\\bibitem{b} C.\\end{thebibliography}",
+    ),
+    "As #link(<b>)[\\[2, p.~2\\]].\n\n#heading(numbering: none)[References]\n\n" +
+      '#set enum(numbering: "[1]")\n+ #metadata(none) <a> A, _B_.\n+ #metadata(none) <b> C.',
+  );
+  assert.match(
+    typst("\\begin{tabular}{ll}\\hline\\multirow{2}{*}{a} & b \\\\ & c \\\\ d & e\\end{tabular}"),
+    /table\.cell\(rowspan: 2\)\[a\], \[b\],\n {2}\[c\],\n {2}\[d\], \[e\],/,
+  );
+});

@@ -46,6 +46,9 @@ export const call = (typst) => typst + CALL_END;
 export const settle = (text) =>
   text.replace(/\ue002(?=[([]|\.\p{L})/gu, ";").replaceAll(CALL_END, "");
 
+/** Whether `text` can be bold as `*text*`, which begins or ends a comment beside a "/". */
+export const canBeStarred = (text) => !/^[/*]|[/*]$/.test(text);
+
 const CODE_BLOCK = /(?<!`)(`{3,})[^]*?\1/g;
 
 /** `text`, Typst, with `change` done to what's between its blocks of code. */
@@ -85,8 +88,8 @@ function join(pieces) {
     const next = pieces[i + 1];
     const following =
       after || (typeof next === "string" ? next : (next?.before ?? "") + (next?.text ?? ""));
-    const touches = /[\p{L}\p{N}]$/u.test(out + before) || /^[\p{L}\p{N}]/u.test(following);
-    const marked = mark && !touches && !text.includes("\n\n");
+    const touches = /[\p{L}\p{N}/]$/u.test(out + before) || /^[\p{L}\p{N}/]/u.test(following);
+    const marked = mark && !touches && !text.includes("\n\n") && canBeStarred(text);
     out += before + (marked ? `${mark}${text}${mark}` : call(`#${name}[${text}]`)) + after;
   });
   return out;

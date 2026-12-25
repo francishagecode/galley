@@ -141,13 +141,13 @@ const IN_FORMULAS = new Map([
   ["bm", macro(1, "\\boldsymbol{#1}")],
   ["stackrel", macro(2, "\\overset{#1}{#2}")],
   ...all("mathbbm mathds", () => macro(1, "\\mathbb{#1}")),
-  ...all("boxed smash mathnormal", () => macro(1, "{#1}")),
+  ...all("boxed smash mathnormal ensuremath", () => macro(1, "{#1}")),
   ...all("cfrac", () => macro(2, "\\frac{#1}{#2}")),
   ["xrightarrow", macro(1, "\\overset{#1}{\\longrightarrow}")],
   ["xleftarrow", macro(1, "\\overset{#1}{\\longleftarrow}")],
   // Typst has brackets grow by themselves.
   ...all(
-    "big Big bigg Bigg bigl Bigl biggl Biggl bigr Bigr biggr Biggr bigm Bigm middle scriptstyle scriptscriptstyle displaystyle textstyle limits nolimits nonumber notag allowbreak",
+    "big Big bigg Bigg bigl Bigl biggl Biggl bigr Bigr biggr Biggr bigm Bigm middle scriptstyle scriptscriptstyle displaystyle textstyle limits nolimits nonumber notag allowbreak small footnotesize scriptsize tiny large normalsize",
     () => macro(0, ""),
   ),
   ...all("vphantom color tag label", () => macro(1, "")),
@@ -186,11 +186,44 @@ const IN_FORMULAS = new Map([
 ]);
 
 /** A formula with the commands in it that tex2typst doesn't know written with others. */
-export const forTex2typst = (tex) => expand(tex, IN_FORMULAS);
+export const forTex2typst = (tex) =>
+  expand(tex, IN_FORMULAS)
+    // The old way: the rest of the group is in it.
+    .replace(/\\(cal|bf|rm|it|sf|tt)(?![a-zA-Z])\s*([^{}]*)(?=\}|$)/g, "\\math$1{$2}")
+    // What's under or over nothing isn't so for what's before it.
+    .replace(/\{\s*\}(?=\s*[_^])/g, "\\operatorname{@none}");
+
+// What Typst called them before, and what stands alone.
+const RENAMED = { alef: "aleph", "#LaTeX": '"LaTeX"', "#TeX": '"TeX"' };
+
+/** `typst`, a formula, with the names that Typst has now, and no calls that aren't meant. */
+function named(typst) {
+  const text = typst
+    .replace(/\b(dot|minus|times|plus)\.circle\b/g, "$1.o")
+    .replace(/(?<![\w.])(?:alef|#LaTeX|#TeX)(?![a-zA-Z])/g, (it) => RENAMED[it])
+    .replace(/#none(?=[_^])|op\("@none"\)/g, '""')
+    .replace(/^(?=[_^])/, '""');
+  // "in(a, b]" would be a call that never ends.
+  const open = [];
+  const spaces = [];
+  for (const { 0: sign, index } of text.matchAll(/"(?:\\.|[^"\\])*"|\\.|[()[\]{}]/gs)) {
+    if ("([{".includes(sign)) open.push({ sign, index });
+    else if (")]}".includes(sign)) {
+      const from = open.pop();
+      if (from?.sign === "(" && sign !== ")") spaces.push(from.index);
+    }
+  }
+  spaces.push(...open.filter(({ sign }) => sign === "(").map(({ index }) => index));
+  let out = text;
+  for (const at of spaces.sort((a, b) => b - a)) {
+    if (/[\p{L}\p{N}]/u.test(out[at - 1] ?? "")) out = `${out.slice(0, at)} ${out.slice(at)}`;
+  }
+  return out;
+}
 
 /** What tex2typst made of it, with the calls that went through it as something else. */
 export function fromTex2typst(typst) {
-  let text = typst.replace(CALLED, "$1(");
+  let text = named(typst.replace(CALLED, "$1("));
   // That one isn't of formulas, and takes a formula with its "$"s.
   for (let at = text.length; (at = text.lastIndexOf("hide(", at - 1)) >= 0; ) {
     let depth = 0;

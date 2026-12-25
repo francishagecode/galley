@@ -49,6 +49,8 @@ export function languageOf(text) {
     .replace(/`(?:[^`\n]|\n(?![ \t]*\n))*`/g, "")
     .replace(/\/\*[^]{0,2000}?\*\//g, "")
     .replace(/^[ \t]*\/\/.*$/gm, "");
+  if (/^[ \t]*\\(?:documentclass|documentstyle|begin\s*\{document\})/m.test(outside))
+    return "latex";
   if (TYPST.some((it) => it.test(outside))) return null;
   if (MARKDOWN.some((it) => it.test(outside))) return "markdown";
   if (IN_LATEX_ONLY.test(outside)) return "latex";
