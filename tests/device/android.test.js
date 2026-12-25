@@ -234,6 +234,7 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
       await button("More").first().click();
       await inSheet("Save and sync").click();
       await page.locator(".toast", { hasText: /^Sent / }).waitFor(); // before the server goes
+      await page.locator("body.writing").waitFor(); // on, where one was
       await until("the server to have it", () => server.read("main.typ").includes("Nearer"));
     } finally {
       server.close();
@@ -360,7 +361,7 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     await restart();
     await title("tides").waitFor();
     await line("Always").waitFor();
-    await page.locator(".top-undo").click();
+    await button("Undo").click();
     await line("Always").waitFor({ state: "detached" });
     await line("The water").waitFor();
     await button("Projects").click();
