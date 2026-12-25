@@ -34,6 +34,9 @@ bundles.
   its own, with the imports it needs.
 - **References** (`Ctrl+Alt+R`) are picked from the document's sections, figures,
   equations and sources by what they say. What has no label yet gets one.
+- **Sources** can be added by their DOI or arXiv number (_Add Source by DOI_ in the
+  list of commands): Galley looks it up at [doi.org](https://doi.org), writes it to
+  the project's `.bib` file and cites it.
 - **Colors** show beside their `rgb(…)`; click one to pick another.
 - **Your own snippets** complete by name, with places to fill in
   (_Settings > Snippets_).

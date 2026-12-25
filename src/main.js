@@ -58,7 +58,7 @@ import { isMac, shortcutLabel, showShortcuts } from "./chrome.js";
 import { createCommands } from "./commands.js";
 import { isForVim, loadVim, vimLoaded } from "./vim.js";
 import { textChanges } from "./diff.js";
-import { dialogOpen } from "./dom.js";
+import { dialogOpen, field, showDialog } from "./dom.js";
 import { createGit } from "./git.js";
 import { askClone, askIdentity } from "./git-dialogs.js";
 import { createFileActions, isText, isTypst, markupFor } from "./file-actions.js";
@@ -101,6 +101,7 @@ import {
   symbolMarkup,
 } from "./insert.js";
 import { newLabel, pickReference, referenceTo } from "./refer.js";
+import { entriesIn, findDoi, readEntry, sameDoi, sourceKey, writeEntry } from "./sources.js";
 import { createOutline, fileOutline, headingAt } from "./outline.js";
 import {
   changeLevel,
@@ -4359,6 +4360,112 @@ async function listPackages() {
   }
 }
 
+/** The change that puts a reference to `target` where the cursor is. */
+function referenceHere(target, { state } = view) {
+  const { from, to } = state.selection.main;
+  const insert = referenceTo(target, {
+    mode: modeForInsert(state, from),
+    before: state.sliceDoc(state.doc.lineAt(from).from, from),
+    after: state.sliceDoc(to, Math.min(to + 20, state.doc.lineAt(to).to)),
+    selected: findDoi(state.sliceDoc(from, to)) ? "" : state.sliceDoc(from, to),
+  });
+  return { from, to, insert };
+}
+
+/**
+ * Where the project keeps its sources: `path`, with what's in all such files,
+ * and `line`, what the main file still needs for them to be found. Without a
+ * file for them, `path` is where one goes (`isNew`).
+ */
+async function bibliography() {
+  const { entry, files, root } = project;
+  const all = files.filter((f) => /\.bib$/i.test(f.name)).map((f) => f.path);
+  const used = all.find((path) => entrySources?.has(path));
+  const path = used ?? all[0] ?? `${dirName(entry)}/refs.bib`;
+  const read = async (path) => (buffers.has(path) ? openText(path).toString() : readText(path));
+  const texts = await Promise.all(all.map(read));
+  let line = null;
+  if (!used) {
+    const sources = [...new Set([entry, ...(entrySources ?? [])])];
+    const typst = sources.filter((it) => isTypst(it) && isInside(it, root));
+    const written = await Promise.all(typst.map((it) => read(it).catch(() => "")));
+    const name = writePath(path.slice(root.length).replace(/^[\\/]+/, ""), relativePath(entry));
+    // A document has only one of them.
+    if (!written.some((text) => /\bbibliography\(/.test(text))) line = `#bibliography("${name}")`;
+  }
+  return {
+    path,
+    isNew: !all.length,
+    isUsed: Boolean(used),
+    line,
+    entries: texts.flatMap(entriesIn),
+  };
+}
+
+/** Looks up a publication by its DOI, adds it to the project's sources and cites it. */
+async function addSource() {
+  if (project.kind !== "folder") return flashStatus("Open a folder to keep sources in it.");
+  const key = syncKey();
+  const { from, to } = view.state.selection.main;
+  const doi = field(
+    "DOI or address",
+    { value: findDoi(view.state.sliceDoc(from, Math.min(to, from + 500))) ?? "" },
+    "Like 10.1002/j.1538-7305.1948.tb01338.x, or a paper's page on arXiv. It's looked up at doi.org.",
+  );
+  let source = null; // the key to cite it by, and its entry if that's to be added
+  let sources;
+  const ok = await showDialog({
+    title: "Add a source",
+    body: [doi],
+    submit: "Add",
+    async onSubmit() {
+      const wanted = findDoi(doi.input.value);
+      if (!wanted) throw new Error("There's no DOI in that. They begin with “10.” and a number.");
+      sources = await bibliography();
+      const known = sources.entries.find((it) => it.doi && sameDoi(it.doi, wanted));
+      if (known) return void (source = { label: known.key });
+      const entry = readEntry(await invoke("look_up_doi", { doi: wanted }));
+      if (!entry) throw new Error("What doi.org says about it can't be read.");
+      const label = sourceKey(
+        entry,
+        sources.entries.map((it) => it.key),
+      );
+      source = { label, entry: writeEntry(entry, label) };
+    },
+  });
+  if (!ok || key !== syncKey()) return;
+
+  const { path, isNew, isUsed, line } = sources;
+  const { label, entry } = source;
+  const changes = new Map();
+  const add = (file, change) => changes.set(file, [...(changes.get(file) ?? []), change]);
+  const append = async (file, text) => {
+    const doc = file === key ? view.state.doc : (await ensureBuffer(file)).state.doc;
+    const last = doc.line(doc.lines).length;
+    add(file, { from: doc.length, insert: `${last ? "\n" : ""}${doc.length ? "\n" : ""}${text}` });
+  };
+  let selection = null;
+  try {
+    if (isTypst(activePath)) {
+      const cite = referenceHere({ kind: "source", label });
+      add(key, cite);
+      selection = { anchor: cite.from + cite.insert.length };
+    }
+    if (entry && isNew) await invoke("create_file", { path, content: entry });
+    else if (entry) await append(path, entry);
+    if (line) await append(project.entry, `${line}\n`);
+  } catch (e) {
+    return alertError("Couldn't add the source.", e);
+  }
+  if (!(await changeFiles(changes, { userEvent: "input", selection }))) return;
+  if (entry && isNew) await refreshProjectFiles();
+  view.focus();
+  const where = fileName(path);
+  if (!entry) flashStatus(`It's in ${where} already, as ${label}`);
+  else if (isUsed || line) flashStatus(`Added to ${where} as ${label}`);
+  else flashStatus(`Added to ${where}. The document's #bibliography has to list that file too.`);
+}
+
 /** Refers to something in the document, or a source, giving it a label if need be. */
 async function insertReference() {
   const key = syncKey();
@@ -4374,14 +4481,7 @@ async function insertReference() {
     const put = { from: offset, to: offset, insert: ` <${target.label}>` };
     changes.set(untitled ? UNTITLED : path, [put]);
   }
-  const { state } = view;
-  const { from, to } = state.selection.main;
-  const insert = referenceTo(target, {
-    mode: modeForInsert(state, from),
-    before: state.sliceDoc(state.doc.lineAt(from).from, from),
-    after: state.sliceDoc(to, Math.min(to + 20, state.doc.lineAt(to).to)),
-    selected: state.sliceDoc(from, to),
-  });
+  const { from, to, insert } = referenceHere(target);
   const here = [...(changes.get(key) ?? []), { from, to, insert }];
   const [label] = here;
   const moved = here.length > 1 && label.from <= from ? label.insert.length : 0;
@@ -4540,6 +4640,7 @@ commands.bind({
   "format.rule": () => insertSnippet(view, "\n#line(length: 100%)\n"),
 
   "insert.reference": insertReference,
+  "insert.source": addSource,
   "insert.symbol": insertSymbol,
   "insert.package": insertPackage,
   "insert.updatePackages": updatePackages,

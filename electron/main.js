@@ -46,6 +46,7 @@ import { GitError } from "./git-run.js";
 import { createFile, duplicateFile, readText, renamePath, writeText } from "./files.js";
 import { PackageIndex } from "./packages.js";
 import { Dictionaries } from "./dictionaries.js";
+import { lookUpDoi } from "./doi.js";
 import { LastPages } from "./last-pages.js";
 import { Unsaved } from "./unsaved.js";
 import { createProjectFolder, ProjectStore, THUMB_SCHEME } from "./projects.js";
@@ -163,6 +164,7 @@ const nodeCommands = {
   },
   template_thumbnail: (template) => packages.thumbnail(template),
   use_dictionary: (options) => dictionaries.use(options),
+  look_up_doi: ({ doi }) => lookUpDoi(doi, (url, options) => net.fetch(url, options)),
 };
 
 /** Files exported since Galley started. */
