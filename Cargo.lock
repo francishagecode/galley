@@ -832,6 +832,7 @@ dependencies = [
  "typst-svg",
  "typst-utils",
  "typstyle-core",
+ "unicode-normalization",
 ]
 
 [[package]]

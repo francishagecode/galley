@@ -69,6 +69,7 @@ import { askClone, askIdentity } from "./git-dialogs.js";
 import { createFileActions, isText, isTypst, markupFor } from "./file-actions.js";
 import { createExport } from "./export.js";
 import { createFileTree, treeRows } from "./file-tree.js";
+import { createPreviewFind } from "./find-preview.js";
 import {
   askLine,
   askNewName,
@@ -1273,6 +1274,7 @@ function drawPages() {
   if (next?.session !== session) return;
   renderPages(next.pages);
   arrange.compiled();
+  previewFind.refresh();
 }
 
 // Pages are shown as PNGs rasterized by the engine (the `galley-page:`
@@ -1402,6 +1404,7 @@ function removePageSlot(slot) {
 
 function clearPreview() {
   arrange.clear();
+  previewFind.close();
   for (const slot of [...previewEl.children]) removePageSlot(slot);
   pageHashByIndex = [];
 }
@@ -1528,34 +1531,80 @@ function nearestToView(positions) {
  */
 function revealInPreview(pos, { onlyIfHidden = false } = {}) {
   const slot = previewEl.children[pos.page];
-  const w = Number(slot?.dataset.vbWidth);
-  const h = Number(slot?.dataset.vbHeight);
-  if (!slot || !w || !h) return;
   const size = pos.size ?? 11;
+  const box = [pos.x, pos.y - size, 0, size * 1.3];
+  if (!scrollPreviewTo(slot, box, { onlyIfHidden })) return;
+  const marker = document.createElement("div");
+  marker.className = "sync-marker";
+  marker.style.left = `${(pos.x / Number(slot.dataset.vbWidth)) * 100}%`;
+  marker.style.top = `${(box[1] / Number(slot.dataset.vbHeight)) * 100}%`;
+  marker.style.height = `${((size * 1.25) / Number(slot.dataset.vbHeight)) * 100}%`;
+  slot.appendChild(marker);
+  setTimeout(() => marker.remove(), 1500);
+}
+
+/**
+ * Scrolls the preview to a part of a page, `[x, y, width, height]` in points. False if
+ * there's no such page, or, with `onlyIfHidden`, if it's in view already.
+ */
+function scrollPreviewTo(slot, [left, y, width, height], { onlyIfHidden = false } = {}) {
+  const w = Number(slot?.dataset.vbWidth);
+  if (!w) return false;
   const page = slot.getBoundingClientRect();
   const viewport = previewScrollEl.getBoundingClientRect();
   const scale = page.width / w;
-  const top = page.top - viewport.top + (pos.y - size) * scale;
-  const bottom = top + size * 1.3 * scale;
-  const x = page.left - viewport.left + pos.x * scale;
+  const top = page.top - viewport.top + y * scale;
+  const bottom = top + height * scale;
+  const x = page.left - viewport.left + left * scale;
   const margin = 24;
   const hidden =
     top < margin ||
     bottom > previewScrollEl.clientHeight - margin ||
     x < 0 ||
-    x > previewScrollEl.clientWidth;
-  if (onlyIfHidden && !hidden) return;
+    x + width * scale > previewScrollEl.clientWidth;
+  if (onlyIfHidden && !hidden) return false;
   previewScrollEl.scrollTop += top - previewScrollEl.clientHeight / 3;
-  if (x < 0 || x > previewScrollEl.clientWidth) {
+  if (x < 0 || x + width * scale > previewScrollEl.clientWidth) {
     previewScrollEl.scrollLeft += x - previewScrollEl.clientWidth / 2;
   }
-  const marker = document.createElement("div");
-  marker.className = "sync-marker";
-  marker.style.left = `${(pos.x / w) * 100}%`;
-  marker.style.top = `${((pos.y - size) / h) * 100}%`;
-  marker.style.height = `${((size * 1.25) / h) * 100}%`;
-  slot.appendChild(marker);
-  setTimeout(() => marker.remove(), 1500);
+  return true;
+}
+
+/* ----- Finding text on the pages ----- */
+
+const previewFind = createPreviewFind({
+  pane: previewPaneEl,
+  pages: previewEl,
+  find: (query) => invoke("find_in_pages", { query }),
+  reveal: (page, box) => scrollPreviewTo(previewEl.children[page], box, { onlyIfHidden: true }),
+  // The top of what's in view.
+  place() {
+    const { top } = previewScrollEl.getBoundingClientRect();
+    const page = Math.max(
+      0,
+      [...previewEl.children].findIndex((it) => it.getBoundingClientRect().bottom > top),
+    );
+    const slot = previewEl.children[page];
+    const rect = slot?.getBoundingClientRect();
+    if (!rect?.height) return { page: 0, y: 0 };
+    return { page, y: ((top - rect.top) / rect.height) * Number(slot.dataset.vbHeight) };
+  },
+  onClose() {
+    if (viewMode !== "preview" && !popOut.isOut) view.focus();
+  },
+});
+
+/** Whether finding something is about the pages: they're all there is, or what's in use. */
+function usingPreview() {
+  if (popOut.isOut) return previewWindow().document.hasFocus();
+  const alone = viewMode === "preview" && !focusMode;
+  return alone || previewPaneEl.contains(document.activeElement);
+}
+
+function findInPreview() {
+  if (!previewShown()) setViewMode("both");
+  if (popOut.isOut) previewWindow().focus();
+  previewFind.open();
 }
 
 /* =====================================================================
@@ -3115,6 +3164,16 @@ async function copyPage({ hash, vbWidth }) {
   }
 }
 
+async function copyPageText(pageIndex) {
+  try {
+    const text = await invoke("page_text", { pageIndex });
+    await previewWindow().navigator.clipboard.writeText(text);
+    flashStatus("Copied the page's text.");
+  } catch (e) {
+    flashStatus(`Couldn't copy the text: ${String(e.message ?? e)}`);
+  }
+}
+
 previewEl.addEventListener("contextmenu", (e) => {
   const pageEl = e.target.closest(".page");
   if (!pageEl) return;
@@ -3124,6 +3183,7 @@ previewEl.addEventListener("contextmenu", (e) => {
     { label: "Go to Source", action: () => goToSource(pageEl, { clientX, clientY }) },
     "-",
     { label: "Copy Page as Image", action: () => copyPage(pageEl.dataset) },
+    { label: "Copy the Page's Text", action: () => copyPageText(number - 1) },
     {
       label: `Export Page ${number}…`,
       action() {
@@ -4587,7 +4647,7 @@ commands.bind({
 
   "edit.undo": () => undo(view),
   "edit.redo": () => redo(view),
-  "edit.find": () => openFind(view),
+  "edit.find": () => (usingPreview() ? findInPreview() : openFind(view)),
   "edit.findInFiles": { run: findInFiles, enabled: () => project.kind !== "scratch" },
   "edit.definition": () => goToDefinition(),
   "edit.uses": findUses,
@@ -4606,6 +4666,7 @@ commands.bind({
   "edit.format": formatDocument,
   "edit.previousProblem": () => stepProblem(-1),
   "view.goToPage": goToPage,
+  "view.find": findInPreview,
   "edit.back": { run: () => places.back(), enabled: () => places.canGoBack() },
   "edit.forward": { run: () => places.forward(), enabled: () => places.canGoForward() },
   "edit.comment": () => toggleComment(view),

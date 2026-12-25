@@ -29,6 +29,7 @@ typst-kit = { version = "0.15", default-features = false, features = [
 typstyle-core = "0.15"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 parking_lot = "0.12"
+unicode-normalization = "0.1"
 rayon = "1"
 png = "0.18"
 # The same versions Typst uses, for thumbnails of the images a project holds.

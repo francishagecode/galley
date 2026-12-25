@@ -20,6 +20,7 @@
 mod assets;
 mod compiler;
 mod export;
+mod find;
 mod format;
 mod ide;
 mod names;

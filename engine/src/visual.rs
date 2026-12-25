@@ -1285,16 +1285,16 @@ fn join_len(base: &str, value: f64, unit: Unit) -> String {
 // Pages.
 
 #[derive(Clone, Copy, Debug)]
-struct Rect {
-    x0: f64,
-    y0: f64,
-    x1: f64,
-    y1: f64,
+pub struct Rect {
+    pub x0: f64,
+    pub y0: f64,
+    pub x1: f64,
+    pub y1: f64,
 }
 
 impl Rect {
     /// The bounds of the box at `pos` of `size`, transformed by `ts`.
-    fn new(ts: Transform, pos: Point, size: Size) -> Self {
+    pub fn new(ts: Transform, pos: Point, size: Size) -> Self {
         let corners = [
             Point::zero(),
             Point::with_x(size.x),

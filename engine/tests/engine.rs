@@ -1686,3 +1686,77 @@ fn knows_what_ties_a_part_of_a_file_to_the_rest() {
     );
     assert_eq!(with("= One\n#[#set text(red)]", "\n= Two"), none());
 }
+
+#[test]
+fn finds_text_on_the_pages() {
+    let project = Project::new(&[(
+        "main.typ",
+        "#set page(width: 200pt, height: 300pt, margin: 20pt, footer: [the foot])\n\
+         #set text(size: 10pt, hyphenate: true, lang: \"en\")\n\
+         #set par(justify: true)\n\
+         = Heading\n\
+         The *incomprehensibilities* of internationalization, in a well-known and café-like \
+         way, don't show. $x = 1$ #figure([a], caption: [One])\n\
+         #pagebreak()\n\
+         HEADING #rotate(90deg, reflow: true)[turned]",
+    )]);
+    let engine = Engine::new("galley-tests");
+    compile(
+        &engine,
+        1,
+        &project.root(),
+        &project.path("main.typ"),
+        json!([]),
+    );
+    let find = |query: &str| call(&engine, "find_in_pages", json!({ "query": query }));
+    let pages = |found: &Value| -> Vec<u64> {
+        let matches = found["matches"].as_array().unwrap();
+        matches
+            .iter()
+            .map(|m| m["page"].as_u64().unwrap())
+            .collect()
+    };
+
+    assert_eq!(pages(&find("heading")), [0, 1]);
+    assert_eq!(pages(&find("the foot")), [0, 1]);
+    assert_eq!(find("e")["total"], find("E")["total"]);
+    assert_eq!(find("  ")["total"], 0);
+    // What only shows once it's compiled, quotes that got their shape, and accents.
+    for query in [
+        "Figure 1: One",
+        "don't",
+        "don’t show",
+        "CAFE",
+        "café",
+        "x = 1",
+        "turned",
+    ] {
+        assert_eq!(find(query)["total"], 1, "{query}");
+    }
+    assert_eq!(find("cafè")["total"], 0);
+    // Words that go over the end of a line, one of them broken.
+    let text = call(&engine, "page_text", json!({ "pageIndex": 0 }));
+    let text = text.as_str().unwrap();
+    assert!(text.starts_with("Heading\nThe incomprehensibil"), "{text}");
+    for query in [
+        "incomprehensibilities of internationalization, in",
+        "a well-known and",
+    ] {
+        let found = find(query);
+        assert_eq!(found["total"], 1, "{query} in {text}");
+        assert!(found["matches"][0]["rects"].as_array().unwrap().len() >= 1);
+    }
+
+    let rect = |found: Value| -> Vec<f64> {
+        serde_json::from_value(found["matches"][0]["rects"][0].clone()).unwrap()
+    };
+    // The heading is at the top left, and the text that's turned is tall.
+    let [x, y, w, h] = rect(find("heading"))[..] else {
+        panic!()
+    };
+    assert!((x - 20.0).abs() < 1.0 && y > 10.0 && y < 30.0 && w > 40.0 && h < 20.0);
+    let [_, _, w, h] = rect(find("turned"))[..] else {
+        panic!()
+    };
+    assert!(h > w * 2.0, "{w} by {h}");
+}

@@ -45,6 +45,7 @@ const COMMAND_ROWS = [
   ["edit.goToHeading", "Go to Heading…", "Go", "workspace", "Mod+J"],
   ["edit.goToLine", "Go to Line…", "Go", "workspace", "Mod+Alt+G"],
   ["view.goToPage", "Go to Page…", "Go", "workspace", "Mod+Alt+P"],
+  ["view.find", "Find in Preview…", "Go", "workspace", "Mod+Alt+Shift+F"],
   ["edit.problems", "Go to Problem…", "Go", "workspace", "Mod+Shift+M"],
   ["edit.nextProblem", "Next Problem", "Go", "workspace", "F8"],
   ["edit.previousProblem", "Previous Problem", "Go", "workspace", "Shift+F8"],

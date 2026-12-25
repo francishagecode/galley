@@ -20,9 +20,10 @@ use typst_bundle::Bundle;
 use typst_html::HtmlDocument;
 use typst_layout::PagedDocument;
 
+use crate::find::FindArgs;
 use crate::typst_world::{untitled_id, EditorWorld, Package, ProjectOptions, SharedAssets};
 use crate::visual::{self, ImageOp, Target};
-use crate::{export, ide, names, refer, signature, Shared};
+use crate::{export, find, ide, names, refer, signature, Shared};
 
 /// Work the compile thread hands off to another thread, so a long export
 /// doesn't hold up the live preview.
@@ -410,6 +411,18 @@ impl Compiler {
             "count_sections" => self
                 .compiled()
                 .and_then(|(world, _)| json(ide::sections(world))),
+            "find_in_pages" => match (parse::<FindArgs>(args), &self.document) {
+                (Ok(args), Some(doc)) => {
+                    let doc = doc.clone();
+                    return Outcome::Detach(Box::new(move || json(find::find(&doc, &args))));
+                }
+                (Err(e), _) => Err(e),
+                (_, None) => Err("nothing compiled yet".into()),
+            },
+            "page_text" => parse(args).and_then(|a: PageArgs| {
+                let (_, doc) = self.compiled()?;
+                json(find::page_text(doc, a.page_index)?)
+            }),
             // Where a package is on disk, once it's been downloaded.
             "obtain_package" => match parse(args) {
                 Ok(PackageArgs { spec }) => {

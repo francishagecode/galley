@@ -644,6 +644,7 @@ button {
 }
 
 /* No tooltip over the popover its own button opened. */
+.preview-pane:has(.preview-find) #btn-preview-find::after,
 #btn-export.is-active::after {
   display: none;
 }
@@ -1512,6 +1513,7 @@ body.sidebar-hidden .topbar {
 
 .preview-pane {
   container-type: inline-size;
+  position: relative;
 }
 
 /* What's left out of the preview's toolbar as it gets narrow. */
@@ -1527,8 +1529,14 @@ body.sidebar-hidden .topbar {
   }
 }
 
-@container (max-width: 350px) {
+@container (max-width: 380px) {
   .preview-toolbar #btn-zoom-reset {
+    display: none;
+  }
+}
+
+@container (max-width: 330px) {
+  .preview-toolbar #btn-preview-find {
     display: none;
   }
 }
