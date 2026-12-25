@@ -110,7 +110,7 @@ export function createPageEditor(options) {
         this.width = width;
         this.canvas.width = width;
         this.canvas.height = height;
-        this.context = this.canvas.getContext("2d", { desynchronized: true });
+        this.context = this.canvas.getContext("2d");
         this.shadow = new ImageData(width, height);
       }
       for (const patch of patches) {
