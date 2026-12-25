@@ -89,9 +89,17 @@ jobs:
           echo no | "$tools/avdmanager" create avd -n galley -k "$IMAGE" -d pixel_7
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           "$ANDROID_HOME/emulator/emulator" -avd galley -no-window -no-audio -no-boot-anim \
-            -no-snapshot -no-metrics -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+            -no-snapshot -no-metrics -gpu swiftshader_indirect -cores 4 -memory 4096 \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
           "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
             'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
+          # It has a lot to do still. Until that's done it's slow, and may drop its connection.
+          for _ in $(seq 20); do
+            load=$("$ANDROID_HOME/platform-tools/adb" shell cat /proc/loadavg || echo 99)
+            echo "Load: $load"
+            [ "${load%%.*}" -lt 5 ] && break
+            sleep 6
+          done
       - run: npm run test:device
         timeout-minutes: 15
       - name: Keep what happened

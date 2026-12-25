@@ -28,8 +28,19 @@ const device = (await android.devices().catch(() => [])).find((d) =>
 
 describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator" }, () => {
   let dir, page;
-  const adb = (...args) =>
+  const run = (...args) =>
     execFileSync("adb", ["-s", device.serial(), ...args], { encoding: "utf8", timeout: 120_000 });
+  const adb = (...args) => {
+    try {
+      return run(...args);
+    } catch (e) {
+      // A busy emulator drops the connection now and then.
+      if (!/device (offline|'.*' not found)/.test(e.stderr)) throw e;
+      execFileSync("adb", ["reconnect", "offline"]);
+      run("wait-for-device");
+      return run(...args);
+    }
+  };
   const shell = (command) => adb("shell", command);
   const button = (name) => page.getByRole("button", { name, exact: true });
   const inSheet = (text) => page.locator("dialog.sheet[open]").getByText(text, { exact: true });
@@ -69,7 +80,7 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
   async function attach() {
     const web = await device.webView({ pkg: APP }, { timeout: 60_000 });
     page = await web.page();
-    page.setDefaultTimeout(20_000);
+    page.setDefaultTimeout(30_000);
     await page.locator("body.phone:not(.booting)").waitFor({ timeout: 60_000 });
   }
 
@@ -110,6 +121,7 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     shell("input keyevent KEYCODE_HOME");
     await sleep(2000);
     shell(`am force-stop ${APP}`);
+    await until("the old page to be gone", () => !device.webViews().some((w) => w.pkg() === APP));
     start("-a android.intent.action.MAIN -c android.intent.category.LAUNCHER");
     await attach();
   }
@@ -135,7 +147,7 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
   step("a blank page is ready to write on", async () => {
     start(`-a ${APP}.PAGE`);
     await attach();
-    await page.locator("body.writing.keyboard-open").waitFor();
+    await page.locator("body.writing.keyboard-open").waitFor({ timeout: 60_000 });
     shell("input text Harbours");
     await page.locator(".cm-line", { hasText: "Harbours" }).waitFor();
     await title("Harbours").waitFor();
@@ -156,7 +168,7 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
   });
 
   step("what's shared to it is a note", async () => {
-    start(`-a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "'Ask about the lighthouse'"`); // prettier-ignore
+    start(`-a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'Ask about the lighthouse'`); // prettier-ignore
     const note = page.locator("dialog.sheet[open] textarea");
     await note.waitFor();
     assert.equal(await note.inputValue(), "Ask about the lighthouse");
@@ -209,6 +221,7 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     await button("Share").click();
     await inSheet("Share PDF").click();
     await until("the ways to share", () => /chooser|resolver/i.test(inFront()));
+    await sleep(2000); // for the picture of it
   });
 
   step("it's saved as a PDF", async () => {
@@ -219,7 +232,7 @@ describe("Galley on Android", { skip: !device && !process.env.CI && "no emulator
     await until("where to save", () => inFront().includes("documentsui"));
     await tapSystem("save");
     await page.getByText("Saved", { exact: true }).waitFor();
-    const saved = shell("find /sdcard -name 'tides*.pdf' -not -path '*/Android/*'").trim();
+    const saved = shell("find /sdcard/ -name 'tides*.pdf' -not -path '*/Android/*'").trim();
     assert.match(shell(`head -c 5 '${saved}'`), /^%PDF-/);
   });
 
