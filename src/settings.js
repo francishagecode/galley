@@ -338,7 +338,7 @@ const PAGES = [
             key: "pasteFormatted",
             title: "Keep formatting",
             description:
-              "Tables from a spreadsheet, headings, lists, links and emphasis become Typst. Ctrl+Shift+V pastes only the text.",
+              "Tables from a spreadsheet, headings, lists, links and emphasis become Typst, and so do Markdown and LaTeX. Ctrl+Shift+V pastes only the text.",
             control: "switch",
           },
         ],

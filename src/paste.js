@@ -253,21 +253,21 @@ const RICH = [
 
 /**
  * What `body` (a parsed document's) is in Typst, or null when its plain text says
- * as much: without formatting, or if it's code, whose colors mean nothing here.
+ * as much: without formatting, or if it's code, whose colors mean nothing here. With
+ * `always` it's converted all the same.
  */
-export function toTypst(body) {
+export function toTypst(body, { always = false } = {}) {
   const outer = children(body).filter((it) => !isText(it) || it.textContent.trim());
   const [first] = outer;
   if (!first) return null;
   const isCode = (node) =>
     /^(?:PRE|CODE)$/.test(tagOf(node)) ||
     /font-family:[^;]*(?:mono|courier|consolas|menlo)/i.test(node.getAttribute?.("style") ?? "");
-  if (outer.length === 1 && isCode(first)) return null;
-  if (!body.querySelector(RICH)) return null;
+  if (!always && outer.length === 1 && isCode(first)) return null;
+  if (!always && !body.querySelector(RICH)) return null;
   return blocks(outer).join("\n\n") || null;
 }
 
-/** The same for HTML as the clipboard has it. */
 /**
  * `url`, as pasted over `selected` text, as a link on it; null if it isn't a link,
  * or the text can't be in one.
@@ -287,5 +287,6 @@ export function linkOn(url, selected) {
   return `${before}#link("${to.replaceAll("\\", "\\\\")}")[${text}]${after}`;
 }
 
+/** What `toTypst` says of HTML as the clipboard has it. */
 export const htmlToTypst = (html) =>
   toTypst(new DOMParser().parseFromString(html, "text/html").body);

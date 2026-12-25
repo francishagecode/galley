@@ -72,6 +72,7 @@ const COMMAND_ROWS = [
   ["edit.upper", "Upper Case", "Edit", "text"],
   ["edit.lower", "Lower Case", "Edit", "text"],
   ["edit.title", "Capitalize Words", "Edit", "text"],
+  ["edit.convert", "Convert Markdown or LaTeX to Typst", "Edit", "text"],
   ["edit.fold", "Fold Section", "Edit", "text", "Mod+{"],
   ["edit.unfold", "Unfold Section", "Edit", "text", "Mod+}"],
   ["edit.foldAll", "Fold All Sections", "Edit", "workspace"],

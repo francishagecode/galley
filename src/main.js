@@ -132,6 +132,7 @@ import {
   sectionAt,
   sectionsOf,
 } from "./sections.js";
+import { convert, hasTex, isTexMath, languageOf } from "./convert.js";
 import { createPanes } from "./panes.js";
 import { createPlaces } from "./places.js";
 import { loosePaths, movedPath, resolvePath, writePath } from "./references.js";
@@ -4093,7 +4094,7 @@ function pasteFormatted(e, html) {
   if (!html || !settings.pasteFormatted || !isTypst(activePath ?? ".typ")) return false;
   const { main, ranges } = view.state.selection;
   if (ranges.length > 1 || modeForInsert(view.state, main.from) !== "markup") return false;
-  const text = htmlToTypst(html);
+  const text = !hasTex(html) && htmlToTypst(html);
   if (!text) return false;
   e.preventDefault();
   view.dispatch(view.state.replaceSelection(text), {
@@ -4128,6 +4129,77 @@ function pasteLink(e, url) {
   return true;
 }
 
+const LANGUAGES = { markdown: "Markdown", latex: "LaTeX", math: "LaTeX", html: "the formulas" };
+
+/** What `convert` is to make Typst of when `text` is pasted: `[source, from]`, or null. */
+function toConvert(text, html) {
+  if (pastingPlain || !settings.pasteFormatted || !isTypst(activePath ?? ".typ")) return null;
+  const { main, ranges } = view.state.selection;
+  if (ranges.length > 1) return null;
+  const mode = modeForInsert(view.state, main.from);
+  if (mode === "math") return isTexMath(text) ? [text, "math"] : null;
+  if (mode !== "markup") return null;
+  if (html && hasTex(html)) return [html, "html"];
+  const from = languageOf(text);
+  return from && [text, from];
+}
+
+/** Pastes Markdown and LaTeX as Typst, so that undoing it leaves the text as it came. */
+function pasteConverted(e, text, html) {
+  const wanted = toConvert(text, html);
+  if (!wanted) return false;
+  e.preventDefault();
+  const { from, to } = view.state.selection.main;
+  const [start, end] = [keepPlace(from), keepPlace(to)];
+  convert(...wanted)
+    .catch((error) => console.warn("converting failed:", error))
+    .then((result) => {
+      const at = { from: start(), to: end() };
+      if (at.from === null) return;
+      const { doc } = view.state;
+      replaceAlone(at.from, at.to, text);
+      if (!result?.text) return;
+      const pasted = view.state.doc.length - doc.length + (at.to - at.from);
+      replaceAlone(at.from, at.from + pasted, result.text);
+      tellConverted(`Pasted ${LANGUAGES[wanted[1]]} as Typst`, result);
+    });
+  return true;
+}
+
+/** Replaces some text in a step of its own to undo, and puts the cursor behind it. */
+function replaceAlone(from, to, text) {
+  const insert = view.state.toText(text);
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: EditorSelection.cursor(from + insert.length),
+    annotations: isolateHistory.of("full"),
+    userEvent: "input.paste",
+    scrollIntoView: true,
+  });
+}
+
+function tellConverted(what, { failed }) {
+  const formulas = failed === 1 ? "one formula" : `${failed} formulas`;
+  const problem = failed ? `, but ${formulas} couldn't be read` : "";
+  flashStatus(`${what}${problem}. Undo to have it as it was.`);
+}
+
+/** Makes Typst of what's selected, or of the whole file, if it's Markdown or LaTeX. */
+async function convertSelection() {
+  const { state } = view;
+  const { from, to, empty } = state.selection.main;
+  const range = empty ? { from: 0, to: state.doc.length } : { from, to };
+  const text = state.sliceDoc(range.from, range.to);
+  const isMath = !empty && modeForInsert(state, from) === "math" && isTexMath(text);
+  const language = isMath ? "math" : languageOf(text);
+  if (!language) return flashStatus("That doesn't look like Markdown or LaTeX.");
+  const result = await convert(text, language).catch(() => null);
+  if (!result?.text) return flashStatus("That couldn't be converted.");
+  if (view.state.doc !== state.doc) return; // it's something else by now
+  replaceAlone(range.from, range.to, result.text);
+  tellConverted(`Converted ${LANGUAGES[language]}`, result);
+}
+
 // Whether the paste that's coming is Ctrl+Shift+V's.
 let pastingPlain = false;
 
@@ -4148,7 +4220,10 @@ function pasteIntoEditor(e) {
   const data = e.clipboardData;
   if (!data) return false;
   const text = data.getData("text/plain");
-  if (text) return pasteLink(e, text) || pasteFormatted(e, data.getData("text/html"));
+  if (text) {
+    const html = data.getData("text/html");
+    return pasteLink(e, text) || pasteFormatted(e, html) || pasteConverted(e, text, html);
+  }
   const file = [...data.files].find((f) => IMAGE_TYPE.test(f.type));
   if (!file) return false;
   e.preventDefault();
@@ -4869,6 +4944,7 @@ commands.bind({
   "edit.upper": () => setCase(view, "upper"),
   "edit.lower": () => setCase(view, "lower"),
   "edit.title": () => setCase(view, "title"),
+  "edit.convert": convertSelection,
   "edit.fold": () => foldHere(view),
   "edit.unfold": () => unfoldCode(view),
   "edit.foldAll": () => foldAll(view),

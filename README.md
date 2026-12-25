@@ -49,7 +49,8 @@ bundles.
 - **Tables**: the toolbar's button asks for a size, and `Tab` goes from cell to cell.
   With the cursor in a table, it can insert, move and delete rows and columns.
 - **Paste** tables from a spreadsheet, or formatted text from a web page or a
-  word processor, and it becomes Typst. An address pasted over text makes it a link. `Ctrl+Shift+V` pastes
+  word processor, and it becomes Typst. So do Markdown and LaTeX, formulas included;
+  _Convert Markdown or LaTeX to Typst_ does that with what's in a file already. An address pasted over text makes it a link. `Ctrl+Shift+V` pastes
   only the text.
 - **Symbols** (`Ctrl+Alt+S`) and **packages** from Typst Universe are inserted
   from a list. _Update Packages_ moves all of a project's imports to the newest
