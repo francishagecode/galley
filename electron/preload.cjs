@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld("galley", {
   onOpenRequest: (callback) => ipcRenderer.on("galley:open", (_event, target) => callback(target)),
   onCloseRequested: (callback) => ipcRenderer.on("galley:close-requested", () => callback()),
   closeWindow: () => ipcRenderer.invoke("galley:close-window"),
+  stayOpen: () => ipcRenderer.invoke("galley:stay-open"),
   setTitleBarColors(colors) {
     titleBarColors = colors;
     updateTitleBar();

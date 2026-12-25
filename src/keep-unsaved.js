@@ -4,54 +4,72 @@
 const PAUSE = 3000;
 
 /**
- * `unsaved()` gives the files with changes, `{ path, text }`, with text as
+ * `unsaved()` gives the files with changes, `{ path, text, crlf }`, with text as
  * CodeMirror has it, and `store` is where copies go.
  */
 export function createKeeper({ unsaved, store }) {
   let kept = new Map(); // path → the text there's a copy of
   let timer = null;
 
-  function look() {
+  const warn = (e) => console.warn("keeping unsaved text:", e);
+
+  function stop() {
     clearTimeout(timer);
     timer = null;
-    const now = new Map(unsaved().map(({ path, text }) => [path, text]));
+  }
+
+  /** Lets go of the copies of what's saved by now. */
+  function settle(files = unsaved()) {
+    const now = new Set(files.map(({ path }) => path));
     const done = [...kept.keys()].filter((path) => !now.has(path));
     for (const path of done) kept.delete(path);
     if (done.length) store.drop(done).catch(warn);
-    for (const [path, text] of now) {
-      if (kept.get(path) === text) continue;
-      kept.set(path, text);
-      store.keep(path, text.toString()).catch((e) => {
-        kept.delete(path);
-        warn(e);
-      });
-    }
   }
-  const warn = (e) => console.warn("keeping unsaved text:", e);
 
-  return {
-    /** Something was written or saved: see to the copies in a moment. */
+  /** Sees to the copies; resolves to whether there's one of all that isn't saved. */
+  async function look() {
+    stop();
+    const files = unsaved();
+    settle(files);
+    const writing = files
+      .filter(({ path, text }) => kept.get(path) !== text)
+      .map(async ({ path, text, crlf }) => {
+        kept.set(path, text);
+        try {
+          await store.keep(path, text.toString(), crlf);
+          return true;
+        } catch (e) {
+          if (kept.get(path) === text) kept.set(path, null); // an older one may be there
+          warn(e);
+          return false;
+        }
+      });
+    return (await Promise.all(writing)).every(Boolean);
+  }
+
+  const keeper = {
+    look,
+    /** Something was written: see to its copy in a moment. */
     touch() {
       timer ??= setTimeout(look, PAUSE);
     },
-    /** There are copies of `paths` from before. */
-    adopt(paths) {
-      for (const path of paths) kept.set(path, null);
-      this.touch();
+    /** Something was saved. A crash now mustn't leave a copy that's older. */
+    saved() {
+      settle();
+      keeper.touch(); // more may have been written meanwhile
     },
     /** The changes were saved, or aren't wanted: no copy stays. */
     async forget() {
-      clearTimeout(timer);
-      timer = null;
+      stop();
       const paths = [...kept.keys()];
       kept = new Map();
       if (paths.length) await store.drop(paths).catch(warn);
     },
     /** Another project comes; copies there still are stay for the next time. */
     reset() {
-      clearTimeout(timer);
-      timer = null;
+      stop();
       kept = new Map();
     },
   };
+  return keeper;
 }

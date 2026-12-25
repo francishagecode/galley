@@ -21,42 +21,75 @@ describe("unsaved text", () => {
   });
   after(() => rm(dir, { recursive: true, force: true }));
 
-  const texts = async (root) => (await unsaved.list(root)).map(({ text }) => text);
+  const texts = async (root) => (await unsaved.lost(root)).map(({ text }) => text);
+  const forget = async (root) => unsaved.forget((await unsaved.lost(root)).map(({ id }) => id));
 
-  it("is listed for its project, or its file, until it's dropped", async () => {
-    assert.deepEqual(await unsaved.list(project), []);
+  it("is there for its project, or its file, until it's dropped or answered", async () => {
+    assert.deepEqual(await unsaved.lost(project), []);
+    await unsaved.keep(file, "never");
+    await unsaved.drop([file, path.join(dir, "never.typ")]);
+    assert.deepEqual(await texts(project), []);
     await unsaved.keep(file, "one");
     await unsaved.keep(other, "two");
-    unsaved.keep(file, "one, again");
-    assert.deepEqual(await texts(project), ["one, again"]);
+    unsaved.keep(file, "one, again", { crlf: true });
+    const [kept] = await unsaved.lost(project);
+    assert.equal(kept.path, file);
+    assert.equal(kept.text, "one, again");
+    assert.equal(kept.crlf, true);
+    assert.ok(Date.now() - kept.at < 5000);
     assert.deepEqual(await texts(other), ["two"]);
     assert.deepEqual(await texts(path.join(dir, "proj")), []);
-    const [kept] = await unsaved.list(project);
-    assert.equal(kept.path, file);
-    assert.ok(Date.now() - kept.at < 5000);
-    await unsaved.drop([file, path.join(dir, "never.typ")]);
+    await unsaved.forget([kept.id, "../project/main.typ"]);
     assert.deepEqual(await texts(project), []);
     assert.deepEqual(await texts(other), ["two"]);
   });
 
+  it("isn't written over once it's lost, by what's kept after that", async () => {
+    await unsaved.keep(file, "lost");
+    assert.deepEqual(await texts(project), ["lost"]);
+    await unsaved.keep(file, "new");
+    await unsaved.drop([file]);
+    assert.deepEqual(await texts(project), ["lost"]);
+    // Lost again before that was answered: the newer comes first.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await unsaved.keep(file, "newer");
+    assert.deepEqual(await texts(project), ["newer"]);
+    await forget(project);
+    assert.deepEqual(await texts(project), ["lost"]);
+    await forget(project);
+    assert.deepEqual(await texts(project), []);
+  });
+
+  it("is there for the document another file is part of", async () => {
+    const chapter = path.join(dir, "elsewhere", "chapter.typ");
+    await unsaved.keep(chapter, "a chapter", { project: file });
+    assert.deepEqual(await texts(other), ["two"]);
+    assert.deepEqual(await texts(file), ["a chapter"]);
+    await forget(file);
+  });
+
   it("says when the file was changed since", async () => {
+    const about = async () => {
+      const [{ exists, changed }] = await unsaved.lost(file);
+      return { exists, changed };
+    };
     await unsaved.keep(file, "mine");
-    assert.equal((await unsaved.list(file))[0].changed, false);
+    assert.deepEqual(await about(), { exists: true, changed: false });
     await utimes(file, 1, 1);
-    assert.equal((await unsaved.list(file))[0].changed, true);
+    assert.deepEqual(await about(), { exists: true, changed: true });
     await rm(file);
-    assert.equal((await unsaved.list(file))[0].changed, true);
+    assert.deepEqual(await about(), { exists: false, changed: true });
   });
 
   it("goes after a long time, and isn't broken by a broken copy", async () => {
     const folder = path.join(dir, "unsaved");
-    await writeFile(path.join(folder, "broken.json"), "{");
+    await writeFile(path.join(folder, `${"0".repeat(20)}.json`), "{");
     assert.deepEqual(await texts(file), ["mine"]);
     for (const name of await readdir(folder)) await utimes(path.join(folder, name), 1, 1);
-    await unsaved.keep(other, "two");
+    await unsaved.keep(other, "three");
     await unsaved.prune();
     assert.deepEqual(await texts(file), []);
-    assert.deepEqual(await texts(other), ["two"]);
+    assert.deepEqual(await texts(other), ["three"]);
     assert.equal((await readdir(folder)).length, 1);
   });
 });

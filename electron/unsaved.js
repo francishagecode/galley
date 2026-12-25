@@ -1,7 +1,9 @@
 // Copies of text that isn't saved yet, so that a crash or a power cut doesn't
 // take it along. Each file has its own, which goes away once the file is saved or
-// its changes are thrown away. What's left when its project is opened again was
-// lost, and is offered.
+// its changes are thrown away.
+//
+// What's left when its project is opened again was lost. It's set aside then, so
+// that nothing written from now on goes over it, until it's restored or refused.
 
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -9,6 +11,10 @@ import path from "node:path";
 
 const VERSION = 1;
 const DAY = 24 * 60 * 60 * 1000;
+
+// A file's copy, and one that was set aside, with when it was written.
+const COPY = /^[0-9a-f]{20}\.json$/;
+const LOST = /^[0-9a-f]{20}\.\d+\.json$/;
 
 const modified = (file) =>
   stat(file).then(
@@ -34,11 +40,18 @@ export class Unsaved {
     return done;
   }
 
-  /** Keeps `text` for `file`, which has something else (or nothing) on disk. */
-  keep(file, text) {
+  /**
+   * Keeps `text` for `file`, which has something else (or nothing) on disk. `crlf`
+   * is about its lines, and `project` the one it's open in, which can be another
+   * file that includes it.
+   */
+  keep(file, text, { crlf = false, project = null } = {}) {
     return this.#next(async () => {
       const copy = this.#copyOf(file);
-      const kept = { version: VERSION, file, at: Date.now(), modified: await modified(file), text };
+      const kept = {
+        ...{ version: VERSION, file, project, at: Date.now() },
+        ...{ modified: await modified(file), crlf, text },
+      };
       await mkdir(this.dir, { recursive: true });
       // Written beside it first, so a crash now leaves the copy before.
       await writeFile(`${copy}.tmp`, JSON.stringify(kept), { mode: 0o600 });
@@ -46,6 +59,7 @@ export class Unsaved {
     });
   }
 
+  /** `files` are saved, or their changes aren't wanted. */
   drop(files) {
     return this.#next(() =>
       Promise.all(files.map((file) => rm(this.#copyOf(file), { force: true }))),
@@ -63,24 +77,42 @@ export class Unsaved {
   }
 
   /**
-   * What was kept of `root`, a file or all that's in a folder: `{ path, text, at,
-   * changed }`, where `changed` says the file isn't as it was then.
+   * What was lost of `project`, a file or a folder, which is being opened: `{ id,
+   * path, text, crlf, at, exists, changed }`, the last of each file. `changed` says
+   * the file isn't as it was then.
    */
-  list(root) {
+  lost(project) {
     return this.#next(async () => {
-      const names = await readdir(this.dir).catch(() => []);
-      const all = await Promise.all(
-        names.filter((name) => name.endsWith(".json")).map((name) => this.#read(name)),
-      );
-      const folder = root.endsWith(path.sep) ? root : root + path.sep;
-      const here = all.filter((kept) => kept?.file === root || kept?.file.startsWith(folder));
+      const folder = project.endsWith(path.sep) ? project : project + path.sep;
+      const newest = new Map();
+      for (const name of await readdir(this.dir).catch(() => [])) {
+        if (!COPY.test(name) && !LOST.test(name)) continue;
+        const kept = await this.#read(name);
+        const isHere =
+          kept && [kept.file, kept.project].some((it) => it === project || it?.startsWith(folder));
+        if (!isHere) continue;
+        const at = Math.round(Number(kept.at)) || 0;
+        const id = LOST.test(name) ? name : name.replace(".json", `.${at}.json`);
+        if (id !== name) await rename(path.join(this.dir, name), path.join(this.dir, id));
+        if (!(newest.get(kept.file)?.at >= at)) newest.set(kept.file, { ...kept, id, at });
+      }
       return Promise.all(
-        here.map(async ({ file, text, at, modified: then }) => ({
-          ...{ path: file, text, at },
-          changed: (await modified(file)) !== then,
-        })),
+        [...newest.values()].map(async ({ id, file, text, crlf, at, modified: then }) => {
+          const now = await modified(file);
+          const changed = now !== then;
+          return { id, path: file, text, crlf: crlf === true, at, exists: now !== null, changed };
+        }),
       );
     });
+  }
+
+  /** What was lost was restored, or isn't wanted: lets go of it, by its `ids`. */
+  forget(ids) {
+    return this.#next(() =>
+      Promise.all(
+        ids.filter((id) => LOST.test(id)).map((id) => rm(path.join(this.dir, id), { force: true })),
+      ),
+    );
   }
 
   /** Lets go of what nobody asked for in `days`. */

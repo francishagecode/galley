@@ -377,23 +377,34 @@ ipcMain.handle("galley:save", async (event, options = {}) => {
 
 // A question. With `confirm` and `cancel`, true when `confirm` is chosen; with
 // `buttons`, the index of the chosen one (`cancelId`, or else the last, cancels).
+let questions = 0; // on screen now
+
 ipcMain.handle("galley:ask", async (event, options) => {
   const buttons = options.buttons ?? [options.confirm, options.cancel];
-  const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
-    type: options.type ?? "question",
-    message: options.message,
-    detail: options.detail,
-    buttons,
-    defaultId: 0,
-    cancelId: options.cancelId ?? buttons.length - 1,
-  });
-  return options.buttons ? response : response === 0;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  questions++;
+  try {
+    const { response } = await dialog.showMessageBox(win, {
+      type: options.type ?? "question",
+      message: options.message,
+      detail: options.detail,
+      buttons,
+      defaultId: 0,
+      cancelId: options.cancelId ?? buttons.length - 1,
+    });
+    return options.buttons ? response : response === 0;
+  } finally {
+    questions--;
+  }
 });
 
 ipcMain.handle("galley:reveal", (_event, target) => shell.showItemInFolder(target));
 
 ipcMain.handle("galley:close-window", (event) => {
   BrowserWindow.fromWebContents(event.sender)?.allowClose?.();
+});
+ipcMain.handle("galley:stay-open", (event) => {
+  BrowserWindow.fromWebContents(event.sender)?.stayOpen?.();
 });
 
 // Tints the window controls drawn over the title bar to match the theme.
@@ -454,9 +465,10 @@ const projectMethods = {
   /** What the preview showed when the project was last open, or null. */
   lastPages: (id) => lastPages.load(id),
   /** Copies of text that isn't saved (see unsaved.js), by its file. */
-  unsaved: (id) => unsaved.list(id),
-  keepUnsaved: (file, text) => unsaved.keep(file, text),
+  keepUnsaved: (file, text, about) => unsaved.keep(file, text, about),
   dropUnsaved: (files) => unsaved.drop(files),
+  lostText: (id) => unsaved.lost(id),
+  forgetLost: (ids) => unsaved.forget(ids),
   saveLastPages: (id, shown) => lastPages.save(id, shown, (name) => engine.pagePng(name)),
   thumbnail: async (id, pageHash) => {
     if (!/^[0-9a-f]{32}$/.test(pageHash)) return;
@@ -756,19 +768,22 @@ function createWindow() {
   win.once("ready-to-show", () => win.show());
 
   // Closing asks the page first, so it can save (or ask about) unsaved
-  // edits; it answers with galley:close-window. If it doesn't answer (a hung
-  // or broken page), closing again after a moment goes through.
+  // edits; it answers with galley:close-window, or galley:stay-open. If it
+  // doesn't answer (a hung or broken page), closing again after a moment goes
+  // through, except while there's a question to answer.
   let closeAllowed = false;
   let closeAskedAt = 0;
   win.on("close", (event) => {
     saveWindowState(win, MAIN_STATE);
     const contents = win.webContents;
     if (closeAllowed || contents.isDestroyed() || contents.isCrashed()) return;
-    if (closeAskedAt && Date.now() - closeAskedAt > 3000) return;
+    if (!questions && closeAskedAt && Date.now() - closeAskedAt > 3000) return;
     event.preventDefault();
-    closeAskedAt = Date.now();
+    if (questions) return;
+    closeAskedAt ||= Date.now();
     contents.send("galley:close-requested");
   });
+  win.stayOpen = () => (closeAskedAt = 0);
   win.allowClose = () => {
     closeAllowed = true;
     win.close();
@@ -862,7 +877,10 @@ function watchPreviewWindow(preview, win) {
   // It has the main window's page to thank for all that's in it.
   preview.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   preview.webContents.on("will-navigate", (event) => event.preventDefault());
-  const close = () => preview.destroy();
+  const close = () => {
+    saveWindowState(preview, PREVIEW_STATE); // which destroying it doesn't
+    preview.destroy();
+  };
   win.on("closed", close);
   const reloaded = ({ isMainFrame, isSameDocument }) => isMainFrame && !isSameDocument && close();
   win.webContents.on("did-start-navigation", reloaded);

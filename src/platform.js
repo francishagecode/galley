@@ -43,10 +43,12 @@ export const projects = {
   /** What the preview showed when it was last closed, or null (see electron/last-pages.js). */
   lastPages: (id) => window.galley.projects("lastPages", id),
   saveLastPages: (id, shown) => window.galley.projects("saveLastPages", id, shown),
-  /** Copies of the project's text that wasn't saved, `{ path, text, at, changed }`. */
-  unsaved: (id) => window.galley.projects("unsaved", id),
-  keepUnsaved: (path, text) => window.galley.projects("keepUnsaved", path, text),
+  /** Copies of text that isn't saved yet (see electron/unsaved.js), by its file. */
+  keepUnsaved: (path, text, about) => window.galley.projects("keepUnsaved", path, text, about),
   dropUnsaved: (paths) => window.galley.projects("dropUnsaved", paths),
+  /** What was lost of the project before a crash, and letting go of it by `id`. */
+  lostText: (id) => window.galley.projects("lostText", id),
+  forgetLost: (ids) => window.galley.projects("forgetLost", ids),
   /** Saves a page of the last compile as the project's thumbnail. */
   thumbnail: (id, pageHash) => window.galley.projects("thumbnail", id, pageHash),
 };
@@ -65,10 +67,12 @@ export const onOpenRequest = (callback) => window.galley.onOpenRequest(callback)
 
 /**
  * Calls back when the window is asked to close. Closing waits until
- * `closeWindow()` is called, so unsaved edits can be saved or asked about.
+ * `closeWindow()` is called, so unsaved edits can be saved or asked about, or
+ * `stayOpen()` says it won't.
  */
 export const onCloseRequested = (callback) => window.galley.onCloseRequested(callback);
 export const closeWindow = () => window.galley.closeWindow();
+export const stayOpen = () => window.galley.stayOpen();
 
 /** Scales the whole window; 1 is the normal size. */
 export const setWindowZoom = (factor) => window.galley.setZoom(factor);

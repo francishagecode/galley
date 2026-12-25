@@ -10,6 +10,7 @@ import {
   git as gitCall,
   invoke,
   onCloseRequested,
+  stayOpen,
   onFilesChanged,
   onOpenRequest,
   open,
@@ -1821,28 +1822,35 @@ async function openLoneFile(path, { quiet = false } = {}) {
 
 /* ----- Text that wasn't saved when Galley was last there ----- */
 
+/** The text of an open file as it is now. */
+const openText = (path) => (path === activePath ? view : buffers.get(path)).state.doc;
+
 const keeper = createKeeper({
   unsaved: () =>
     unsavedFiles().map((path) => ({
       path,
-      text: (path === activePath ? view : buffers.get(path)).state.doc,
+      text: openText(path),
+      crlf: buffers.get(path)?.crlf,
     })),
-  store: { keep: projects.keepUnsaved, drop: projects.dropUnsaved },
+  store: {
+    keep: (path, text, crlf) => projects.keepUnsaved(path, text, { crlf, project: project.id }),
+    drop: projects.dropUnsaved,
+  },
 });
 
 /** Offers what was written in the project but not saved, before a crash. */
 async function offerUnsaved() {
   const started = session;
-  const kept = await projects.unsaved(project.id).catch(() => []);
   const lost = [];
-  for (const { path, text, at, changed } of kept) {
-    const now = await (buffers.get(path)?.state.doc.toString() ?? readText(path).catch(() => null));
-    if (now === text) projects.dropUnsaved([path]);
-    else lost.push({ path, text, at, now, changed });
+  for (const copy of await projects.lostText(project.id).catch(() => [])) {
+    const now = copy.exists ? await readText(copy.path).catch(() => null) : null;
+    if (now === copy.text) projects.forgetLost([copy.id]);
+    else lost.push({ ...copy, unreadable: copy.exists && now === null });
   }
   if (session !== started || !lost.length) return;
-  const state = ({ now, changed }) => {
-    if (now === null) return ", and the file is gone";
+  const state = ({ exists, changed, unreadable }) => {
+    if (!exists) return ", and the file is gone";
+    if (unreadable) return ", and the file can't be read as text now";
     return changed ? ", and the file was changed since" : "";
   };
   const choice = await ask({
@@ -1857,19 +1865,45 @@ async function offerUnsaved() {
     buttons: ["Restore", "Discard"],
     cancelId: 0,
   });
+  // Unanswered, it's asked again the next time.
   if (session !== started) return;
-  const paths = lost.map(({ path }) => path);
-  if (choice === 1) return projects.dropUnsaved(paths);
-  const gone = lost.filter(({ now }) => now === null);
-  try {
-    for (const { path, text } of gone) await invoke("write_file_text", { path, content: text });
-  } catch (e) {
-    return alertError("Couldn't write the text that was kept.", e);
+  if (choice === 1) return projects.forgetLost(lost.map(({ id }) => id));
+  const restored = [];
+  for (const copy of lost) {
+    if (await restoreText(copy)) restored.push(copy.id);
+    if (session !== started) return;
   }
-  if (gone.length) await refreshProjectFiles();
-  const there = lost.filter((each) => !gone.includes(each));
-  const changes = there.map(({ path, text, now }) => [path, textChanges(now, text)]);
-  if (await changeFiles(new Map(changes), { userEvent: "input.restore" })) keeper.adopt(paths);
+  if (lost.some(({ exists }) => !exists)) await refreshProjectFiles();
+  // What's in the editor now isn't saved either: there's a copy of that first.
+  if (await keeper.look()) projects.forgetLost(restored);
+}
+
+/** Puts text that was lost back in its file, to be saved as usual; whether it's there. */
+async function restoreText({ path, text, crlf, exists }) {
+  const content = asOnDisk({ crlf }, text);
+  try {
+    if (exists) {
+      await ensureBuffer(path);
+      const changes = textChanges(openText(path).toString(), text);
+      return await changeFiles(new Map([[path, changes]]), { userEvent: "input.restore" });
+    }
+    await invoke("create_file", { path, content });
+    return true;
+  } catch (e) {
+    console.warn("restoring in place failed:", e);
+  }
+  // It can't be read, or it came back in the meantime.
+  const beside = path.replace(/(\.[^./\\]+)?$/, " (restored)$1");
+  try {
+    await invoke("create_file", { path: beside, content });
+    await refreshProjectFiles();
+    flashStatus(`The text is in ${fileName(beside)}`);
+    return true;
+  } catch (e) {
+    const detail = `${e.message ?? e}\n\nIt's still kept, and offered again the next time.`;
+    alertError(`Couldn't restore ${fileName(path)}.`, detail);
+    return false;
+  }
 }
 
 // The scratch document's text is kept here, so it's there again next time.
@@ -2137,7 +2171,6 @@ async function writeCurrent(path) {
     return false;
   }
 
-  keeper.touch();
   if (!isNew) {
     // Only clear dirty if the user hasn't typed since we captured the content —
     // otherwise we'd silently mark unsaved changes as saved.
@@ -2145,6 +2178,7 @@ async function writeCurrent(path) {
       dirty = false;
       if (buf) buf.dirty = false;
     }
+    keeper.saved();
     renderFileTree();
   } else if (project.kind === "folder" && !isInside(path, project.root)) {
     // Saved outside the project: carry on with it as a lone file.
@@ -2154,6 +2188,7 @@ async function writeCurrent(path) {
     return true;
   } else {
     rekeyActive(path, content);
+    keeper.saved();
     if (project.kind === "folder") {
       await refreshProjectFiles();
       saveProjectState();
@@ -2234,7 +2269,6 @@ async function saveBuffer(path) {
   try {
     await invoke("write_file_text", { path, content: buf.diskText });
     buf.saveError = null;
-    keeper.touch();
     const buf2 = buffers.get(path);
     if (!buf2) return true;
     const nowActive = path === activePath;
@@ -2249,6 +2283,7 @@ async function saveBuffer(path) {
     } else if (buf2.state.doc.toString() === content) {
       buf2.dirty = false;
     }
+    keeper.saved();
     renderFileTree();
     return true;
   } catch (e) {
@@ -4462,12 +4497,19 @@ applyStatusLine();
 renderFileTree();
 
 // Closing the window: save (or ask about) unsaved files first.
+let closing = false;
 onCloseRequested(async () => {
-  if (!(await settleUnsaved())) return;
-  flushProjectState();
-  if (!settings.restoreSession) projects.close();
-  await Promise.all([saveThumbnail(), saveLastPages()]);
-  closeWindow();
+  if (closing) return;
+  closing = true;
+  try {
+    if (!(await settleUnsaved())) return stayOpen();
+    flushProjectState();
+    if (!settings.restoreSession) projects.close();
+    await Promise.all([saveThumbnail(), saveLastPages()]);
+    closeWindow();
+  } finally {
+    closing = false;
+  }
 });
 
 // Before recents, the last project lived in localStorage: carry it over once.
