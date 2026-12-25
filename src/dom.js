@@ -83,12 +83,17 @@ export function check(label, checked = false) {
   return Object.assign(h("label", { class: "check" }, input, h("span", {}, label)), { input });
 }
 
-/** Whether a dialog (the settings screen included) is over the window. */
-export const dialogOpen = () => document.querySelector("dialog[open], .modal-scrim") !== null;
+/**
+ * Whether a dialog (the settings screen included) is over the window. Asked for each
+ * command there is, so without a search through the page: these lists are kept.
+ */
+export const dialogOpen = () =>
+  document.getElementsByClassName("modal-scrim").length > 0 ||
+  Array.prototype.some.call(document.getElementsByTagName("dialog"), (it) => it.open);
 
 /** Whether that or a picker is, which gives way to another one. */
 export const somethingOpen = () =>
-  dialogOpen() || document.querySelector(".quickpick-scrim") !== null;
+  dialogOpen() || document.getElementsByClassName("quickpick-scrim").length > 0;
 
 /**
  * Shows a dialog with `body` (nodes) and its buttons. `onSubmit` does the work:

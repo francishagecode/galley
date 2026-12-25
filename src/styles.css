@@ -878,12 +878,13 @@ body.sidebar-hidden .sidebar {
   color: var(--fg-dim);
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* Only towards it: with thousands of rows, a theme's colors would take long to fade. */
+.tree-row:hover {
   transition:
     background-color 0.1s ease,
     color 0.1s ease;
-}
-
-.tree-row:hover {
   background: var(--hover);
   color: var(--fg);
 }
@@ -963,13 +964,13 @@ body.sidebar-hidden .sidebar {
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
-  transition:
-    background-color 0.1s ease,
-    color 0.1s ease;
 }
 
 .outline-item:hover,
 .outline-item:focus-visible {
+  transition:
+    background-color 0.1s ease,
+    color 0.1s ease;
   background: var(--hover);
   color: var(--fg);
 }
