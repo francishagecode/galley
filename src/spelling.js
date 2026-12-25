@@ -54,6 +54,11 @@ export function proseWords(state, from, to, tree = syntaxTree(state)) {
 }
 
 const recheck = StateEffect.define();
+
+// When to look again after a change of dictionary, in ms: Chromium says it's there a
+// moment before the page has it, and until then the words are checked with the last.
+const SETTLING = [100, 500, 2000];
+
 const wrong = Decoration.mark({ class: "cm-misspelled" });
 
 /**
@@ -64,6 +69,7 @@ export function createSpelling({ misspelled, onMenu }) {
   let on = false;
   let own = new Set(); // the user's words, in lower case
   const known = new Map(); // word -> whether it's wrong
+  let settling = []; // timers
 
   /** Those of `words` (from proseWords) that are misspelled. */
   function check(words) {
@@ -127,8 +133,13 @@ export function createSpelling({ misspelled, onMenu }) {
     /** Starts or stops checking, or does it over with another dictionary. */
     turn(view, next) {
       on = next;
-      known.clear();
-      view.dispatch({ effects: recheck.of(null) });
+      const look = () => {
+        known.clear();
+        view.dispatch({ effects: recheck.of(null) });
+      };
+      look();
+      settling.forEach(clearTimeout);
+      settling = on ? SETTLING.map((ms) => setTimeout(look, ms)) : [];
     },
 
     /** Takes these words as right, whatever the dictionary says. */
