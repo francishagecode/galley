@@ -73,6 +73,7 @@ import {
   pickUse,
 } from "./go-to.js";
 import { createHome } from "./home.js";
+import { createKeeper } from "./keep-unsaved.js";
 import { createLanguage } from "./language.js";
 import {
   DEFAULT_SETTINGS,
@@ -89,7 +90,7 @@ import { createSearchPanel } from "./search-panel.js";
 import { createSettingsMenu, isLightTheme, setLanguages, THEMES } from "./settings.js";
 import { snippetSource } from "./snippets.js";
 import { createStatusLine } from "./status-line.js";
-import { isForPick, quickPick, showContextMenu } from "./ui.js";
+import { isForPick, quickPick, showContextMenu, timeAgo } from "./ui.js";
 import {
   importPlace,
   packagesIn,
@@ -327,6 +328,7 @@ const fromDisk = Annotation.define();
 // swaps CodeMirror state when the user clicks a different file in the tree.
 function handleEdit(update) {
   const reload = update.transactions.some((tr) => tr.annotation(fromDisk));
+  keeper.touch();
   if (!reload) {
     dirty = true;
     const buf = activePath && buffers.get(activePath);
@@ -1578,6 +1580,7 @@ function restoreViewState(state = {}) {
 function resetWorkspace() {
   cancelAutosave();
   clearTimeout(scratchTimer);
+  keeper.reset();
   // What the projects screen shows for the project being left: where it was
   // left off, and its latest first page.
   flushProjectState();
@@ -1735,6 +1738,7 @@ async function openFolderProject(root, preferredActive = null, { quiet = false }
   showWorkspace();
   showLastPages(await last);
   saveProjectState();
+  offerUnsaved();
   return true;
 }
 
@@ -1785,10 +1789,63 @@ async function openLoneFile(path, { quiet = false } = {}) {
   cursorSyncPending = true;
   showWorkspace();
   showLastPages(await last);
+  offerUnsaved();
   return true;
 }
 
-/** An untitled document to try things in; nothing is saved unless asked. */
+/* ----- Text that wasn't saved when Galley was last there ----- */
+
+const keeper = createKeeper({
+  unsaved: () =>
+    unsavedFiles().map((path) => ({
+      path,
+      text: (path === activePath ? view : buffers.get(path)).state.doc,
+    })),
+  store: { keep: projects.keepUnsaved, drop: projects.dropUnsaved },
+});
+
+/** Offers what was written in the project but not saved, before a crash. */
+async function offerUnsaved() {
+  const started = session;
+  const kept = await projects.unsaved(project.id).catch(() => []);
+  const lost = [];
+  for (const { path, text, at, changed } of kept) {
+    const now = await (buffers.get(path)?.state.doc.toString() ?? readText(path).catch(() => null));
+    if (now === text) projects.dropUnsaved([path]);
+    else lost.push({ path, text, at, now, changed });
+  }
+  if (session !== started || !lost.length) return;
+  const state = ({ now, changed }) => {
+    if (now === null) return ", and the file is gone";
+    return changed ? ", and the file was changed since" : "";
+  };
+  const choice = await ask({
+    message: `Galley closed before ${
+      lost.length === 1 ? `${fileName(lost[0].path)} was` : `${lost.length} files were`
+    } saved.`,
+    detail: [
+      ...lost.map((each) => `${fileName(each.path)}: written ${timeAgo(each.at)}${state(each)}`),
+      "",
+      "The text was kept. If you restore it, you can still undo that.",
+    ].join("\n"),
+    buttons: ["Restore", "Discard"],
+    cancelId: 0,
+  });
+  if (session !== started) return;
+  const paths = lost.map(({ path }) => path);
+  if (choice === 1) return projects.dropUnsaved(paths);
+  const gone = lost.filter(({ now }) => now === null);
+  try {
+    for (const { path, text } of gone) await invoke("write_file_text", { path, content: text });
+  } catch (e) {
+    return alertError("Couldn't write the text that was kept.", e);
+  }
+  if (gone.length) await refreshProjectFiles();
+  const there = lost.filter((each) => !gone.includes(each));
+  const changes = there.map(({ path, text, now }) => [path, textChanges(now, text)]);
+  if (await changeFiles(new Map(changes), { userEvent: "input.restore" })) keeper.adopt(paths);
+}
+
 // The scratch document's text is kept here, so it's there again next time.
 const SCRATCH_KEY = "galley.scratch.v1";
 let scratchTimer = null;
@@ -1806,6 +1863,7 @@ function keepScratch() {
   }
 }
 
+/** An untitled document to try things in; nothing is saved unless asked. */
 async function openScratch() {
   if (!(await settleUnsaved())) return;
   resetWorkspace();
@@ -1851,6 +1909,13 @@ function hasUnsaved() {
  * autosave is on, and asks otherwise. Resolves to whether to go ahead.
  */
 async function settleUnsaved() {
+  const settled = await saveOrAsk();
+  // Closed though some couldn't be saved, copies of those stay.
+  if (settled && (settled === "discard" || !hasUnsaved())) await keeper.forget();
+  return Boolean(settled);
+}
+
+async function saveOrAsk() {
   if (!project.kind || !hasUnsaved()) return true;
   if (project.kind === "scratch") {
     if (keepScratch()) return true;
@@ -1872,7 +1937,7 @@ async function settleUnsaved() {
       detail: "Your changes are lost if you don't save them.",
       buttons: ["Save", "Don't Save", "Cancel"],
     });
-    if (choice !== 0) return choice === 1;
+    if (choice !== 0) return choice === 1 && "discard";
   }
   if (await saveAll()) return true;
   return ask({
@@ -2045,6 +2110,7 @@ async function writeCurrent(path) {
     return false;
   }
 
+  keeper.touch();
   if (!isNew) {
     // Only clear dirty if the user hasn't typed since we captured the content —
     // otherwise we'd silently mark unsaved changes as saved.
@@ -2141,6 +2207,7 @@ async function saveBuffer(path) {
   try {
     await invoke("write_file_text", { path, content: buf.diskText });
     buf.saveError = null;
+    keeper.touch();
     const buf2 = buffers.get(path);
     if (!buf2) return true;
     const nowActive = path === activePath;
@@ -2258,6 +2325,7 @@ async function reloadBuffer(path) {
     scheduleCompile();
   }
   buf.dirty = false;
+  keeper.touch();
   updateStatus();
   renderFileTree();
 }
@@ -3018,6 +3086,7 @@ async function filesMoved(from, to) {
   }
   activePath &&= now(activePath);
   recentFiles = recentFiles.map(now);
+  keeper.touch();
   if (project.entry && now(project.entry) !== project.entry) {
     project.entry = now(project.entry);
     projects.update(project.id, { entry: project.entry });
@@ -3730,6 +3799,7 @@ async function changeFiles(byFile, { userEvent = "input.replace", selection } = 
     buf.state = tr.state;
     buf.dirty = true;
     noteEdit(key, tr.changes);
+    keeper.touch();
     autosaveBuffer(key);
   }
   renderFileTree();

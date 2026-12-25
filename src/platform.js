@@ -43,6 +43,10 @@ export const projects = {
   /** What the preview showed when it was last closed, or null (see electron/last-pages.js). */
   lastPages: (id) => window.galley.projects("lastPages", id),
   saveLastPages: (id, shown) => window.galley.projects("saveLastPages", id, shown),
+  /** Copies of the project's text that wasn't saved, `{ path, text, at, changed }`. */
+  unsaved: (id) => window.galley.projects("unsaved", id),
+  keepUnsaved: (path, text) => window.galley.projects("keepUnsaved", path, text),
+  dropUnsaved: (paths) => window.galley.projects("dropUnsaved", paths),
   /** Saves a page of the last compile as the project's thumbnail. */
   thumbnail: (id, pageHash) => window.galley.projects("thumbnail", id, pageHash),
 };

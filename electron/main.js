@@ -45,6 +45,7 @@ import { createFile, duplicateFile, readText, renamePath, writeText } from "./fi
 import { PackageIndex } from "./packages.js";
 import { Dictionaries } from "./dictionaries.js";
 import { LastPages } from "./last-pages.js";
+import { Unsaved } from "./unsaved.js";
 import { createProjectFolder, ProjectStore, THUMB_SCHEME } from "./projects.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -63,6 +64,7 @@ const projects = isPrimary ? new ProjectStore(app.getPath("userData")) : null;
 const lastPages = isPrimary
   ? new LastPages(path.join(app.getPath("userData"), "last-pages"))
   : null;
+const unsaved = isPrimary ? new Unsaved(path.join(app.getPath("userData"), "unsaved")) : null;
 
 // Thumbnails of the open project's images, for the resources panel.
 const ASSET_SCHEME = "galley-asset";
@@ -366,7 +368,7 @@ ipcMain.handle("galley:save", async (event, options = {}) => {
 });
 
 // A question. With `confirm` and `cancel`, true when `confirm` is chosen; with
-// `buttons`, the index of the chosen one (the last one cancels).
+// `buttons`, the index of the chosen one (`cancelId`, or else the last, cancels).
 ipcMain.handle("galley:ask", async (event, options) => {
   const buttons = options.buttons ?? [options.confirm, options.cancel];
   const { response } = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
@@ -375,7 +377,7 @@ ipcMain.handle("galley:ask", async (event, options) => {
     detail: options.detail,
     buttons,
     defaultId: 0,
-    cancelId: buttons.length - 1,
+    cancelId: options.cancelId ?? buttons.length - 1,
   });
   return options.buttons ? response : response === 0;
 });
@@ -443,6 +445,10 @@ const projectMethods = {
   },
   /** What the preview showed when the project was last open, or null. */
   lastPages: (id) => lastPages.load(id),
+  /** Copies of text that isn't saved (see unsaved.js), by its file. */
+  unsaved: (id) => unsaved.list(id),
+  keepUnsaved: (file, text) => unsaved.keep(file, text),
+  dropUnsaved: (files) => unsaved.drop(files),
   saveLastPages: (id, shown) => lastPages.save(id, shown, (name) => engine.pagePng(name)),
   thumbnail: async (id, pageHash) => {
     if (!/^[0-9a-f]{32}$/.test(pageHash)) return;
@@ -759,6 +765,16 @@ function createWindow() {
     closeAllowed = true;
     win.close();
   };
+  // The page crashed, perhaps out of memory. A new one opens the project again,
+  // with what wasn't saved (see unsaved.js), unless it crashes right away.
+  let crashedAt = 0;
+  win.webContents.on("render-process-gone", (_event, { reason }) => {
+    if (reason === "clean-exit" || Date.now() - crashedAt < 10_000) return;
+    console.error("the window's page is gone:", reason);
+    crashedAt = Date.now();
+    win.webContents.reload();
+  });
+
   // A reload starts the handshake over.
   win.webContents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) closeAskedAt = 0;
@@ -898,6 +914,7 @@ app.whenReady().then(() => {
   setTimeout(() => {
     pruneThumbnailCache().catch(() => {});
     lastPages.prune().catch(() => {});
+    unsaved.prune().catch(() => {});
     loadPackageIndex().catch(() => {});
   }, 15000);
 });
