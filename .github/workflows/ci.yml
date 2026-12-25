@@ -1,7 +1,8 @@
 name: CI
 
 # Tests both apps on every pull request, and builds the Android one so a change
-# can be tried on a phone: the APK is among the run's artifacts.
+# can be tried on a phone: the APK is among the run's artifacts. So are pictures of
+# the Android app on the emulators it's tested on.
 
 on:
   pull_request:
@@ -47,4 +48,45 @@ jobs:
         with:
           name: galley-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+
+  # On the newest Android, and one that many phones still have.
+  device:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        android: [34, 36]
+    env:
+      IMAGE: system-images;android-${{ matrix.android }};google_apis;x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/android
+        with:
+          abi: x86_64
+      - run: npm run android -- --abi x86_64
+      - name: Start an emulator
+        timeout-minutes: 10
+        run: |
+          sudo chmod 666 /dev/kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$tools/sdkmanager" emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$tools/avdmanager" create avd -n galley -k "$IMAGE" -d pixel_7
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/emulator/emulator" -avd galley -no-window -no-audio -no-boot-anim \
+            -no-snapshot -no-metrics -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
+            'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
+      - run: npm run test:device
+        timeout-minutes: 15
+      - if: always()
+        run: |
+          mkdir -p target/device-shots
+          timeout 60 adb logcat -d > target/device-shots/logcat.txt || true
+          cp "$RUNNER_TEMP/emulator.log" target/device-shots/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-${{ matrix.android }}
+          path: target/device-shots
           retention-days: 14
