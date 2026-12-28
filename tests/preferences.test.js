@@ -46,6 +46,8 @@ describe("the settings", () => {
     assert.equal(completeSettings({ theme: "carbon" }).theme, DEFAULT_SETTINGS.theme);
     assert.equal(completeSettings({ theme: "carbon", uiVersion: 3 }).theme, "carbon");
     assert.equal(completeSettings({ theme: "mariana", uiVersion: 2 }).theme, "mariana");
+    assert.equal(completeSettings({ fileTabs: false, uiVersion: 3 }).fileTabs, true);
+    assert.equal(completeSettings({ fileTabs: false, uiVersion: 4 }).fileTabs, false);
   });
 
   it("go to a file and back, but for this computer's window", () => {

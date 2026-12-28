@@ -15,6 +15,7 @@ export const PHONE_SETTINGS = {
   pasteFormatted: false,
   sectionInTitle: false,
   statusLine: false,
+  fileTabs: false,
   showTextFiles: false, // the files panel has them all
   autocorrect: true, // the keyboard's suggestions and corrections
   dailyGoal: 300, // words; 0 for none
