@@ -121,6 +121,10 @@ source like that, such as "Figure 3". **Export** (`Ctrl+E`) takes page ranges li
 does the last export again. It can also be done whenever you save. **Print** is in the
 same panel, with the system's dialog.
 
+A project can have **more than one document**, such as the books of a series. A chapter shows
+in the one that includes it, set by that one's rules, with its page numbers and references.
+A file of styles that several use shows in the one you were looking at.
+
 The projects screen searches every project at once, in what's written as well as
 in the names, and opens the file right there.
 
