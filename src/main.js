@@ -75,6 +75,7 @@ import { dialogOpen, field, h, showDialog, somethingOpen } from "./dom.js";
 import { createGit } from "./git.js";
 import { askClone, askIdentity, askName } from "./git-dialogs.js";
 import { createFileActions, isText, isTypst, markupFor } from "./file-actions.js";
+import { documentsWith, includesUnknown } from "./documents.js";
 import { createExport } from "./export.js";
 import { createFileTabs, movedTab, neighbor, tabNames, withTab } from "./file-tabs.js";
 import { createFileTree, treeRows } from "./file-tree.js";
@@ -250,10 +251,16 @@ const project = {
 };
 
 // Files the main file read (imports, includes) when it last compiled, or null
-// when it hasn't yet. A file outside this set previews on its own.
+// when it hasn't yet.
 let entrySources = null;
+// The documents besides that which the open file (`path`) may be part of, going by what
+// the files say. The preview shows the first. With none, a file that the main file
+// doesn't read either previews on its own. It's `outdated` once another file changed.
+let partOf = { path: null, documents: [], outdated: false };
 // What the preview shows: the file compiled last (null: the scratch document).
 let previewedPath;
+// The files that one read, or null when nothing has compiled yet.
+let previewSources = null;
 // Whether the last compile succeeded, so the preview is of the text the engine
 // has (after a failed one it still shows the document before).
 let previewCurrent = false;
@@ -314,6 +321,7 @@ const trackFromEngine = () =>
 function noteEdit(key, changes) {
   const sync = syncByFile.get(key);
   if (sync) sync.pending = sync.pending.compose(changes);
+  if (key !== syncKey()) lookForDocuments();
   for (const edits of editTrackers) {
     edits.set(key, edits.get(key)?.compose(changes) ?? changes);
   }
@@ -1460,13 +1468,62 @@ function compileRoot() {
   return null;
 }
 
-// In a project, the preview shows the main file, with the open file's edits in
-// place; a file the main file doesn't include previews on its own.
+// In a project, the preview shows the main file, or else the document that the open
+// file is part of, with its edits in place; a file that's part of none previews on
+// its own.
 function previewTarget() {
   if (project.kind !== "folder" || !project.entry) return activePath;
-  if (!activePath || activePath === project.entry || !isTypst(activePath)) return project.entry;
+  if (!activePath || activePath === project.entry) return project.entry;
+  if (!isTypst(activePath)) {
+    return previewSources?.has(activePath) ? previewedPath : project.entry;
+  }
+  if (partOf.path === activePath && partOf.documents.length) return partOf.documents[0];
   if (entrySources === null || entrySources.has(activePath)) return project.entry;
   return activePath;
+}
+
+/** Finds out which documents the open file may be part of. */
+async function findDocuments() {
+  while (partOf.path !== activePath || partOf.outdated) {
+    const started = session;
+    const path = activePath;
+    partOf.outdated = false;
+    const documents = await documentsOf(path);
+    if (started !== session) return;
+    if (path === activePath) partOf = { path, documents, outdated: partOf.outdated };
+  }
+}
+
+async function documentsOf(path) {
+  const { entry } = project;
+  if (project.kind !== "folder" || !path || path === entry || !isTypst(path)) return [];
+  // Going from a chapter to the style it's in, the same document stays.
+  if (previewSources?.has(path) && previewedPath !== path && nameOf(previewedPath)) {
+    return [previewedPath];
+  }
+  if (entrySources?.has(path)) return [entry];
+  const name = nameOf(path);
+  if (!name) return [];
+  const texts = await typstTexts(5000);
+  const pathOf = new Map(project.files.map((f) => [f.rel_path, f.path]));
+  const documents = documentsWith(name, texts).map((it) => pathOf.get(it));
+  if (documents.includes(entry)) return [entry, ...documents.filter((it) => it !== entry)];
+  // It's a document itself, unless one of them includes files by names that can't be told.
+  if (!documents.length && ![...texts.values()].some(includesUnknown)) return [path];
+  return documents;
+}
+
+/** After another file than the open one changed: that may include it now. */
+function lookForDocuments() {
+  const [document] = partOf.documents;
+  if (!document || document === partOf.path || !nameOf(document)) partOf.outdated = true;
+}
+
+/** For when files moved, or others are out: what's part of what is to be found out again. */
+function forgetDocuments() {
+  entrySources = null;
+  previewSources = null;
+  partOf = { path: null, documents: [], outdated: false };
 }
 
 function changeSetToPatches(cs) {
@@ -1549,8 +1606,11 @@ async function exchange({ textOnly = false } = {}) {
 }
 
 async function compile() {
-  const target = previewTarget();
   const started = session;
+  await findDocuments();
+  if (started !== session) return;
+  const path = activePath;
+  const target = previewTarget();
   let result;
   try {
     result = await exchange();
@@ -1572,18 +1632,25 @@ async function compile() {
   }
 
   const entryCompiled = project.kind === "folder" && target === project.entry;
-  if (entryCompiled && result.success) {
-    entrySources = new Set(result.sources);
-    // The open file turned out not to be part of the main file: preview it
-    // on its own instead.
-    if (previewTarget() !== target) scheduleCompile();
-  }
-
   if (result.success) {
+    // Where the preview was says nothing about another document.
+    const isOther = previewedPath !== undefined && previewedPath !== target;
+    if (isOther) {
+      cursorSyncPending = true;
+      openedPath = path;
+    }
     previewedPath = target;
+    previewSources = new Set(result.sources);
+    if (entryCompiled) entrySources = previewSources;
+    // The open file turned out not to be part of that: preview the next document it
+    // may be part of, or else the file on its own.
+    if (partOf.path === path && partOf.documents[0] === target && !previewSources.has(path)) {
+      partOf.documents.shift();
+    }
+    if (path === activePath && previewTarget() !== target) scheduleCompile();
     noteLanguage(result.language);
     arrange.invalidate();
-    drawPagesSoon(result);
+    drawPagesSoon(result, isOther);
     noteUsedImages(result.sources);
     if (isVisual()) refreshVisual(view);
     clearError();
@@ -1617,14 +1684,15 @@ const previewTargetEl = document.getElementById("preview-target");
 
 function updatePreviewTarget() {
   if (!previewTargetEl) return;
-  const standalone = project.kind === "folder" && previewedPath && previewedPath !== project.entry;
+  const other = project.kind === "folder" && previewedPath && previewedPath !== project.entry;
+  const standalone = other && (previewedPath === activePath || !previewSources?.has(activePath));
   previewTargetEl.textContent =
     project.kind && previewedPath !== undefined ? fileName(previewedPath) : "";
   previewTargetEl.classList.toggle("is-standalone", Boolean(standalone));
   previewTargetEl.title = standalone
     ? `${fileName(project.entry)} doesn't include this file, so it previews on its own.`
-    : project.kind === "folder" && activePath !== project.entry
-      ? `The whole document, from ${fileName(project.entry)}, with ${fileName(activePath)} in it.`
+    : project.kind === "folder" && activePath !== previewedPath
+      ? `The whole document, from ${fileName(previewedPath ?? project.entry)}, with ${fileName(activePath)} in it.`
       : "";
   popOut.setTitle([previewTargetEl.textContent, "Preview"].filter(Boolean).join(" – "));
 }
@@ -1658,7 +1726,8 @@ function saveThumbnail() {
 
 /** Keeps what the preview shows, to show it at once when the project opens again. */
 async function saveLastPages() {
-  const whole = previewedPath !== undefined && previewedPath === (project.entry ?? activePath);
+  const documents = [project.entry ?? activePath, partOf.documents[0]];
+  const whole = previewedPath !== undefined && documents.includes(previewedPath);
   if (!project.id || !whole || !previewEl.children.length || !previewScrollEl.clientHeight) return;
   const slots = [...previewEl.children];
   const shown = {
@@ -1691,9 +1760,9 @@ const previewWindow = () => previewEl.ownerDocument.defaultView;
 
 let pagesToDraw = null; // from the last compile, in the next frame
 
-function drawPagesSoon(result) {
+function drawPagesSoon(result, fromTop) {
   if (!pagesToDraw) previewWindow().requestAnimationFrame(drawPages);
-  pagesToDraw = { result, session };
+  pagesToDraw = { result, session, fromTop: fromTop || pagesToDraw?.fromTop };
 }
 
 function drawPages() {
@@ -1702,6 +1771,7 @@ function drawPages() {
   if (next?.session !== session) return;
   hooks.pagesComing?.(next.result);
   renderPages(next.result.pages);
+  if (next.fromTop) previewScrollEl.scrollTop = 0;
   arrange.compiled();
   previewFind.refresh();
   hooks.pagesChanged?.();
@@ -1900,6 +1970,7 @@ watchPixelRatio();
 // that includes the latest edits is done, so the position is current.
 let cursorSyncTimer = null;
 let cursorSyncPending = false;
+let openedPath = null; // the file that was just opened, until the preview has gone there
 
 let cursorSyncGeneration = 0;
 
@@ -1934,6 +2005,8 @@ async function syncPreviewToCursor() {
   if (previewedPath !== previewTarget()) return;
   cursorSyncPending = false;
   const path = activePath;
+  const justOpened = openedPath === path && path !== previewedPath;
+  openedPath = null;
   const generation = cursorSyncGeneration;
   const { head } = view.state.selection.main;
   let positions;
@@ -1947,12 +2020,30 @@ async function syncPreviewToCursor() {
     if (path !== activePath || generation !== cursorSyncGeneration) return;
     if (positions.length) break;
   }
+  let mark = !isPage();
+  if (!positions.length && justOpened) {
+    positions = await firstPlace(path, cursor);
+    if (path !== activePath || generation !== cursorSyncGeneration) return;
+    mark = false; // that's not where the cursor is
+  }
   if (!positions.length) return;
   // After the pages the positions are on, which are shown in a frame of their own.
   requestAnimationFrame(() => {
     if (generation !== cursorSyncGeneration) return;
-    revealInPreview(nearestToView(positions), { onlyIfHidden: true, mark: !isPage() });
+    revealInPreview(nearestToView(positions), { onlyIfHidden: true, mark });
   });
+}
+
+/**
+ * Where the text after `cursor` is on the pages. A chapter starts with a comment or its
+ * imports, which are on none. What a file of styles defines is no place to go to.
+ */
+async function firstPlace(path, offsetUtf16) {
+  const places = await invoke("places_around", { path, offsetUtf16 }).catch(() => []);
+  const next = places.at(-1);
+  if (!next || path !== activePath) return [];
+  const between = view.state.sliceDoc(offsetUtf16, next.offset_utf16);
+  return /^\s*#let\b/m.test(between) ? [] : [{ ...next, x: 0 }]; // only up or down
 }
 
 // The occurrence (text in a header repeats on every page) nearest what's on
@@ -2211,7 +2302,7 @@ function resetWorkspace() {
   diagnosticsByKey = new Map();
   clearError();
   clearPreview();
-  entrySources = null;
+  forgetDocuments();
   previewedPath = undefined;
   previewCurrent = false;
   previewBehind = false;
@@ -2369,6 +2460,7 @@ async function openFolderProject(root, preferredActive = null, { quiet = false }
 
   const target = [preferredActive, record.state?.activePath].find(has) ?? project.entry;
   await loadFileIntoView(target, { isInitial: true });
+  await findDocuments();
   cursorSyncPending = true;
   showWorkspace();
   showLastPages(await last);
@@ -2697,6 +2789,7 @@ async function loadFileIntoView(path, opts = {}) {
   cursorMoved();
   if (!opts.isInitial) {
     cursorSyncPending = true;
+    openedPath = path;
     saveProjectState();
     renderFileTree();
     updateStatus();
@@ -3089,6 +3182,7 @@ async function applyOutsideChanges({ paths, restructured }) {
   for (const path of paths) await reloadBuffer(path);
   searchPanel.changed(paths);
   if (restructured) await refreshProjectFiles();
+  if (paths.some((path) => path !== activePath && isTypst(path))) lookForDocuments();
   // Open files compile from the editor (reloading them already did), but any
   // other file may be something the document imports.
   if (paths.some((p) => !buffers.has(p))) triggerCompile();
@@ -3195,7 +3289,7 @@ async function rereadProject() {
       project.entry = other;
     }
   }
-  entrySources = null;
+  forgetDocuments();
 
   const next = pickInitialFile(project.files) && project.entry;
   // With no Typst file left at all, the last one stays in the editor.
@@ -3253,7 +3347,7 @@ async function moveFile(path, to, move) {
   }
   await refreshProjectFiles();
   if (wasEntry) setEntry(to);
-  entrySources = null;
+  forgetDocuments();
   updateStatus();
   if (activePath === to) hooks.fileShown?.(to);
   triggerCompile();
@@ -3284,7 +3378,7 @@ function setEntry(path) {
   if (project.kind !== "folder" || path === project.entry) return;
   project.entry = path;
   project.missingEntry = null;
-  entrySources = null;
+  forgetDocuments();
   projects.update(project.id, { entry: path });
   thumb.saved = null;
   renderFileTree();
@@ -4316,7 +4410,7 @@ async function filesMoved(from, to) {
     projects.update(project.id, { entry: project.entry });
   }
   project.collapsed = new Set([...project.collapsed].map((rel) => movedPath(rel, from, to)));
-  entrySources = null;
+  forgetDocuments();
   previewedPath = undefined;
   diagnosticsByKey = new Map();
   places.clear();
@@ -4336,7 +4430,7 @@ const fileActions = createFileActions({
     if (!(await changeFiles(byPath))) return;
     await Promise.all([...byPath.keys()].map((path) => saveBuffer(path)));
   },
-  uses: (path) => Boolean(entrySources?.has(path)),
+  uses: (path) => Boolean(entrySources?.has(path) || previewSources?.has(path)),
   refresh: refreshProjectFiles,
   saveAll,
   open: loadFileIntoView,
@@ -4366,10 +4460,10 @@ const outline = createOutline(sidebarListEl, sidebarEmptyEl, {
   step: (item, by) => sectionOf(item).then((section) => moveSectionBy(section, by)),
 });
 
-/** Whether the document is made of more than the main file. */
+/** Whether the document in the preview is made of more than one file. */
 const hasParts = () => {
-  const isPart = (path) => path !== project.entry && isTypst(path) && isInside(path, project.root);
-  return project.kind === "folder" && entrySources !== null && [...entrySources].some(isPart);
+  const isPart = (path) => path !== previewedPath && isTypst(path) && isInside(path, project.root);
+  return project.kind === "folder" && previewSources !== null && [...previewSources].some(isPart);
 };
 
 function renderOutline() {
@@ -5650,15 +5744,15 @@ async function bibliography() {
     documentParts(rel(path), (it) => (full(it) ? read(full(it)) : Promise.resolve("")));
 
   let main = previewTarget();
-  let used = main === project.entry ? all.filter((path) => entrySources?.has(path)) : [];
+  let used = main === previewedPath ? all.filter((path) => previewSources?.has(path)) : [];
   let parts = null;
   if (!used.length) {
     parts = await partsOf(main);
-    // Until the main file compiles, it's only assumed that the open one is part of it.
+    // Until that compiles, it's only assumed that the open one is part of it.
     if (
       isTypst(activePath) &&
       !parts.files.has(rel(activePath)) &&
-      !entrySources?.has(activePath)
+      !(main === previewedPath && previewSources?.has(activePath))
     ) {
       parts = await partsOf((main = activePath));
     }

@@ -102,8 +102,8 @@ What helps in all of them, or in the source:
   the paragraph you're in.
 - **After a crash**, text that wasn't saved is offered when you open the project
   again.
-- **Tabs** for the files that are open are there if you want them (_Settings > General_).
-  `Ctrl+W` closes one and `Ctrl+Shift+T` brings it back.
+- **Tabs** show the files that are open. `Ctrl+W` closes one and `Ctrl+Shift+T` brings it
+  back. _Settings > General_ can leave them out.
 - **Find** in one file (`Ctrl+F`) or all of them (`Ctrl+Shift+F`), and replace.
 - **Renaming or moving a file** changes the `#include`s, `#import`s and images that
   lead to it.
@@ -120,6 +120,10 @@ present from there. The magnifier finds text on the pages, also what isn't in th
 source like that, such as "Figure 3". **Export** (`Ctrl+E`) takes page ranges like `1-3, 7`, and `Ctrl+Alt+E`
 does the last export again. It can also be done whenever you save. **Print** is in the
 same panel, with the system's dialog.
+
+A project can have **more than one document**, such as the books of a series. A chapter shows
+in the one that includes it, set by that one's rules, with its page numbers and references.
+A file of styles that several use shows in the one you were looking at.
 
 The projects screen searches every project at once, in what's written as well as
 in the names, and opens the file right there.

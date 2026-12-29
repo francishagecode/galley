@@ -13,8 +13,8 @@ const STORAGE_KEY = "galley.settings.v2";
 
 // Bumped by UI changes that migrate saved settings. 2: Carbon replaced Mariana
 // as the default theme. 3: Midnight replaced Carbon, and JetBrains Mono the
-// system's monospace font.
-const UI_VERSION = 3;
+// system's monospace font. 4: the open files have tabs.
+const UI_VERSION = 4;
 
 export const DEFAULT_SETTINGS = {
   editorMode: "visual", // how the text shows: "visual", on its "page", or as its "source"
@@ -72,7 +72,7 @@ export const DEFAULT_SETTINGS = {
   accent: "", // a color like "#4a66c4" in place of the theme's; "" for that
   themeColors: {}, // others for a theme's own: { paper: { heading: "#aa3333" } }, see accent.js
   uiScale: 100, // %
-  fileTabs: false, // one for each file that's open, above the text
+  fileTabs: true, // one for each file that's open, above the text
   formatBar: true, // buttons for markup above the text
   sectionInTitle: true, // the one the cursor is in, after the file's name
   statusLine: true, // problems, line and column, words and page along the bottom
@@ -182,7 +182,8 @@ export function completeSettings(stored) {
   }
   // Move settings still at an old default to the new one, once; picking the
   // old one again afterwards sticks.
-  if (!(stored.uiVersion >= UI_VERSION)) {
+  if (!(stored.uiVersion >= 4)) settings.fileTabs = DEFAULT_SETTINGS.fileTabs;
+  if (!(stored.uiVersion >= 3)) {
     const { theme, fontFamily } = stored;
     if (theme === "carbon" || (theme === "mariana" && !(stored.uiVersion >= 2))) {
       settings.theme = DEFAULT_SETTINGS.theme;
