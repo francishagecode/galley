@@ -1166,7 +1166,8 @@ export function createPageEditor(options) {
   // Typing. The browser gives what is typed to an EditContext, input methods
   // and all, without a text field having to be laid out for it.
 
-  const context = new EditContext();
+  // A phone's web view may be too old to have one. There's no typing on the page there.
+  const context = globalThis.EditContext ? new EditContext() : new EventTarget();
   let line = { from: 0, text: "" };
 
   /** Tells the browser what's around the cursor. */

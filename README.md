@@ -60,16 +60,16 @@ Typst sets again to fit the screen. It works offline, on Android 11 and newer.
 
 ## Install
 
-There's no release to download yet, so for now Galley has to be
-[built from source](#build-from-source). Once there is one, it will be on the
-[Releases page](https://github.com/francishagecode/galley/releases):
+Download the [latest release](https://github.com/francishagecode/galley/releases/latest).
+The Linux ones are for x86-64 computers.
 
 - **Debian and Ubuntu:** download the `.deb` and install it with
   `sudo apt install ./galley_<version>_amd64.deb`.
 - **Other Linux distributions:** download the `.AppImage`, mark it executable
   (`chmod +x Galley-<version>.AppImage`), and run it.
 - **Android:** download the `.apk` on your phone and open it. Android asks once whether
-  your browser may install apps.
+  your browser may install apps. If the release has no `.apk`, you can
+  [build it](android/README.md).
 
 ## Build from source
 

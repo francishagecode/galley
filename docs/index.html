@@ -204,24 +204,33 @@
       <section class="wrap get" id="get">
         <div>
           <h2>Get Galley</h2>
-          <!-- Once there's a release, link to its files here:
-               https://github.com/francishagecode/galley/releases/latest -->
           <p>
-            There's no release to download yet, so for now you build it yourself. It takes
-            <a href="https://rustup.rs">Rust</a> and <a href="https://nodejs.org">Node.js</a> 20 or
-            newer, and several minutes the first time.
+            On Linux, take the <code>.deb</code> for Debian and Ubuntu, or the AppImage for anything
+            else. Both are for x86&#8209;64 computers.
           </p>
           <p>
-            On Linux, that makes an AppImage and a <code>.deb</code>. The Android app has
+            On Android, take the <code>.apk</code>. If the release has none, you can
             <a href="https://github.com/francishagecode/galley/blob/main/android/README.md"
-              >steps of its own</a
+              >build it</a
             >.
           </p>
+          <div class="actions">
+            <a class="button" href="https://github.com/francishagecode/galley/releases/latest"
+              >Download the latest release</a
+            >
+          </div>
         </div>
-        <pre tabindex="0"><code>git clone https://github.com/francishagecode/galley
+        <div>
+          <p class="or">
+            Or build it from source, with <a href="https://rustup.rs">Rust</a> and
+            <a href="https://nodejs.org">Node.js</a> 20 or newer. The first time takes several
+            minutes.
+          </p>
+          <pre tabindex="0"><code>git clone https://github.com/francishagecode/galley
 cd galley
 npm install
 npm run dist   <i># installers, in release/</i></code></pre>
+        </div>
       </section>
     </main>
 

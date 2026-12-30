@@ -2,7 +2,7 @@
   "name": "galley",
   "productName": "Galley",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Galley — a local Typst editor with live preview.",
   "author": "Francis Hage",
   "homepage": "https://github.com/francishagecode/galley",
