@@ -1,0 +1,420 @@
+/* Galley's website. The colours and typefaces are the brand's: see brand/README.md. */
+
+@font-face {
+  font-family: "Gloock";
+  src: url("fonts/gloock.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Newsreader";
+  src: url("fonts/newsreader.woff2") format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/jetbrains-mono.woff2") format("woff2");
+  font-display: swap;
+}
+
+:root {
+  --midnight: #0f1833;
+  --navy: #14224c;
+  --blue: #4a66c4;
+  --ember: #f0804f;
+  --last-light: #ffae8c;
+  --paper: #eef1fa;
+  --side: clamp(20px, 5vw, 72px);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.6 -.45'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--midnight);
+  font:
+    400 19px/1.55 "Newsreader",
+    Georgia,
+    serif;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: 1px;
+}
+
+a:hover {
+  text-decoration-color: var(--ember);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ember);
+  outline-offset: 4px;
+}
+
+h1,
+h2 {
+  margin: 0;
+  font-family: "Gloock", Georgia, serif;
+  font-weight: 400;
+  line-height: 1.06;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+h2 {
+  font-size: clamp(34px, 4.4vw, 54px);
+}
+
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+code,
+kbd {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.8em;
+  font-variant-ligatures: none;
+}
+
+.wrap {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 var(--side);
+}
+
+/* --- The top: dusk, with the window in front of the glow --------------------- */
+
+.top {
+  position: relative;
+  isolation: isolate;
+  background:
+    radial-gradient(
+      78% 56% at 80% 88%,
+      var(--last-light) 0%,
+      var(--ember) 24%,
+      rgb(240 128 79 / 42%) 54%,
+      transparent 100%
+    ),
+    radial-gradient(80% 70% at 100% 0%, #22397f 0%, transparent 70%),
+    linear-gradient(160deg, var(--midnight) 20%, var(--navy) 100%);
+  color: var(--paper);
+}
+
+/* The window reaches out of the dusk, onto the paper. */
+.top::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  z-index: -1;
+  height: clamp(60px, 11vw, 170px);
+  background: var(--paper);
+}
+
+.top::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--grain);
+  mix-blend-mode: overlay;
+  opacity: 0.75;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-top: 28px;
+}
+
+.bar svg {
+  display: block;
+  width: 124px;
+  height: auto;
+}
+
+.bar nav {
+  display: flex;
+  gap: clamp(16px, 2.4vw, 32px);
+}
+
+.bar nav a {
+  text-decoration: none;
+}
+
+.bar nav a:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--ember);
+}
+
+.intro {
+  padding-top: clamp(64px, 9vw, 128px);
+  padding-bottom: clamp(44px, 5.5vw, 76px);
+}
+
+h1 {
+  max-width: 11em;
+  font-size: clamp(48px, 8.2vw, 108px);
+  line-height: 0.98;
+}
+
+.intro p {
+  max-width: 34em;
+  margin-top: 36px;
+  font-size: clamp(20px, 1.8vw, 23px);
+  line-height: 1.45;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 28px;
+  margin-top: 36px;
+}
+
+.button {
+  padding: 13px 26px 12px;
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--midnight);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.button:hover {
+  background: #fff;
+}
+
+.window {
+  overflow: hidden;
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 12%),
+    0 40px 80px -24px rgb(15 24 51 / 65%);
+}
+
+.window img {
+  width: 100%;
+}
+
+/* --- Three editors ----------------------------------------------------------- */
+
+.section {
+  padding-top: clamp(80px, 10vw, 136px);
+}
+
+.lead {
+  max-width: 44em;
+  margin-top: 20px;
+}
+
+.strips {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(18px, 2.6vw, 36px);
+  margin-top: 48px;
+}
+
+.strips figure {
+  margin: 0;
+}
+
+.strips img {
+  width: 100%;
+  box-shadow:
+    0 0 0 1px rgb(15 24 51 / 10%),
+    0 18px 36px -18px rgb(15 24 51 / 45%);
+}
+
+.strips figcaption {
+  margin-top: 20px;
+}
+
+.strips strong {
+  display: block;
+  margin-bottom: 6px;
+  font:
+    400 26px/1.2 "Gloock",
+    Georgia,
+    serif;
+}
+
+/* --- What it does ------------------------------------------------------------ */
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: clamp(32px, 6vw, 88px);
+  margin: 48px 0 0;
+}
+
+.facts div {
+  padding: 22px 0 30px;
+  border-top: 1px solid rgb(15 24 51 / 22%);
+}
+
+.facts dt {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.facts dd {
+  max-width: 32em;
+  margin: 6px 0 0;
+}
+
+/* --- Android ------------------------------------------------------------------ */
+
+.phone {
+  margin-top: clamp(80px, 10vw, 136px);
+  padding: clamp(64px, 8vw, 112px) 0;
+  background: var(--midnight);
+  color: var(--paper);
+}
+
+.phone .wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+  align-items: center;
+  gap: clamp(32px, 5vw, 80px);
+}
+
+.phone p {
+  margin-top: 20px;
+}
+
+/* --- Getting it --------------------------------------------------------------- */
+
+.get {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  align-items: start;
+  gap: 32px clamp(32px, 5vw, 80px);
+  padding-top: clamp(72px, 9vw, 120px);
+  padding-bottom: clamp(72px, 9vw, 120px);
+}
+
+.get p {
+  margin-top: 20px;
+}
+
+.get .button {
+  background: var(--midnight);
+  color: var(--paper);
+}
+
+.get .button:hover {
+  background: var(--navy);
+}
+
+.get .or {
+  margin-top: 6px;
+}
+
+pre {
+  overflow-x: auto;
+  margin: 20px 0 0;
+  padding: 26px 28px;
+  border-radius: 8px;
+  background: #0b0c0e;
+  color: #ededf0;
+  font-size: 18px;
+  line-height: 1.75;
+}
+
+pre i {
+  color: #888990;
+  font-style: normal;
+}
+
+footer {
+  border-top: 1px solid rgb(15 24 51 / 22%);
+}
+
+footer .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 28px;
+  padding-top: 24px;
+  padding-bottom: 40px;
+}
+
+footer nav {
+  display: flex;
+  gap: 24px;
+}
+
+@media (max-width: 860px) {
+  /* The strips go side by side still, to swipe through. */
+  .strips {
+    grid-template-columns: repeat(3, min(80vw, 400px));
+    margin-inline: calc(-1 * var(--side));
+    padding: 0 var(--side) 24px;
+    overflow-x: auto;
+    scroll-padding: var(--side);
+    scroll-snap-type: x mandatory;
+  }
+
+  .strips figure {
+    scroll-snap-align: start;
+  }
+
+  .phone .wrap,
+  .get {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 620px) {
+  body {
+    font-size: 18px;
+  }
+
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Too much to read at this size: the text and its page are enough. */
+  .window img {
+    width: 178%;
+    max-width: none;
+    margin-left: -32%;
+  }
+
+  pre {
+    padding: 20px;
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

@@ -32,6 +32,8 @@ describe("the phone's interface", { skip: !chrome && "no Chrome" }, () => {
     page = await context.newPage();
     page.setDefaultTimeout(8000);
     page.on("pageerror", (e) => problems.push(e.stack));
+    // Like the oldest web views it runs in, which came before this.
+    await page.addInitScript(() => delete globalThis.EditContext);
     await page.goto(dev.url);
     await page.locator("body:not(.booting)").waitFor();
   });
